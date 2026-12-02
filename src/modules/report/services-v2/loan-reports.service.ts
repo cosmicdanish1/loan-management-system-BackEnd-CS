@@ -239,6 +239,7 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
         CAST(loan.loan_amt AS numeric) as loan_amount,
         loan.payment_date as disbursement_date,
         loan.no_of_instal as installments,
+        CAST(loan.instal_amt AS numeric) as installment_amount,
         loan.rate as interest_rate
       ${baseQuery} ${whereClause}
       ORDER BY loan.payment_date DESC
@@ -273,6 +274,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
         loanAmount: parseFloat(l.loan_amount) || 0,
         disbursementDate: l.disbursement_date,
         installments: l.installments,
+        // ES-710: the instalment amount was never sent, so the window printed NaN in the Install amt column
+        installmentAmount: parseFloat(l.installment_amount) || 0,
         interestRate: l.interest_rate
       }))
     };
@@ -511,11 +514,17 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    // ES-717: the legacy "Member's Loan Detail" lists the loan APPLICATIONS (loan_pending: applied / sanctioned amount and date,
+    // sureties, sanctioned / paid flags) and takes rate, instalment and balance from loan_master when the loan is running.
+    // It used to start from loan_master, so the old and closed loans that exist only as applications (case 3847, member
+    // 30001358 ...) were missing, loans with no application row were listed instead, and the sanctioned amount was the
+    // consolidated principal of loan_master. Case numbers repeat across members, so both tables are joined on member, case
+    // and type (unique in both).
     const baseQuery = `
-      FROM loan_master loan
-      LEFT JOIN member_master m ON m.mbno = loan.mbno
+      FROM loan_pending lp
+      LEFT JOIN loan_master loan ON loan.mbno = lp.mbno AND loan.loancaseno = lp.loancaseno AND loan.loantype = lp.loantype
+      LEFT JOIN member_master m ON m.mbno = lp.mbno
       LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
-      LEFT JOIN loan_pending lp ON loan.loancaseno = lp.loancaseno AND loan.mbno = lp.mbno
       LEFT JOIN member_master s1 ON s1.mbno = lp.g1mbno
       LEFT JOIN member_master s2 ON s2.mbno = lp.g2mbno
       WHERE 1=1
@@ -528,17 +537,17 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
     let whereClause = '';
 
     if (memberFrom) {
-      whereClause += ` AND loan.mbno::numeric >= $${params.length + 1}`;
+      whereClause += ` AND lp.mbno::numeric >= $${params.length + 1}`;
       params.push(memberFrom);
     }
 
     if (memberTo) {
-      whereClause += ` AND loan.mbno::numeric <= $${params.length + 1}`;
+      whereClause += ` AND lp.mbno::numeric <= $${params.length + 1}`;
       params.push(memberTo);
     }
 
     if (dto.loanType && dto.loanType !== 'ALL') {
-      whereClause += ` AND loan.loantype = $${params.length + 1}`;
+      whereClause += ` AND lp.loantype = $${params.length + 1}`;
       params.push(dto.loanType);
     }
 
@@ -548,24 +557,27 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
 
     let query = `
       SELECT 
-        loan.mbno as member_no,
+        lp.mbno as member_no,
         REGEXP_REPLACE(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g') as member_name,
         d.name as office_name,
-        loan.loantype as loan_type,
-        loan.loancaseno as loan_case_no,
-        CAST(loan.loan_amt AS numeric) as loan_amount,
-        CAST(loan.balance AS numeric) as balance,
-        loan.rate as interest_rate,
-        loan.no_of_instal as total_installments,
-        loan.instal_amt as installment_amount,
-        loan.payment_date as disbursement_date,
+        lp.loantype as loan_type,
+        lp.loancaseno as loan_case_no,
+        CAST(COALESCE(lp.sanctioned_amt, 0) AS numeric) as loan_amount,
+        CAST(COALESCE(loan.balance, 0) AS numeric) as balance,
+        COALESCE(loan.rate, 0) as interest_rate,
+        COALESCE(loan.no_of_instal, lp.no_of_instal) as total_installments,
+        COALESCE(loan.instal_amt, 0) as installment_amount,
+        lp.sanctioned_date as disbursement_date,
+        lp.app_date as applied_date,
         CAST(COALESCE(lp.applied_amt, 0) AS numeric) as applied_amount,
+        lp.flg_sanctioned as flg_sanctioned,
+        lp.flg_paid as flg_paid,
         lp.g1mbno as surety1_mbno,
         TRIM(COALESCE(s1.f_name, '') || ' ' || COALESCE(s1.l_name, '')) as surety1_name,
         lp.g2mbno as surety2_mbno,
         TRIM(COALESCE(s2.f_name, '') || ' ' || COALESCE(s2.l_name, '')) as surety2_name
       ${baseQuery} ${whereClause}
-      ORDER BY loan.mbno::numeric, loan.loancaseno
+      ORDER BY lp.mbno::numeric, lp.loancaseno
     `;
 
     const queryParams = [...params];
@@ -604,11 +616,16 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
         totalInstallments: l.total_installments,
         installmentAmount: parseFloat(l.installment_amount) || 0,
         disbursementDate: l.disbursement_date,
+        appliedDate: l.applied_date,
         appliedAmount: parseFloat(l.applied_amount) || 0,
-        surety1Mbno: l.surety1_mbno || '',
-        surety1Name: l.surety1_name || '',
-        surety2Mbno: l.surety2_mbno || '',
-        surety2Name: l.surety2_name || ''
+        // ES-717: member 0 means "no surety" (the legacy prints nothing); it used to be printed as 0
+        surety1Mbno: Number(l.surety1_mbno) ? String(l.surety1_mbno) : '',
+        surety1Name: Number(l.surety1_mbno) ? (l.surety1_name || '') : '',
+        surety2Mbno: Number(l.surety2_mbno) ? String(l.surety2_mbno) : '',
+        surety2Name: Number(l.surety2_mbno) ? (l.surety2_name || '') : '',
+        // the application's own flags drive the legacy row colours; null when the loan has no application row
+        sanctioned: l.flg_sanctioned === null || l.flg_sanctioned === undefined ? null : String(l.flg_sanctioned).trim().toUpperCase() === 'Y',
+        paid: l.flg_paid === null || l.flg_paid === undefined ? null : String(l.flg_paid).trim().toUpperCase() === 'Y',
       })),
       societyName: society.name || 'EMP ESPAT EMPLOYEES CO-OP CREDIT SOCIETY LTD.',
       societyAddress: society.address || 'Sector 27A, Nigdi, Pradhikaran, Pune - 411044',
@@ -620,13 +637,14 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
    */
   async getSuretyRegister(dto: { memberFrom?: string; memberTo?: string; memberNo?: string; loanType?: string; limit?: number; offset?: number }) {
     const { limit, offset, memberFrom, memberTo, memberNo, loanType } = dto;
+    const MAX_MEMBERS = 1000; // the legacy window: "Select Upto 1000 Members"
 
     const baseQuery = `
       FROM loan_pending lp
       LEFT JOIN member_master m ON m.mbno = lp.mbno
       LEFT JOIN member_master s1 ON s1.mbno = lp.g1mbno
       LEFT JOIN member_master s2 ON s2.mbno = lp.g2mbno
-      LEFT JOIN loan_master lm ON lp.loancaseno = lm.loancaseno AND lm.mbno = lp.mbno
+      LEFT JOIN loan_master lm ON lp.loancaseno = lm.loancaseno AND lm.mbno = lp.mbno AND lm.loantype = lp.loantype
       WHERE 1=1
     `;
 
@@ -635,9 +653,21 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
 
     // Handle member range filter
     if (memberFrom && memberTo) {
+      const a = Number(String(memberFrom).trim());
+      const b = Number(String(memberTo).trim());
+      if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0) throw new BadRequestException('From and To member numbers must be numbers');
+      // the range may be typed either way round
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      // As the legacy: a range of more than 1000 members is refused with a message, never cut short without saying so
+      const cnt = await this.dataSource.query(`SELECT COUNT(*) AS n FROM member_master WHERE mbno BETWEEN $1::numeric AND $2::numeric`, [lo, hi]);
+      const inRange = parseInt(cnt?.[0]?.n ?? '0', 10) || 0;
+      if (inRange > MAX_MEMBERS) {
+        throw new BadRequestException(`Select upto ${MAX_MEMBERS} members: this range has ${inRange}. Narrow the From and To member numbers.`);
+      }
       // bigint: member numbers go above 2,147,483,647 (test members 9999962xxx), integer overflowed and the report failed
       whereClause += ` AND CAST(lp.mbno AS bigint) BETWEEN CAST($${params.length + 1} AS bigint) AND CAST($${params.length + 2} AS bigint)`;
-      params.push(String(memberFrom).trim(), String(memberTo).trim());
+      params.push(String(lo), String(hi));
     } else if (memberNo) {
       whereClause += ` AND (CAST(lp.mbno AS text) = $${params.length + 1} OR CAST(lp.g1mbno AS text) = $${params.length + 1} OR CAST(lp.g2mbno AS text) = $${params.length + 1})`;
       params.push(memberNo);
@@ -649,46 +679,50 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       params.push(loanType);
     }
 
-    // Get total count
-    const totalCountRes = await this.dataSource.query(`SELECT COUNT(*) ${baseQuery} ${whereClause}`, params);
-    const totalCount = parseInt(totalCountRes[0].count);
-
+    const fullName = (a: string) => `REGEXP_REPLACE(TRIM(COALESCE(${a}.prefix, '') || ' ' || COALESCE(${a}.f_name, '') || ' ' || COALESCE(${a}.m_name, '') || ' ' || COALESCE(${a}.l_name, '')), '\\s+', ' ', 'g')`;
     let query = `
-      SELECT 
+      SELECT
         lp.mbno as member_no,
-        TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.l_name, '')) as member_name,
+        ${fullName('m')} as member_name,
         lp.loancaseno as loan_no,
         lp.loantype as loan_type,
         CAST(lp.sanctioned_amt AS numeric) as loan_amount,
         lp.g1mbno as surety_mbno,
-        TRIM(COALESCE(s1.f_name, '') || ' ' || COALESCE(s1.l_name, '')) as surety_name,
+        ${fullName('s1')} as surety_name,
+        lp.g2mbno as surety2_mbno,
+        ${fullName('s2')} as surety2_name,
         CAST(COALESCE(lm.balance, 0) AS numeric) as outstanding_balance
       ${baseQuery} ${whereClause}
-      ORDER BY lp.loancaseno DESC
+      ORDER BY lp.mbno, lp.loancaseno DESC
     `;
 
+    // Every row of a range of at most 1000 members is returned: it used to stop silently at 500 rows.
+    // An explicit limit still works (capped), for callers that page.
     const queryParams = [...params];
-    const finalLimit = limit || 500;
-    query += ` LIMIT $${queryParams.length + 1}`;
-    queryParams.push(finalLimit);
-
-    if (offset !== undefined) {
+    if (limit !== undefined && Number(limit) > 0) {
+      query += ` LIMIT $${queryParams.length + 1}`;
+      queryParams.push(Math.min(Math.floor(Number(limit)), 50000));
+    }
+    if (offset !== undefined && Number(offset) > 0) {
       query += ` OFFSET $${queryParams.length + 1}`;
-      queryParams.push(offset);
+      queryParams.push(Math.floor(Number(offset)));
     }
 
     const result = await this.dataSource.query(query, queryParams);
 
-    // Transform data to match frontend expectations
+    // member 0 means "no surety": nothing is printed for it (it used to print 0)
+    const has = (v: any) => Number(v) > 0;
     return result.map((r: any, idx: number) => ({
-      key: ((offset || 0) + idx).toString(),
+      key: ((Number(offset) || 0) + idx).toString(),
       mbno: r.member_no,
       memberName: r.member_name,
       loanNo: r.loan_no,
       loanType: r.loan_type,
       loanAmount: parseFloat(r.loan_amount) || 0,
-      suretyMbno: r.surety_mbno,
-      suretyName: r.surety_name,
+      suretyMbno: has(r.surety_mbno) ? String(r.surety_mbno) : '',
+      suretyName: has(r.surety_mbno) ? (r.surety_name || '') : '',
+      surety2Mbno: has(r.surety2_mbno) ? String(r.surety2_mbno) : '',
+      surety2Name: has(r.surety2_mbno) ? (r.surety2_name || '') : '',
       outstandingBalance: parseFloat(r.outstanding_balance) || 0
     }));
   }
@@ -856,39 +890,43 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
    * Get Loan Nil Certificate (NOC)
    */
   async getLoanNilCertificate(memberNo: string) {
-    // Check for active loans (balance > 0)
-    const activeLoans = await this.dataSource.query(`
-      SELECT 
-        loantype as head_name,
-        loancaseno as head_code,
-        CAST(balance AS numeric) as balance
-      FROM loan_master 
-      WHERE mbno = $1 AND CAST(balance AS numeric) > 0
-    `, [memberNo]);
+    const no = String(memberNo ?? '').trim();
+    if (!/^\d+$/.test(no)) throw new BadRequestException('Member number must be a number');
 
-    // Get member info
+    // The member first: a certificate must never say "no outstanding loan" for a member that does not exist
+    // (it used to answer "Member 999 ... nil" for any number).
     const memberRes = await this.dataSource.query(`
-      SELECT TRIM(COALESCE(f_name, '') || ' ' || COALESCE(l_name, '')) as member_name, memb_date as doj
-      FROM member_master WHERE mbno = $1
-    `, [memberNo]);
+      SELECT REGEXP_REPLACE(TRIM(COALESCE(prefix, '') || ' ' || COALESCE(f_name, '') || ' ' || COALESCE(m_name, '') || ' ' || COALESCE(l_name, '')), '\\s+', ' ', 'g') AS member_name,
+             memb_date AS doj
+      FROM member_master WHERE mbno = $1::numeric LIMIT 1
+    `, [no]);
+    if (!Array.isArray(memberRes) || memberRes.length === 0) throw new NotFoundException(`Member ${no} not found`);
+    const member = memberRes[0];
 
-    const member = memberRes[0] || { member_name: `Member ${memberNo}`, doj: null };
+    // Active loans: a loan is outstanding while its principal balance is above zero
+    const activeLoans = await this.dataSource.query(`
+      SELECT
+        loantype AS loan_type,
+        loancaseno AS case_no,
+        CAST(balance AS numeric) AS balance
+      FROM loan_master
+      WHERE mbno = $1::numeric AND CAST(balance AS numeric) > 0
+      ORDER BY loantype, loancaseno
+    `, [no]);
 
+    const typeName = (t: string) => (t === 'RLN' ? 'Regular Loan' : t === 'ALN' ? 'Emergency Loan' : t === 'ELN' ? 'Loan Against RD' : t);
+    // The window prints the data directly; the global response wrapper adds the success envelope once
+    // (this method used to wrap it a second time, so the window never found the member and said "not found").
     return {
-      success: true,
-      data: {
-        memberNo,
-        memberName: member.member_name,
-        joiningDate: member.doj,
-        isNil: activeLoans.length === 0,
-        outstandingLoans: activeLoans.map((l: any) => ({
-          headName: l.head_name === 'RLN' ? 'Regular Loan' :
-            l.head_name === 'ALN' ? 'Emergency Loan' :
-              l.head_name === 'ELN' ? 'Loan Against RD' : l.head_name,
-          headCode: l.head_code,
-          balance: parseFloat(l.balance) || 0
-        }))
-      }
+      memberNo: String(Number(no)),
+      memberName: member.member_name,
+      joiningDate: member.doj,
+      isNil: activeLoans.length === 0,
+      outstandingLoans: activeLoans.map((l: any) => ({
+        headName: typeName(String(l.loan_type ?? '').trim()),
+        headCode: l.case_no,
+        balance: Math.round((parseFloat(l.balance) || 0) * 100) / 100,
+      })),
     };
   }
 
@@ -898,16 +936,19 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
    */
   async getLoanContributionsRegister(dto: { memberNo: string; fromDate: string; toDate: string }) {
     const { memberNo, fromDate, toDate } = dto;
+    if (!/^\d+$/.test(String(memberNo ?? '').trim())) throw new BadRequestException('Member number must be a number');
+    // a reversed period used to be accepted and the register came out empty or odd
+    if (fromDate && toDate && String(fromDate) > String(toDate)) throw new BadRequestException('From date cannot be after To date');
 
     // 1. Get Member Info
     const memberRes = await this.dataSource.query(`
       SELECT 
         mbno, 
-        TRIM(COALESCE(f_name, '') || ' ' || COALESCE(l_name, '')) as name,
+        REGEXP_REPLACE(TRIM(COALESCE(prefix, '') || ' ' || COALESCE(f_name, '') || ' ' || COALESCE(m_name, '') || ' ' || COALESCE(l_name, '')), '\\s+', ' ', 'g') as name,
         present_address as address
       FROM member_master 
-      WHERE CAST(mbno AS text) = $1
-    `, [memberNo]);
+      WHERE mbno = $1::numeric
+    `, [String(memberNo).trim()]);
 
     if (memberRes.length === 0) {
       throw new NotFoundException('Member not found');

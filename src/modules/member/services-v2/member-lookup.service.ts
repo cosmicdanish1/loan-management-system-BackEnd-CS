@@ -15,7 +15,7 @@ export class MemberLookupService {
     /**
      * Lookup members for loan application and other forms
      */
-    async lookupMembers(search?: string, limit?: number, offset?: number): Promise<MemberLookupResponseDto[]> {
+    async lookupMembers(search?: string, limit?: number, offset?: number, has?: string): Promise<MemberLookupResponseDto[]> {
         try {
             console.log('[MemberLookup] Looking up members with search:', search, 'limit:', limit, 'offset:', offset);
 
@@ -38,6 +38,14 @@ export class MemberLookupService {
                 searchClause = `AND (REGEXP_REPLACE(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g') ILIKE $3 OR m.mbno::text ILIKE $3)`;
             }
 
+            // Optional "only members that hold X" filter (the RD/CD Statement lists members with a compulsory deposit): a fixed
+            // whitelist, never a value from the caller put into the SQL.
+            let hasClause = '';
+            if (String(has ?? '').trim().toLowerCase() === 'cd') {
+                hasClause = `AND (EXISTS (SELECT 1 FROM ledger lg WHERE lg.mbno = m.mbno AND lg.code = 'L1004')
+                  OR EXISTS (SELECT 1 FROM fundsmaster fm WHERE fm.mbno = m.mbno AND COALESCE(fm.cdopbal, 0) <> 0))`;
+            }
+
             const query = `
         SELECT DISTINCT
           m.mbno as memberNo,
@@ -49,6 +57,7 @@ export class MemberLookupService {
         LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
         WHERE (m.isactive = 'Y' OR m.isactive = '1') AND m.mbno IS NOT NULL
         ${searchClause}
+        ${hasClause}
         ORDER BY REGEXP_REPLACE(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g')
         LIMIT $1 OFFSET $2
       `;

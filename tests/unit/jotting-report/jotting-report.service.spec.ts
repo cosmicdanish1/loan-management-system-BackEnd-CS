@@ -36,61 +36,114 @@ describe('JottingReportService lists', () => {
   });
 });
 
-describe('JottingReportService report', () => {
+// The report asks the head master for the head type first, then runs one balance query.
+const routed = (headType: string, pflag = '', rows: any[] = []) => {
+  const dataSource: any = {
+    query: jest.fn(async (sql: string) => (/FROM headmaster WHERE code = \$1/.test(sql) ? (headType === '__none__' ? [] : [{ headType, pflag }]) : rows)),
+  };
+  return { service: new JottingReportService(dataSource), dataSource };
+};
+const mainSql = (ds: any): string => String(ds.query.mock.calls[1][0]);
+const mainParams = (ds: any): any[] => ds.query.mock.calls[1][1];
+
+describe('JottingReportService report (legacy Pr_JottingReport)', () => {
   it('binds the head and the as-on date first and defaults to member-number order', async () => {
-    const { service, dataSource } = build([
-      { memberNo: 1001, memberName: 'Asha Patil', wing: 'Main', office: '1', balance: '250.00' },
-    ]);
-
-    const rows = await service.getJottingReport({ headCode: 'L1001', asOnDate: '2026-09-30' });
-
+    const { service, dataSource } = routed('OTH', '', [{ memberNo: 1001, memberName: 'Asha Patil', balance: '250.00' }]);
+    const rows = await service.getJottingReport({ headCode: 'A1019', asOnDate: '2026-11-14' });
     expect(rows).toHaveLength(1);
-    const [sql, params] = dataSource.query.mock.calls[0];
-    expect(params).toEqual(['L1001', '2026-09-30']);
-    expect(sql).toContain('l.code = $1');
-    expect(sql).toContain('l.trans_date <= $2::date');
-    expect(sql).toContain('ORDER BY mm.mbno');
+    expect(dataSource.query.mock.calls[0][1]).toEqual(['A1019']);
+    expect(mainParams(dataSource)).toEqual(['A1019', '2026-11-14']);
+    expect(mainSql(dataSource)).toContain('l.code = $1');
+    expect(mainSql(dataSource)).toContain('l.trans_date::date <= $2::date');
+    expect(mainSql(dataSource)).toContain('ORDER BY "memberNo"');
   });
 
-  it('adds the wing and office filters as bound parameters $3 and $4', async () => {
-    const { service, dataSource } = build();
-    await service.getJottingReport({
-      headCode: 'L1001', asOnDate: '2026-09-30', wingName: 'Main', officeName: '12',
-    });
+  it('leaves members whose balance is zero out, as the legacy does', async () => {
+    const { service, dataSource } = routed('OTH');
+    await service.getJottingReport({ headCode: 'A1019', asOnDate: '2026-11-14' });
+    expect(mainSql(dataSource)).toContain('WHERE t."balance" <> 0');
+  });
 
-    const [sql, params] = dataSource.query.mock.calls[0];
-    expect(sql).toContain('wm.wname = $3');
-    expect(sql).toContain('mm.officeno::text = $4');
-    expect(params).toEqual(['L1001', '2026-09-30', 'Main', '12']);
+  it('wing and office filters are bound parameters after the head and the date', async () => {
+    const { service, dataSource } = routed('OTH');
+    await service.getJottingReport({ headCode: 'A1019', asOnDate: '2026-11-14', wingNo: '1', officeNo: '1' });
+    expect(mainSql(dataSource)).toContain('mm.wingno::text = $3::text');
+    expect(mainSql(dataSource)).toContain('mm.officeno::text = $4::text');
+    expect(mainParams(dataSource)).toEqual(['A1019', '2026-11-14', '1', '1']);
+  });
+
+  it('the older name-based filters still work', async () => {
+    const { service, dataSource } = routed('OTH');
+    await service.getJottingReport({ headCode: 'A1019', asOnDate: '2026-11-14', wingName: 'Main', officeName: '12' });
+    expect(mainSql(dataSource)).toContain('wm.wname = $3');
+    expect(mainSql(dataSource)).toContain('mm.officeno::text = $4::text');
+    expect(mainParams(dataSource)).toEqual(['A1019', '2026-11-14', 'Main', '12']);
   });
 
   it('sorts by member name only when asked', async () => {
-    const { service, dataSource } = build();
-    await service.getJottingReport({ headCode: 'L1001', asOnDate: '2026-09-30', sortBy: 'Name' });
-    expect(dataSource.query.mock.calls[0][0]).toContain('ORDER BY "memberName"');
+    const { service, dataSource } = routed('OTH');
+    await service.getJottingReport({ headCode: 'A1019', asOnDate: '2026-11-14', sortBy: 'Name' });
+    expect(mainSql(dataSource)).toContain('ORDER BY "memberName"');
   });
 
-  it('counts legacy receipt/payment rows in the member balance, like the Day Book does', async () => {
-    const { service, dataSource } = build();
-    await service.getJottingReport({ headCode: 'L1001', asOnDate: '2026-09-30' });
-
-    const sql = dataSource.query.mock.calls[0][0];
-    expect(sql).toContain("l.trans_type IN ('CR', 'R')");
-    expect(sql).toContain("l.trans_type IN ('DR', 'P')");
+  it('counts legacy receipt / payment rows as credit / debit, like the Day Book', async () => {
+    const { service, dataSource } = routed('OTH');
+    await service.getJottingReport({ headCode: 'A1019', asOnDate: '2026-11-14' });
+    expect(mainSql(dataSource)).toContain("l.trans_type IN ('CR', 'R')");
+    expect(mainSql(dataSource)).toContain("l.trans_type IN ('DR', 'P')");
   });
 
-  it("uses the head's own normal direction for the balance sign", async () => {
-    const { service, dataSource } = build();
-    await service.getJottingReport({ headCode: 'A1002', asOnDate: '2026-09-30' });
+  it('I and L heads are credit-normal (credit - debit); A and E heads are debit-normal (debit - credit)', async () => {
+    for (const [code, expected] of [['L1004', 'mv.cr - mv.dr'], ['I1002', 'mv.cr - mv.dr'], ['A1047', 'mv.dr - mv.cr'], ['E1026', 'mv.dr - mv.cr']] as const) {
+      const { service, dataSource } = routed('OTH');
+      await service.getJottingReport({ headCode: code, asOnDate: '2026-11-14' });
+      expect(mainSql(dataSource)).toContain(`op.ob + ${expected}`);
+    }
+  });
 
-    const statements = dataSource.query.mock.calls.map(([sql]: any) => String(sql));
-    // A loan head is debit-normal: a member who owes 5,000 must show +5,000, not -5,000.
-    expect(statements.some((sql) => /headmaster/i.test(sql) && /pflag/i.test(sql))).toBe(true);
+  it('a head with another first letter takes its direction from the head pflag', async () => {
+    const a = routed('OTH', 'A'); await a.service.getJottingReport({ headCode: 'X9999', asOnDate: '2026-11-14' });
+    expect(mainSql(a.dataSource)).toContain('mv.dr - mv.cr');
+    const b = routed('OTH', 'L'); await b.service.getJottingReport({ headCode: 'X9999', asOnDate: '2026-11-14' });
+    expect(mainSql(b.dataSource)).toContain('mv.cr - mv.dr');
+  });
+
+  it('loan heads start from the loan master opening balance of their own loan type', async () => {
+    for (const t of ['RLN', 'ALN', 'MLN', 'ELN', 'EDL', 'SLN', 'FLN']) {
+      const { service, dataSource } = routed(t);
+      await service.getJottingReport({ headCode: 'A1002', asOnDate: '2026-11-14' });
+      expect(mainSql(dataSource)).toContain(`FROM loan_master WHERE loantype = '${t}' GROUP BY mbno`);
+      expect(mainSql(dataSource)).not.toContain('flg_retire'); // the legacy lists retired members' loans too
+    }
+  });
+
+  it('share, FRS 1, FRS 2 and compulsory deposit start from the funds master opening column', async () => {
+    const cols: Record<string, string> = { SHR: 'shareopbal', MD: 'mdopbal', MD1: 'md1_opbal', MD2: 'md2_opbal', CD: 'cdopbal' };
+    for (const [t, col] of Object.entries(cols)) {
+      const { service, dataSource } = routed(t);
+      await service.getJottingReport({ headCode: 'L1001', asOnDate: '2026-11-14' });
+      expect(mainSql(dataSource)).toContain(`MAX(COALESCE(${col}, 0)) AS ob FROM fundsmaster GROUP BY mbno`);
+    }
+  });
+
+  it('retired members are left out of FRS and deposit heads but not the share head', async () => {
+    const md = routed('MD'); await md.service.getJottingReport({ headCode: 'L1002', asOnDate: '2026-11-14' });
+    expect(mainSql(md.dataSource)).toContain("COALESCE(UPPER(TRIM(mm.flg_retire)), 'N') = 'N'");
+    const shr = routed('SHR'); await shr.service.getJottingReport({ headCode: 'L1001', asOnDate: '2026-11-14' });
+    expect(mainSql(shr.dataSource)).not.toContain('flg_retire');
+  });
+
+  it('every other head (OTH, BANK, unknown, no head row) has no opening balance and lists all members', async () => {
+    for (const t of ['OTH', 'BANK', '', '__none__']) {
+      const { service, dataSource } = routed(t);
+      await service.getJottingReport({ headCode: 'A1019', asOnDate: '2026-11-14' });
+      expect(mainSql(dataSource)).toContain('SELECT mbno, 0 AS ob FROM member_master');
+    }
   });
 
   it('wraps a report query failure', async () => {
-    const { service } = build(new Error('db down'));
-    await expect(service.getJottingReport({ headCode: 'L1001', asOnDate: '2026-09-30' }))
+    const dataSource: any = { query: jest.fn().mockRejectedValue(new Error('db down')) };
+    await expect(new JottingReportService(dataSource).getJottingReport({ headCode: 'L1001', asOnDate: '2026-11-14' }))
       .rejects.toThrow(/Failed to generate jotting report/);
   });
 });

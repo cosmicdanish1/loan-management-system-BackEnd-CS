@@ -68,6 +68,11 @@ export class SupportQueryController {
         return this.service.listAll(status);
     }
 
+    @Get(':id/history')
+    history(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
+        return this.service.historyOf(id, reporterOf(req));
+    }
+
     @Get(':id')
     one(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
         return this.service.getOne(id, reporterOf(req));

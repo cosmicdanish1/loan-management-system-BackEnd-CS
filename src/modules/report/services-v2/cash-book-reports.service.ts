@@ -222,24 +222,31 @@ export class CashBookReportsService {
         const startStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-01`;
         const endStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-        // Get total count (using subquery to count groups)
+        // ES-709: built from the LEDGER, as the legacy rebuilds its Monthly Cash Book for the chosen month. It used to read the
+        // stored tblcashbook, which only holds the days posted by this app (95 of 2,167 days), so a migrated month showed a
+        // handful of heads, narration text as head names and totals a hundred times too small.
+        // Legacy layout (checked on Nov-2026): one line per head, every leg of the month except Cash-In-Hand, Receipt = credit
+        // legs, Payment = debit legs, in every mode (bank heads included). Opening = Cash-In-Hand before the month,
+        // Total = Opening + Total Receipt, Closing = Total - Total Payment.
+        const monthFilter = `l.trans_date::date >= $1::date AND l.trans_date::date <= $2::date
+            AND l.code IS NOT NULL AND TRIM(l.code) <> '' AND l.code <> 'A1001'`;
+
         const countRes = await this.dataSource.query(`
-            SELECT COUNT(DISTINCT headcode) as count 
-            FROM tblcashbook 
-            WHERE trans_date::date >= $1::date AND trans_date::date <= $2::date
+            SELECT COUNT(DISTINCT l.code) AS count FROM ledger l WHERE ${monthFilter}
         `, [startStr, endStr]);
         const totalCount = parseInt(countRes[0].count);
 
         let query = `
-      SELECT 
-        headcode as code,
-        MAX(headname) as "headName",
-        SUM(COALESCE(rcash, 0) + COALESCE(rtransfer, 0)) as receipt,
-        SUM(COALESCE(pcash, 0) + COALESCE(ptransfer, 0)) as payment
-      FROM tblcashbook
-      WHERE trans_date IS NOT NULL
-        AND trans_date::date >= $1::date
-        AND trans_date::date <= $2::date
+      SELECT headcode AS code, MAX(headname) AS "headName", SUM(receipt) AS receipt, SUM(payment) AS payment
+      FROM (
+        SELECT l.code AS headcode,
+               COALESCE(h.head_name, l.code) AS headname,
+               CASE WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(l.trans_amt AS numeric) ELSE 0 END AS receipt,
+               CASE WHEN l.trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(l.trans_amt AS numeric) ELSE 0 END AS payment
+          FROM ledger l
+          LEFT JOIN headmaster h ON h.code = l.code
+         WHERE ${monthFilter}
+      ) x
       GROUP BY headcode
       ORDER BY ${HEAD_ORDER_SQL('headcode')}
     `;
@@ -256,14 +263,16 @@ export class CashBookReportsService {
 
         const result = await this.dataSource.query(query, params);
 
-        // Same basis as the daily Cash-Book (1.2): cash + transfer movement in tblcashbook before the month.
-        const [ob] = await this.dataSource.query(`
-            SELECT COALESCE(SUM(COALESCE(rcash, 0) + COALESCE(rtransfer, 0) - COALESCE(pcash, 0) - COALESCE(ptransfer, 0)), 0) AS balance
-            FROM tblcashbook WHERE trans_date::date < $1::date
-        `, [startStr]);
-        const openingBalance = parseFloat(ob?.balance) || 0;
-        const monthReceipt = result.reduce((t: number, r: any) => t + (parseFloat(r.receipt) || 0), 0);
-        const monthPayment = result.reduce((t: number, r: any) => t + (parseFloat(r.payment) || 0), 0);
+        // The totals and the closing balance are for the WHOLE month, not for the page that limit / offset returned.
+        const [totals] = await this.dataSource.query(`
+            SELECT COALESCE(SUM(CASE WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(l.trans_amt AS numeric) ELSE 0 END), 0) AS receipt,
+                   COALESCE(SUM(CASE WHEN l.trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(l.trans_amt AS numeric) ELSE 0 END), 0) AS payment
+              FROM ledger l WHERE ${monthFilter}
+        `, [startStr, endStr]);
+        const [ob] = await this.dataSource.query(cashOpeningSql(), [startStr]);
+        const openingBalance = Math.round((parseFloat(ob?.balance) || 0) * 100) / 100;
+        const monthReceipt = parseFloat(totals?.receipt) || 0;
+        const monthPayment = parseFloat(totals?.payment) || 0;
 
         return {
             metadata: {
@@ -272,7 +281,9 @@ export class CashBookReportsService {
                 offset: offset || 0
             },
             openingBalance,
-            closingBalance: openingBalance + monthReceipt - monthPayment,
+            totalReceipt: Math.round(monthReceipt * 100) / 100,
+            totalPayment: Math.round(monthPayment * 100) / 100,
+            closingBalance: Math.round((openingBalance + monthReceipt - monthPayment) * 100) / 100,
             data: result.map((item: any, index: number) => ({
                 key: ((offset || 0) + index).toString(),
                 code: item.code || '',

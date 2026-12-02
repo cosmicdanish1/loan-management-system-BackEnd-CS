@@ -1138,6 +1138,10 @@ export class LoanReagreementService {
 
     /** Chain of cases and re-agreements around any case number of a loan. */
     async history(mbno: string, caseNo: string, loantype?: string) {
+        // bad numbers are a 400, not a database error
+        if (!/^\d+$/.test(String(mbno ?? '').trim()) || !/^\d+$/.test(String(caseNo ?? '').trim())) {
+            throw new BadRequestException('Member number and loan case number must be numbers');
+        }
         const all = await this.dataSource.query(
             `SELECT ${this.rowSelect} FROM loan_reagreements r WHERE r.mbno = $1 ${loantype ? 'AND r.loantype = $2' : ''} ORDER BY r.created_at`,
             loantype ? [mbno, loantype] : [mbno]);
@@ -1171,6 +1175,10 @@ export class LoanReagreementService {
             `SELECT lm.loancaseno::text AS case_no, lm.loantype, lm.loan_amt, lm.balance, lm.rate, lm.no_of_instal, lm.instal_amt,
                     lm.payment_date::date::text AS payment_date, lm.consolidated_into_loancaseno::text AS into_case
              FROM loan_master lm WHERE lm.mbno = $1 AND lm.loancaseno::text = ANY($2::text[])`, [mbno, cases]);
+        // a loan that exists nowhere (not in the loan master, not in any re-agreement) is a 404, not a one-line "history"
+        if (caseInfo.length === 0 && chain.length === 0) {
+            throw new NotFoundException(`Loan case ${caseNo} of member ${mbno} not found`);
+        }
         const docs = await this.dataSource.query(
             `SELECT reagreement_id, issue_no, issued_at, voided_at, (pdf_bytes IS NOT NULL) AS has_pdf, (png_bytes IS NOT NULL) AS has_png, (signed_scan_bytes IS NOT NULL) AS has_scan
              FROM loan_reagreement_documents WHERE reagreement_id = ANY($1::bigint[]) ORDER BY issue_no`, [chain.map(r => r.id)]);

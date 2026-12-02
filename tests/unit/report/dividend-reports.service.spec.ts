@@ -119,26 +119,66 @@ describe('DividendReportsService', () => {
     });
   });
 
-  describe('getInterestCertificate', () => {
-    it('aggregates annual interest earned across savings, RD and FD for a financial year', async () => {
-      dataSource.query
-        // Member info
-        .mockResolvedValueOnce([
-          { mbno: '1001', member_name: 'Asha Patil', pan: 'ABCDE1234F' },
-        ])
-        // Interest earnings
-        .mockResolvedValueOnce([
-          { account_type: 'SB', interest_amount: '450' },
-          { account_type: 'RD', interest_amount: '1200' },
-        ]);
+  describe('getInterestCertificate (legacy Pr_Rpt_GetInterestCertificate)', () => {
+    const member = { member_no: '610022854', member_name: 'VIKAS PATRE', pf_no: '149980', office_name: 'BHILAI' };
+    const sums = (repaid: any, intt: any) => [{ loan_repaid: repaid, interest_paid: intt }];
 
-      const cert = await service.getInterestCertificate({
-        memberNo: '1001',
-        year: 2026,
+    it('returns the loan repaid and the interest paid for the member in a From / To period', async () => {
+      dataSource.query.mockResolvedValueOnce([member]).mockResolvedValueOnce(sums('300000', '64500'));
+      const cert = await service.getInterestCertificate({ memberNo: '610022854', fromDate: '2024-04-01', toDate: '2025-03-31' });
+      expect(cert).toEqual({
+        memberNo: '610022854', memberName: 'VIKAS PATRE', pfNo: '149980', officeName: 'BHILAI',
+        fromDate: '2024-04-01', toDate: '2025-03-31', year: 2025, loanRepaid: 300000, totalInterest: 64500,
       });
+      expect(dataSource.query.mock.calls[1][1]).toEqual(['610022854', '2024-04-01', '2025-03-31']);
+    });
 
-      expect(cert).toBeDefined();
-      expect(dataSource.query).toHaveBeenCalled();
+    it('a financial year (the year it ends in) is 1 April to 31 March', async () => {
+      dataSource.query.mockResolvedValueOnce([member]).mockResolvedValueOnce(sums(0, 5375));
+      const cert = await service.getInterestCertificate({ memberNo: '610031566', year: 2020 });
+      expect(dataSource.query.mock.calls[1][1]).toEqual(['610031566', '2019-04-01', '2020-03-31']);
+      expect(cert).toMatchObject({ fromDate: '2019-04-01', toDate: '2020-03-31', year: 2020, loanRepaid: 0, totalInterest: 5375 });
+    });
+
+    it('reads the legacy rule: RLN repayments by demand receipt, and the income heads marked INTEREST = RLN, with the member as a number', async () => {
+      dataSource.query.mockResolvedValueOnce([member]).mockResolvedValueOnce(sums(0, 0));
+      await service.getInterestCertificate({ memberNo: '610022854', year: 2025 });
+      const sql = String(dataSource.query.mock.calls[1][0]);
+      expect(sql).toContain("l.acc_type = 'RLN'");
+      expect(sql).toContain("LEFT(l.receipt_vchr_no, 1) = 'D'");
+      expect(sql).toContain("UPPER(TRIM(interest)) = 'RLN'");
+      expect(sql).toContain('l.mbno = $1::numeric');
+      expect(String(dataSource.query.mock.calls[0][0])).toContain('m.mbno = $1::numeric');
+      expect(sql).not.toContain('interest_ledger');
+    });
+
+    it('a member with no regular-loan repayment still gets his interest (the legacy printed nothing for him)', async () => {
+      dataSource.query.mockResolvedValueOnce([member]).mockResolvedValueOnce(sums('0', '5375'));
+      const cert: any = await service.getInterestCertificate({ memberNo: '610031566', year: 2020 });
+      expect(cert.loanRepaid).toBe(0);
+      expect(cert.totalInterest).toBe(5375);
+    });
+
+    it('an unknown member gives null, and money is rounded to paise', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+      await expect(service.getInterestCertificate({ memberNo: '123', year: 2026 })).resolves.toBeNull();
+      dataSource.query.mockReset();
+      dataSource.query.mockResolvedValueOnce([member]).mockResolvedValueOnce(sums('0.1', '0.2000001'));
+      const cert: any = await service.getInterestCertificate({ memberNo: '610022854', year: 2026 });
+      expect(cert).toMatchObject({ loanRepaid: 0.1, totalInterest: 0.2 });
+    });
+
+    it('bad input is a clear 400, not a database error, and nothing is queried', async () => {
+      const bad: any[] = [
+        [{ memberNo: 'abc', year: 2026 }, /Member number/],
+        [{ memberNo: '', year: 2026 }, /Member number/],
+        [{ memberNo: '1' }, /financial year or From and To/],
+        [{ memberNo: '1', year: 1800 }, /financial year or From and To/],
+        [{ memberNo: '1', fromDate: '2025-04-01' }, /both From and To/],
+        [{ memberNo: '1', fromDate: '2026-04-01', toDate: '2025-04-01' }, /cannot be after/],
+      ];
+      for (const [dto, msg] of bad) await expect(service.getInterestCertificate(dto)).rejects.toThrow(msg);
+      expect(dataSource.query).not.toHaveBeenCalled();
     });
   });
 });

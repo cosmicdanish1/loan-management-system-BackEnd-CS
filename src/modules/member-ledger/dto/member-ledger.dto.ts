@@ -74,6 +74,8 @@ export class MemberLedgerSummaryDto {
 export class MemberDetailLedgerSummaryDto {
   memberNumber: string;
   memberName: string;
+  officeNo?: string;
+  officeName?: string;
   fromDate: string;
   toDate: string;
   openingByCode?: Record<string, number>;

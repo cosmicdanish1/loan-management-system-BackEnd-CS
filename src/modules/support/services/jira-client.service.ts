@@ -118,6 +118,19 @@ export class JiraClientService {
         if (!res.ok) throw new Error(`Jira attachment ${res.status}: ${(await res.text()).slice(0, 300)}`);
     }
 
+    /** The current status of one issue: its name and its category (new / indeterminate / done). Null when the issue no longer exists. */
+    async getIssueStatus(issueKey: string): Promise<{ name: string; category: string } | null> {
+        const res = await fetch(`${this.baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=status`, {
+            headers: { Authorization: this.authHeader, Accept: 'application/json' },
+            signal: AbortSignal.timeout(15000),
+        });
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error(`Jira ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        const s: any = (await res.json() as any)?.fields?.status;
+        if (!s?.name) return null;
+        return { name: String(s.name), category: String(s.statusCategory?.key || '') };
+    }
+
     private post(path: string, body: unknown) {
         return fetch(`${this.baseUrl}${path}`, {
             method: 'POST',

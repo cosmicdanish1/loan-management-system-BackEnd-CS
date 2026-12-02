@@ -144,20 +144,52 @@ describe('MemberReportsService', () => {
     });
   });
 
-  describe('getAccountBalanceReport', () => {
-    it('queries member accounts within account number range', async () => {
-      dataSource.query.mockResolvedValueOnce([
-        { mbno: '1001', balance: '500' },
-        { mbno: '1002', balance: '1200' },
-      ]);
+  describe('getAccountBalanceReport (Account Balance window)', () => {
+    const row = (over: Record<string, any> = {}) => ({ memberNo: '30001358', memberName: ' Mr HIMMAT SINGH ', shares: '100', compulsoryDeposit: '72744', frsBalance: '4200', regularLoan: '13524', emergencyLoan: '0', ...over });
 
-      const res = await service.getAccountBalanceReport({
-        fromAccountNo: '1001',
-        toAccountNo: '1010',
-      });
+    it('returns every figure the window draws, with the member number as text and a net balance that adds up', async () => {
+      dataSource.query.mockResolvedValueOnce([row()]);
+      const res = await service.getAccountBalanceReport({ fromAccountNo: '30001358', toAccountNo: '30001358' });
+      expect(res).toEqual([{
+        key: '0', memberNo: '30001358', memberName: 'Mr HIMMAT SINGH', shares: 100, compulsoryDeposit: 72744, frsBalance: 4200,
+        regularLoan: 13524, emergencyLoan: 0, netBalance: 63520, // 100 + 72,744 + 4,200 - 13,524
+      }]);
+    });
 
-      expect(res).toBeDefined();
-      expect(dataSource.query).toHaveBeenCalled();
+    it('the From and To may be typed either way round', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await service.getAccountBalanceReport({ fromAccountNo: '610031566', toAccountNo: '30019872' });
+      expect(dataSource.query.mock.calls[0][1]).toEqual([30019872, 610031566]);
+    });
+
+    it('reads the live tables (funds master, ledger, loan master), not the member_balances table', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await service.getAccountBalanceReport({ fromAccountNo: '1', toAccountNo: '2' });
+      const sql = String(dataSource.query.mock.calls[0][0]);
+      expect(sql).toContain('FROM fundsmaster');
+      expect(sql).toContain('FROM ledger');
+      expect(sql).toContain('FROM loan_master');
+      expect(sql).not.toContain('member_balances');
+      expect(sql).toContain("trans_type IN ('CR', 'R')"); // legacy receipt rows count as credit
+    });
+
+    it('a member with no funds or ledger row still lists, with zero balances (nothing is NaN)', async () => {
+      dataSource.query.mockResolvedValueOnce([row({ shares: null, compulsoryDeposit: undefined, frsBalance: 'x', regularLoan: null, emergencyLoan: null })]);
+      const [r] = await service.getAccountBalanceReport({ fromAccountNo: '1', toAccountNo: '2' });
+      expect(r).toMatchObject({ shares: 0, compulsoryDeposit: 0, frsBalance: 0, regularLoan: 0, emergencyLoan: 0, netBalance: 0 });
+    });
+
+    it('money is rounded to paise', async () => {
+      dataSource.query.mockResolvedValueOnce([row({ shares: '0.1', compulsoryDeposit: '0.2', frsBalance: '0', regularLoan: '0', emergencyLoan: '0' })]);
+      const [r] = await service.getAccountBalanceReport({ fromAccountNo: '1', toAccountNo: '2' });
+      expect(r.netBalance).toBe(0.3);
+    });
+
+    it('rejects a range that is not numeric with a clear message, not a database error', async () => {
+      for (const [a, b] of [['abc', '5'], ['5', ''], ['-1', '5'], ['x', 'y']]) {
+        await expect(service.getAccountBalanceReport({ fromAccountNo: a, toAccountNo: b })).rejects.toThrow(/must be numbers/);
+      }
+      expect(dataSource.query).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { parseSafeDate } from '../../shared/utils/date-utils';
 
@@ -30,14 +30,16 @@ export class DepositReportsService {
         const fromDate = dto.fromDate ? parseSafeDate(dto.fromDate) : null;
         const toDate = dto.toDate ? parseSafeDate(dto.toDate) : null;
 
-        // Builds "AND y.start_date >= $N AND y.start_date <= $M" against
+        // Builds "AND y.end_date >= $N AND y.start_date <= $M" (overlap) against
         // whatever params array the caller is assembling, appending the
         // date values (if given) and returning both the clause and the
         // updated params array — keeps each query's own $N numbering
         // self-contained instead of trying to renumber a shared clause.
         const withDateFilter = (params: any[]): { clause: string; params: any[] } => {
             const clauses: string[] = [];
-            if (fromDate) { params.push(fromDate); clauses.push(`y.start_date >= $${params.length}`); }
+            // a financial year belongs to the period when the two OVERLAP (it ended on or after From and began on or before To);
+            // comparing only its start date hid the running year as soon as From was after 1 April
+            if (fromDate) { params.push(fromDate); clauses.push(`y.end_date >= $${params.length}`); }
             if (toDate) { params.push(toDate); clauses.push(`y.start_date <= $${params.length}`); }
             return { clause: clauses.length ? ` AND ${clauses.join(' AND ')}` : '', params };
         };
@@ -239,30 +241,44 @@ export class DepositReportsService {
     async getDepositMaturity(dto: { fromDate: string; toDate: string; depositType?: string }) {
         const { fromDate, toDate, depositType } = dto;
 
+        // Both dates are needed and must be real dates: an empty or bad date used to be sent to the database as NULL and
+        // the report answered with an empty list, as if nothing matured.
+        const from = fromDate ? parseSafeDate(fromDate) : null;
+        const to = toDate ? parseSafeDate(toDate) : null;
+        if (!from || !to || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+            throw new BadRequestException('From and To must be valid dates');
+        }
+        if (from.getTime() > to.getTime()) throw new BadRequestException('From date cannot be after To date');
+        const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
         // Real FD/RD accounts live in fdmaster (fdrdflag 'F' = FD, 'R' = RD, status 'C' = closed).
         // The fixed_deposits / recurring_deposits tables are unused demo tables.
         const flag = depositType === 'Fixed Deposit' ? 'F' : depositType === 'Recurring Deposit' ? 'R' : null;
-        const params: any[] = [parseSafeDate(fromDate), parseSafeDate(toDate)];
+        if (depositType && depositType !== 'ALL' && !flag) throw new BadRequestException('Deposit type must be Fixed Deposit, Recurring Deposit or ALL');
+        const params: any[] = [iso(from), iso(to)];
         let flagClause = '';
         if (flag) {
             params.push(flag);
             flagClause = ` AND f.fdrdflag = $3`;
         }
 
+        // The maturity date is a date without a time: it is compared by day, so a deposit maturing on the To date is listed
+        // (a timestamp compared with a midnight To date dropped it).
         const result = await this.dataSource.query(`
       SELECT
         f.account_number as account_no,
         f.mbno as member_no,
-        TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.l_name, '')) as member_name,
+        REGEXP_REPLACE(TRIM(COALESCE(m.prefix, '') || ' ' || COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g') as member_name,
         CASE WHEN f.fdrdflag = 'R' THEN 'Recurring Deposit' ELSE 'Fixed Deposit' END as deposit_type,
         CAST(f.fdamount AS numeric) as amount,
+        f.depdate as deposit_date,
         f.matdate as due_date,
         CAST(f.rate AS numeric) as interest_rate,
         CAST(f.matamount AS numeric) as maturity_amount
       FROM fdmaster f
       LEFT JOIN member_master m ON m.mbno = f.mbno
       WHERE f.matdate IS NOT NULL
-        AND f.matdate >= $1 AND f.matdate <= $2
+        AND f.matdate::date >= $1::date AND f.matdate::date <= $2::date
         AND COALESCE(f.status, '') <> 'C'${flagClause}
       ORDER BY f.matdate ASC, f.account_number ASC
     `, params);
@@ -274,6 +290,7 @@ export class DepositReportsService {
             memberName: r.member_name,
             depositType: r.deposit_type,
             amount: parseFloat(r.amount) || 0,
+            depositDate: r.deposit_date,
             dueDate: r.due_date,
             interestRate: parseFloat(r.interest_rate) || 0,
             maturityAmount: parseFloat(r.maturity_amount) || 0
@@ -284,7 +301,8 @@ export class DepositReportsService {
      * Get share certificate
      */
     async getShareCertificate(dto: { memberNo: string; certificateNo?: string }) {
-        const { memberNo } = dto;
+        const memberNo = String(dto?.memberNo ?? '').trim();
+        if (!/^\d+$/.test(memberNo)) throw new BadRequestException('Member number must be a number');
 
         const query = `
       SELECT
@@ -293,18 +311,21 @@ export class DepositReportsService {
         m.present_address as address,
         m.memb_date as membership_date,
         d.name as office_name,
-        COALESCE((SELECT shareamt FROM fundsmaster WHERE mbno = m.mbno LIMIT 1), 0) as share_balance
+        -- the share balance is what the member carried in (fundsmaster) plus the movement on the share head; the fundsmaster
+        -- shareamt column is not kept up to date and printed 0 for members who hold shares
+        COALESCE((SELECT MAX(shareopbal) FROM fundsmaster WHERE mbno = m.mbno), 0)
+          + COALESCE((SELECT SUM(CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt WHEN trans_type IN ('DR', 'P') THEN -trans_amt ELSE 0 END)
+                        FROM ledger WHERE mbno = m.mbno AND code = 'L1001'), 0) as share_balance
       FROM member_master m
       LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
-      WHERE CAST(m.mbno AS text) = $1
+      WHERE m.mbno = $1::numeric
       LIMIT 1
     `;
 
         const result = await this.dataSource.query(query, [memberNo]);
 
-        if (result.length === 0) {
-            return null;
-        }
+        // an unknown member is a 404, not an empty 200 the window cannot tell from a blank certificate
+        if (result.length === 0) throw new NotFoundException(`Member ${memberNo} not found`);
 
         const r = result[0];
         return {

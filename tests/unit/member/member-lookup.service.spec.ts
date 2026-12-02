@@ -18,6 +18,34 @@ describe('MemberLookupService.lookupMembers', () => {
     await expect(svc.lookupMembers()).resolves.toEqual([{ memberNo: '610031566', memberName: 'A ANAND', officeNo: 1, wingNo: '1', officeName: 'BHILAI' }]);
   });
 
+  it('has=cd lists only members with a compulsory deposit (ledger rows on L1004 or an opening balance), as a fixed clause with no new parameter', async () => {
+    const { svc, query } = build();
+    await svc.lookupMembers(undefined, undefined, undefined, 'cd');
+    const [sql, params] = query.mock.calls[0];
+    expect(sql).toContain("lg.code = 'L1004'");
+    expect(sql).toContain('COALESCE(fm.cdopbal, 0) <> 0');
+    expect(params).toEqual([500, 0]);
+  });
+
+  it('has is case-insensitive and any other value is ignored, never put into the SQL', async () => {
+    const a = build(); await a.svc.lookupMembers(undefined, undefined, undefined, ' CD ');
+    expect(a.query.mock.calls[0][0]).toContain('L1004');
+    for (const v of [undefined, '', 'rd', "cd'; DROP TABLE ledger;--"]) {
+      const b = build(); await b.svc.lookupMembers(undefined, undefined, undefined, v as any);
+      expect(b.query.mock.calls[0][0]).not.toContain('L1004');
+      expect(b.query.mock.calls[0][0]).not.toContain('DROP');
+    }
+  });
+
+  it('has=cd and a search work together with the search keeping parameter $3', async () => {
+    const { svc, query } = build();
+    await svc.lookupMembers('anand', undefined, undefined, 'cd');
+    const [sql, params] = query.mock.calls[0];
+    expect(sql).toContain('ILIKE $3');
+    expect(sql).toContain('L1004');
+    expect(params).toEqual([500, 0, '%anand%']);
+  });
+
   it('defaults to 500 rows from offset 0 and sends no search clause', async () => {
     const { svc, query } = build();
     await svc.lookupMembers();

@@ -71,4 +71,18 @@ describe('MemberLedgerService carries the fundsmaster opening (ES-576)', () => {
     expect(r.openingByCode).toMatchObject({ L1001: 7000, L1002: 300, L1045: 40, A1002: 12 });
     expect(r.openingByCode.L1004).toBeUndefined(); // CDOPBAL is 0: nothing added
   });
+
+  it('heading carries the member office as the legacy prints it (Office :- [1]BHILAI)', async () => {
+    const base = sqlRouter();
+    const ds = { query: jest.fn(async (sql: string) => (/FROM division_master/.test(sql) ? [{ officeno: 1, name: 'BHILAI ' }] : base(sql))) };
+    const r = await build(ds, []).getMemberDetailLedgerReport({ memberNumber: '610021030', fromDate: '2015-04-02', toDate: '2027-03-31' } as any);
+    expect(r.officeNo).toBe('1');
+    expect(r.officeName).toBe('BHILAI');
+  });
+
+  it('heading never prints the word undefined when the office master has no row', async () => {
+    const r = await build({ query: sqlRouter() }, []).getMemberDetailLedgerReport({ memberNumber: '610021030', fromDate: '2015-04-02', toDate: '2027-03-31' } as any);
+    expect(r.officeName).toBe('');
+    expect(String(r.officeNo)).not.toContain('undefined');
+  });
 });

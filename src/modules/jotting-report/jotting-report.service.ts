@@ -72,80 +72,87 @@ export class JottingReportService {
     }
   }
 
+  /**
+   * The legacy Jotting Report (Pr_JottingReport): for ONE account head, the balance of every member as on a date.
+   * Balance = the member's opening balance on that head + the ledger movement up to the date, in the head's own direction
+   * (I and L heads: opening + credit - debit; A and E heads: opening + debit - credit). Members whose balance is zero are
+   * left out. The opening balance comes from where the legacy keeps it: the loan master for loan heads, the funds master
+   * for share / FRS 1 / FRS 2 / compulsory deposit, none for every other head. Legacy receipt / payment rows (R / P)
+   * count as credit / debit, as in the Day Book (ES-422).
+   */
   async getJottingReport(params: {
     headCode: string;
     asOnDate: string;
     wingName?: string;
+    wingNo?: string;
     officeName?: string;
+    officeNo?: string;
     sortBy?: string;
   }) {
     try {
-      const { headCode, asOnDate, wingName, officeName, sortBy = 'MBNO' } = params;
-      
-      console.log('[DEBUG] getJottingReport params:', params);
-      
-      let whereClause = `
-        WHERE mm.isactive = 'Y'
-        AND mm.mbno IS NOT NULL
-      `;
-      
+      const { headCode, asOnDate, wingName, wingNo, officeName, officeNo, sortBy = 'MBNO' } = params;
+
+      const headRows = await this.dataSource.query(
+        `SELECT UPPER(TRIM(COALESCE(headtype, ''))) AS "headType", UPPER(TRIM(COALESCE(pflag, ''))) AS pflag FROM headmaster WHERE code = $1 LIMIT 1`,
+        [headCode],
+      );
+      const head = Array.isArray(headRows) ? headRows[0] : undefined;
+      const headType: string = head?.headType ?? '';
+      const first = String(headCode).trim().charAt(0).toUpperCase();
+      // I and L heads are credit-normal, A and E heads debit-normal; any other first letter falls back to the head's pflag
+      const debitNormal = first === 'A' || first === 'E' ? true : first === 'I' || first === 'L' ? false : head?.pflag === 'A' || head?.pflag === 'E';
+
+      const LOAN_TYPES = ['RLN', 'ALN', 'MLN', 'ELN', 'EDL', 'SLN', 'FLN'];
+      const FUND_COLUMNS: Record<string, string> = { SHR: 'shareopbal', MD: 'mdopbal', MD1: 'md1_opbal', MD2: 'md2_opbal', CD: 'cdopbal' };
+      let openingSql: string;
+      let retiredOut = false;
+      if (LOAN_TYPES.includes(headType)) {
+        openingSql = `SELECT mbno, SUM(COALESCE(openbalance, 0)) AS ob FROM loan_master WHERE loantype = '${headType}' GROUP BY mbno`;
+      } else if (FUND_COLUMNS[headType]) {
+        openingSql = `SELECT mbno, MAX(COALESCE(${FUND_COLUMNS[headType]}, 0)) AS ob FROM fundsmaster GROUP BY mbno`;
+        retiredOut = headType !== 'SHR'; // the legacy leaves retired members out of the FRS and deposit heads, not the share head
+      } else {
+        openingSql = `SELECT mbno, 0 AS ob FROM member_master`;
+      }
+
       const queryParams: any[] = [headCode, asOnDate];
-      let paramIndex = 3;
-      
-      if (wingName) {
-        whereClause += ` AND wm.wname = $` + paramIndex;
-        queryParams.push(wingName);
-        paramIndex++;
-      }
-      
-      if (officeName) {
-        whereClause += ` AND mm.officeno::text = $` + paramIndex;
-        queryParams.push(officeName);
-        paramIndex++;
-      }
-      
-      const orderClause = sortBy === 'Name' ? 'ORDER BY "memberName"' : 'ORDER BY mm.mbno';
-      
+      let where = '';
+      if (retiredOut) where += ` AND COALESCE(UPPER(TRIM(mm.flg_retire)), 'N') = 'N'`;
+      if (wingNo) { queryParams.push(wingNo); where += ` AND mm.wingno::text = $${queryParams.length}::text`; }
+      if (wingName) { queryParams.push(wingName); where += ` AND wm.wname = $${queryParams.length}`; }
+      if (officeNo) { queryParams.push(officeNo); where += ` AND mm.officeno::text = $${queryParams.length}::text`; }
+      if (officeName) { queryParams.push(officeName); where += ` AND mm.officeno::text = $${queryParams.length}::text`; }
+
+      const orderClause = sortBy === 'Name' ? 'ORDER BY "memberName", "memberNo"' : 'ORDER BY "memberNo"';
+      const sign = debitNormal ? 'mv.dr - mv.cr' : 'mv.cr - mv.dr';
+
       const query = `
-        SELECT 
-          mm.mbno as "memberNo",
-          TRIM(CONCAT(
-            COALESCE(mm.prefix, ''), ' ',
-            COALESCE(mm.f_name, ''), ' ',
-            COALESCE(mm.m_name, ''), ' ',
-            COALESCE(mm.l_name, '')
-          )) as "memberName",
-          COALESCE(wm.wname, 'Unknown') as "wing",
-          COALESCE(mm.officeno::text, 'Unknown') as "office",
-          COALESCE(
-            (SELECT SUM(
-              CASE 
-                WHEN l.trans_type IN ('CR', 'R') THEN l.trans_amt::numeric
-                WHEN l.trans_type IN ('DR', 'P') THEN -l.trans_amt::numeric
-                ELSE 0
-              END
-            )
-            -- the head's own normal direction: an asset/expense head (pflag A or E, e.g. a loan) is debit-normal,
-            -- so a member who owes 5,000 shows +5,000; liability/income/reserve heads keep credits positive
-            * (CASE WHEN COALESCE((SELECT UPPER(TRIM(h.pflag)) FROM headmaster h WHERE h.code = $1 LIMIT 1), '') IN ('A', 'E') THEN -1 ELSE 1 END)
-            FROM ledger l 
-            WHERE l.mbno = mm.mbno 
-            AND l.code = $1
-            AND l.trans_date <= $2::date), 0
-          ) as "balance"
-        FROM member_master mm
-        LEFT JOIN wingmast wm ON mm.wingno = wm.wingno
-        ${whereClause}
+        SELECT * FROM (
+          SELECT
+            mm.mbno AS "memberNo",
+            TRIM(CONCAT(COALESCE(mm.prefix, ''), ' ', COALESCE(mm.f_name, ''), ' ', COALESCE(mm.m_name, ''), ' ', COALESCE(mm.l_name, ''))) AS "memberName",
+            mm.pfno AS "srNo",
+            COALESCE(wm.wname, 'Unknown') AS "wing",
+            COALESCE(mm.officeno::text, 'Unknown') AS "office",
+            mm.cbsac AS "cbsAcNo",
+            ROUND((op.ob + ${sign})::numeric, 2) AS "balance"
+          FROM (${openingSql}) op
+          JOIN member_master mm ON mm.mbno = op.mbno
+          LEFT JOIN wingmast wm ON mm.wingno = wm.wingno
+          LEFT JOIN LATERAL (
+            SELECT
+              COALESCE(SUM(CASE WHEN l.trans_type IN ('CR', 'R') THEN l.trans_amt::numeric ELSE 0 END), 0) AS cr,
+              COALESCE(SUM(CASE WHEN l.trans_type IN ('DR', 'P') THEN l.trans_amt::numeric ELSE 0 END), 0) AS dr
+            FROM ledger l
+            WHERE l.mbno = mm.mbno AND l.code = $1 AND l.trans_date::date <= $2::date
+          ) mv ON TRUE
+          WHERE 1 = 1 ${where}
+        ) t
+        WHERE t."balance" <> 0
         ${orderClause}
       `;
-      
-      console.log('[DEBUG] getJottingReport query:', query);
-      console.log('[DEBUG] getJottingReport queryParams:', queryParams);
-      
-      const result = await this.dataSource.query(query, queryParams);
-      console.log('[DEBUG] getJottingReport result:', result.length, 'records');
-      
-      return result;
+
+      return await this.dataSource.query(query, queryParams);
     } catch (error) {
       console.error('[ERROR] getJottingReport failed:', error.message);
       throw new Error(`Failed to generate jotting report: ${error.message}`);

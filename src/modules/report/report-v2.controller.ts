@@ -287,7 +287,7 @@ export class ReportV2Controller {
 
     @Post('interest-certificate')
     @ApiOperation({ summary: 'Get interest certificate' })
-    async getInterestCertificate(@Body() dto: { memberNo: string; year: number }) {
+    async getInterestCertificate(@Body() dto: { memberNo: string; year?: number; fromDate?: string; toDate?: string }) {
         return this.dividendReports.getInterestCertificate(dto);
     }
 
@@ -393,6 +393,17 @@ export class ReportV2Controller {
             includeZeroClosing !== 'false',
             includeZeroTransaction !== 'false',
         );
+    }
+
+    @RequireMenuAction('P_L_BALANCE_SHEET')
+    @Get('profit-loss')
+    @ApiOperation({ summary: 'Get Profit & Loss for a period' })
+    async getProfitLoss(
+        @Query('fromDate') fromDate: string,
+        @Query('toDate') toDate: string,
+        @Query('includeZeroTransaction') includeZeroTransaction?: string,
+    ) {
+        return this.financialStatements.getProfitLoss(fromDate, toDate, includeZeroTransaction !== 'false');
     }
 
     @Post('schedule/execute')

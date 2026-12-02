@@ -103,16 +103,18 @@ describe('society-calculator / deposit interest (SOP 15, 16, 18)', () => {
     expect(kpi(r, 'Total days')).toBe(400);
     expect(kpi(r, 'Interest')).toBe(8776.26);
   });
-  it('RD: 1,000 a month at 7 %, every installment on time = 455.00 (SOP 18.2)', () => {
+  // ES-629 (owner decision 2026-11-23): instalment interest follows the society's PRINTED chart (per 1,000, whole rupees), so the
+  // exact 455.00 of the older SOP formula is 456.00, as in the RD/CD windows that use the same function.
+  it('RD: 1,000 a month at 7 %, every installment on time = 456.00 (printed chart, ES-629)', () => {
     const r = computeRd({ monthlyAmount: 1000, fyStartDate: '2026-04-01' }, rules);
-    expect(kpi(r, 'Installment interest')).toBe(455);
-    expect(kpi(r, 'Total interest credited')).toBe(455);
+    expect(kpi(r, 'Installment interest')).toBe(456);
+    expect(kpi(r, 'Total interest credited')).toBe(456);
   });
-  it('RD late installment: eligible keeps 9 months, not eligible gets 6 (SOP 18.2)', () => {
+  it('RD late installment: eligible keeps 9 months, not eligible gets 6 (printed chart, ES-629)', () => {
     const rows = [{ dueMonth: '2026-07', status: 'LATE', paidDate: '2026-10-05' }];
     const yes = computeRd({ monthlyAmount: 1000, fyStartDate: '2026-04-01', installments: rows, fullInterestEligible: 'YES' }, rules);
     const no = computeRd({ monthlyAmount: 1000, fyStartDate: '2026-04-01', installments: rows, fullInterestEligible: 'NO' }, rules);
-    expect(kpi(yes, 'Installment interest')).toBe(52.5);
+    expect(kpi(yes, 'Installment interest')).toBe(53);
     expect(kpi(no, 'Installment interest')).toBe(35);
   });
   it('RD opening balance with a withdrawal: 20,000 then 15,000 from Sep = 1,195.83 (5 + 7 months, SOP 18.3)', () => {

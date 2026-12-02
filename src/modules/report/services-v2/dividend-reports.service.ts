@@ -390,39 +390,70 @@ export class DividendReportsService {
   }
 
   /**
-   * Get interest certificate
+   * Interest Certificate (legacy Pr_Rpt_GetInterestCertificate): for one member and a period, what the member repaid on the
+   * regular loan through demand receipts and the interest the member paid, that is the ledger movement on the income heads
+   * marked INTEREST = 'RLN' in the head master (I1002, I1013). The period is From / To dates, as the legacy; a financial
+   * year (the year it ends in) is still accepted. It used to read the interest_ledger table with a text member number
+   * against a numeric column, so every request failed with "Database operation failed". Unlike the legacy, a member with
+   * no regular-loan repayment in the period still gets his interest (the legacy printed nothing for him).
    */
-  async getInterestCertificate(dto: { memberNo: string; year: number }) {
-    const { memberNo, year } = dto;
+  async getInterestCertificate(dto: { memberNo: string; year?: number; fromDate?: string; toDate?: string }) {
+    const memberNo = String(dto?.memberNo ?? '').trim();
+    if (!/^\d+$/.test(memberNo)) throw new BadRequestException('Member number must be a number');
 
-    const query = `
-      SELECT 
-        m.mbno as member_no,
-        REGEXP_REPLACE(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g') as member_name,
-        m.pfno as pf_no,
-        d.name as office_name,
-        SUM(COALESCE(il.interest_amount, 0)) as total_interest
-      FROM member_master m
-      LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
-      LEFT JOIN interest_ledger il ON m.mbno = il.mbno AND EXTRACT(YEAR FROM il.to_date) = $2
-      WHERE m.mbno = $1
-      GROUP BY m.mbno, m.f_name, m.m_name, m.l_name, m.pfno, d.name
-    `;
-
-    const result = await this.dataSource.query(query, [memberNo, year]);
-
-    if (result.length === 0) {
-      return null;
+    let from: string;
+    let to: string;
+    if (dto.fromDate || dto.toDate) {
+      if (!dto.fromDate || !dto.toDate) throw new BadRequestException('Give both From and To dates');
+      const f = parseSafeDate(dto.fromDate);
+      const t = parseSafeDate(dto.toDate);
+      if (!f || !t || Number.isNaN(f.getTime()) || Number.isNaN(t.getTime())) throw new BadRequestException('From and To must be valid dates');
+      if (f.getTime() > t.getTime()) throw new BadRequestException('From date cannot be after To date');
+      const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      from = iso(f);
+      to = iso(t);
+    } else {
+      const year = Number(dto.year);
+      if (!Number.isInteger(year) || year < 1990 || year > 2100) throw new BadRequestException('Give a financial year or From and To dates');
+      from = `${year - 1}-04-01`;
+      to = `${year}-03-31`;
     }
 
-    const r = result[0];
+    const members = await this.dataSource.query(
+      `SELECT m.mbno AS member_no,
+              REGEXP_REPLACE(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g') AS member_name,
+              m.pfno AS pf_no, d.name AS office_name
+         FROM member_master m
+         LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
+        WHERE m.mbno = $1::numeric LIMIT 1`,
+      [memberNo],
+    );
+    if (!Array.isArray(members) || members.length === 0) return null;
+
+    const sums = await this.dataSource.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN l.acc_type = 'RLN' AND l.trans_type IN ('CR', 'R') AND LEFT(l.receipt_vchr_no, 1) = 'D' THEN l.trans_amt ELSE 0 END), 0) AS loan_repaid,
+         COALESCE(SUM(CASE WHEN l.code IN (SELECT code FROM headmaster WHERE UPPER(TRIM(interest)) = 'RLN')
+                           THEN CASE WHEN l.trans_type IN ('CR', 'R') THEN l.trans_amt WHEN l.trans_type IN ('DR', 'P') THEN -l.trans_amt ELSE 0 END
+                           ELSE 0 END), 0) AS interest_paid
+         FROM ledger l
+        WHERE l.mbno = $1::numeric AND l.trans_date::date BETWEEN $2::date AND $3::date`,
+      [memberNo, from, to],
+    );
+
+    const r = members[0];
+    const s = Array.isArray(sums) ? sums[0] : undefined;
+    const r2 = (v: any) => Math.round((Number(v) || 0) * 100) / 100;
     return {
-      memberNo: r.member_no,
+      memberNo: String(Number(r.member_no)),
       memberName: r.member_name,
       pfNo: r.pf_no,
       officeName: r.office_name,
-      year: year,
-      totalInterest: parseFloat(r.total_interest) || 0
+      fromDate: from,
+      toDate: to,
+      year: Number(to.slice(0, 4)),
+      loanRepaid: r2(s?.loan_repaid),
+      totalInterest: r2(s?.interest_paid),
     };
   }
 }

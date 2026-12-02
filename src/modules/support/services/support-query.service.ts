@@ -1,7 +1,8 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThan, Repository } from 'typeorm';
-import { SupportQuery } from '../entities/support-query.entity';
+import { SupportQuery, SupportStatus } from '../entities/support-query.entity';
+import { SupportQueryStatusHistory } from '../entities/support-query-status-history.entity';
 import { CreateSupportQueryDto } from '../dto/create-support-query.dto';
 import { JiraClientService } from './jira-client.service';
 import { TelegramClientService } from '../../alerts/telegram-client.service';
@@ -21,6 +22,30 @@ const TYPE_LABEL: Record<string, string> = {
 const MAX_ATTEMPTS = 5;
 const RETRY_INTERVAL_MS = 5 * 60 * 1000;
 
+/** Jira is asked about open tickets three times a day, inside office hours (server local time). */
+export const STATUS_CHECK_HOURS = [9, 13, 18];
+const STATUS_LAST_HOUR = 18; // nothing after 18:59
+const STATUS_TICK_MS = 5 * 60 * 1000;
+
+/** Jira status (name + category) to the four words the window shows. */
+export function mapJiraStatus(name: string, category: string): SupportStatus {
+    if (category === 'done') return /clos|cancel|reject|won.?t|declin|duplicate/i.test(name) ? 'CLOSED' : 'RESOLVED';
+    if (category === 'indeterminate') return 'IN_PROGRESS';
+    return 'OPEN';
+}
+
+/** The check slot that is due now, or null: a slot is due once its time has come and nothing was checked since it. */
+export function dueStatusSlot(now: Date, lastCheckedAt: Date | null): Date | null {
+    if (now.getHours() > STATUS_LAST_HOUR) return null;
+    let due: Date | null = null;
+    for (const h of STATUS_CHECK_HOURS) {
+        const slot = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, 0, 0, 0);
+        if (slot.getTime() <= now.getTime()) due = slot;
+    }
+    if (!due) return null;
+    return !lastCheckedAt || lastCheckedAt.getTime() < due.getTime() ? due : null;
+}
+
 export interface Reporter {
     userId: string | null;
     username: string | null;
@@ -35,6 +60,10 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
     /** Queries already announced on Discord (Telegram has its own retry/status columns). */
     private readonly discordNotified = new Set<number>();
     private timer?: NodeJS.Timeout;
+    private statusTimer?: NodeJS.Timeout;
+    private statusRunning = false;
+    /** Slots that found no open ticket, so the quiet slot is not asked about again every few minutes. */
+    private readonly emptySlots = new Set<number>();
 
     constructor(
         @InjectRepository(SupportQuery) private readonly repo: Repository<SupportQuery>,
@@ -42,16 +71,20 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
         private readonly telegram: TelegramClientService,
         private readonly alertSettings: AlertSettingsService,
         private readonly alerts: AlertService,
+        @InjectRepository(SupportQueryStatusHistory) private readonly history?: Repository<SupportQueryStatusHistory>,
     ) { }
 
     onModuleInit() {
         // Re-deliver anything that was saved while Jira/Telegram were down or not configured yet.
         this.timer = setInterval(() => this.retryPending().catch((e) => this.logger.error(e.message)), RETRY_INTERVAL_MS);
         this.timer.unref();
+        this.statusTimer = setInterval(() => this.checkStatuses().catch((e) => this.logger.error(e.message)), STATUS_TICK_MS);
+        this.statusTimer.unref();
     }
 
     onModuleDestroy() {
         if (this.timer) clearInterval(this.timer);
+        if (this.statusTimer) clearInterval(this.statusTimer);
     }
 
     /** Saves the query, then delivers in the background so the user is never kept waiting on Jira. */
@@ -72,6 +105,7 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
                 screenshotPath: screenshotPath || null,
             }),
         );
+        await this.history?.save(this.history.create({ queryId: saved.id, status: saved.status || 'OPEN', jiraStatusName: null, source: 'CREATED', changedAt: saved.createdAt }));
         void this.deliver(saved.id);
         return saved;
     }
@@ -91,6 +125,50 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
             throw new ForbiddenException('You can only view your own queries');
         }
         return q;
+    }
+
+    /** The moves of one ticket, oldest first. Same visibility rule as getOne. */
+    async historyOf(id: number, reporter: Reporter): Promise<SupportQueryStatusHistory[]> {
+        await this.getOne(id, reporter);
+        return this.history ? this.history.find({ where: { queryId: id }, order: { changedAt: 'ASC', id: 'ASC' } }) : [];
+    }
+
+    /**
+     * Reads the Jira status of every ticket that is still open. Runs only in a due slot, only when some ticket is open,
+     * and never calls Jira otherwise. Returns how many tickets changed.
+     */
+    async checkStatuses(now: Date = new Date(), force = false): Promise<number> {
+        if (this.statusRunning || !this.history || !this.jira.isConfigured()) return 0;
+        const last = await this.repo.createQueryBuilder('q').select('MAX(q.status_checked_at)', 'm').getRawOne();
+        const slot = force ? now : dueStatusSlot(now, last?.m ? new Date(last.m) : null);
+        if (!slot || (!force && this.emptySlots.has(slot.getTime()))) return 0;
+
+        const open = await this.repo.find({ where: { jiraStatus: 'SENT', status: In(['OPEN', 'IN_PROGRESS']) }, order: { id: 'ASC' }, take: 200 });
+        const keyed = open.filter((q) => q.jiraKey);
+        if (keyed.length === 0) { if (!force) this.emptySlots.add(slot.getTime()); return 0; }
+
+        this.statusRunning = true;
+        let changed = 0;
+        try {
+            for (const q of keyed) {
+                try {
+                    const s = await this.jira.getIssueStatus(q.jiraKey!);
+                    if (!s) { await this.repo.update(q.id, { statusCheckedAt: now }); continue; }
+                    const status = mapJiraStatus(s.name, s.category);
+                    const moved = status !== q.status || s.name !== q.jiraStatusName;
+                    await this.repo.update(q.id, { status, jiraStatusName: s.name, statusCheckedAt: now });
+                    if (moved) {
+                        await this.history.save(this.history.create({ queryId: q.id, status, jiraStatusName: s.name, source: 'JIRA', changedAt: now }));
+                        changed++;
+                    }
+                } catch (e: any) {
+                    this.logger.warn(`Status check failed for ${q.jiraKey}: ${e.message}`);
+                }
+            }
+        } finally {
+            this.statusRunning = false;
+        }
+        return changed;
     }
 
     /** Admin: reset the attempt counters and deliver again right now. */

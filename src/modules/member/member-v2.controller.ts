@@ -80,9 +80,10 @@ export class MemberV2Controller {
     async lookupMembers(
         @Query('search') search?: string,
         @Query('limit') limit?: number,
-        @Query('offset') offset?: number
+        @Query('offset') offset?: number,
+        @Query('has') has?: string
     ) {
-        return this.memberLookupService.lookupMembers(search, limit, offset);
+        return this.memberLookupService.lookupMembers(search, limit, offset, has);
     }
 
     @Get('details/:memberNo')

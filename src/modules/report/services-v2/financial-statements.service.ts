@@ -240,6 +240,64 @@ export class FinancialStatementsService {
         ), 1500);
     }
 
+    /**
+     * Profit & Loss for a period (the legacy "Profit and Loss" tab of P & L / Balance Sheet). Built from the ledger:
+     * income heads (I...) = credit - debit and expense heads (E...) = debit - credit of the legs dated inside
+     * From..To; surplus = income - expense, deficit when negative. A head with children is listed only when it has
+     * postings of its own (as in the head balances), the root and the section roots are left out. With
+     * includeZeroTransaction = false the heads without a posting in the period are hidden.
+     */
+    async getProfitLoss(fromDate: string, toDate: string, includeZeroTransaction = true) {
+        const real = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+        if (!real(fromDate) || !real(toDate)) throw new BadRequestException('fromDate and toDate must be valid dates in YYYY-MM-DD format.');
+        if (fromDate > toDate) throw new BadRequestException('fromDate cannot be after toDate.');
+
+        const rows = await this.dataSource.query(`
+            SELECT hm.code AS head_code, hm.head_name AS head_name,
+                   COALESCE(l.total_dr, 0) AS debit, COALESCE(l.total_cr, 0) AS credit, (l.code IS NOT NULL) AS has_movement
+              FROM headmaster hm
+              LEFT JOIN (
+                SELECT code,
+                       SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('DR', 'P') THEN CAST(trans_amt AS numeric) ELSE 0 END) AS total_dr,
+                       SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('CR', 'R') THEN CAST(trans_amt AS numeric) ELSE 0 END) AS total_cr
+                  FROM ledger
+                 WHERE trans_date::date >= $1::date AND trans_date::date <= $2::date
+                 GROUP BY code
+              ) l ON l.code = hm.code
+             WHERE (hm.code LIKE 'I%' OR hm.code LIKE 'E%')
+               AND hm.code <> 'M1000'
+               AND COALESCE(hm.pflag, '') <> 'R'
+               AND hm.parent_code IS NOT NULL AND hm.parent_code NOT IN ('', '0')
+               AND (NOT EXISTS (SELECT 1 FROM headmaster child WHERE child.parent_code = hm.code) OR l.code IS NOT NULL)
+             ORDER BY hm.code
+        `, [fromDate, toDate]);
+
+        const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+        const income: Array<{ headCode: string; headName: string; amount: number }> = [];
+        const expenses: Array<{ headCode: string; headName: string; amount: number }> = [];
+        for (const r of rows) {
+            if (!includeZeroTransaction && !r.has_movement) continue;
+            const debit = parseFloat(r.debit) || 0;
+            const credit = parseFloat(r.credit) || 0;
+            const isIncome = String(r.head_code).startsWith('I');
+            const line = { headCode: r.head_code, headName: r.head_name, amount: round2(isIncome ? credit - debit : debit - credit) };
+            (isIncome ? income : expenses).push(line);
+        }
+        const totalIncome = round2(income.reduce((s, r) => s + r.amount, 0));
+        const totalExpense = round2(expenses.reduce((s, r) => s + r.amount, 0));
+        const netResult = round2(totalIncome - totalExpense);
+        return {
+            success: true,
+            data: {
+                fromDate,
+                toDate,
+                income,
+                expenses,
+                totals: { totalIncome, totalExpense, netResult, result: netResult >= 0 ? 'SURPLUS' : 'DEFICIT' },
+            },
+        };
+    }
+
     private async computeBalanceSheet(asOnDate: string | undefined, includeZeroClosing: boolean, includeZeroTransaction: boolean) {
         const hasDate = asOnDate !== undefined;
         const base = hasDate ? HEAD_BALANCES_SELECT_AS_ON(1) : HEAD_BALANCES_SELECT;

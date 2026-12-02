@@ -298,10 +298,18 @@ export class MemberLedgerService {
       const totalDebits = entries.reduce((sum, e) => sum + e.debit, 0);
       const totalCredits = entries.reduce((sum, e) => sum + e.credit, 0);
       const memberName = joinName(member.f_name, member.m_name, member.l_name);
+      // The legacy heading names the member's office ("Office :- [1]BHILAI"); it was printed empty ("[]")
+      const officeRows = await this.dataSource.query(
+        `SELECT officeno, name FROM division_master WHERE officeno = $1 AND wingno::text = $2::text LIMIT 1`,
+        [member.officeno, member.wingno],
+      );
+      const officeRow = Array.isArray(officeRows) && officeRows[0] && officeRows[0].officeno != null ? officeRows[0] : undefined;
 
       return {
         memberNumber: dto.memberNumber,
         memberName,
+        officeNo: officeRow ? String(officeRow.officeno) : (member.officeno != null ? String(member.officeno) : ''),
+        officeName: officeRow ? String(officeRow.name ?? '').trim() : '',
         fromDate: dto.fromDate,
         toDate: dto.toDate,
         openingByCode,

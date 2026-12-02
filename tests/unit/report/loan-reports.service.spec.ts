@@ -144,6 +144,7 @@ describe('LoanReportsService', () => {
             loan_type: 'RLN',
             interest_rate: '9.5',
             installments: 36,
+            installment_amount: '6354.00',
           },
         ]); // data
 
@@ -154,6 +155,9 @@ describe('LoanReportsService', () => {
 
       expect(res).toBeDefined();
       expect(res.data).toHaveLength(1);
+      // ES-710: the instalment amount is sent (the window printed NaN without it)
+      expect(res.data[0].installmentAmount).toBe(6354);
+      expect(String(dataSource.query.mock.calls[1][0])).toContain('instal_amt');
     });
 
     it('slices unvalidated date strings without validating date format', async () => {
@@ -221,56 +225,123 @@ describe('LoanReportsService', () => {
   });
 
   describe('getSuretyRegister', () => {
-    it('returns loans where member stands as guarantor/surety', async () => {
-      dataSource.query
-        .mockResolvedValueOnce([{ count: '1' }]) // totalCountRes
-        .mockResolvedValueOnce([
-          {
-            surety_mbno: '1001',
-            surety_name: 'Asha Patil',
-            member_no: '1050',
-            member_name: 'Vijay Shinde',
-            loan_no: 'LC55',
-            loan_type: 'RLN',
-            loan_amount: '100000',
-            outstanding_balance: '80000',
-          },
-        ]); // result
+    const row = (o: any = {}) => ({
+      member_no: '1050', member_name: 'Vijay Shinde', loan_no: 'LC55', loan_type: 'RLN', loan_amount: '100000',
+      surety_mbno: '1001', surety_name: 'Asha Patil', surety2_mbno: '0', surety2_name: '', outstanding_balance: '80000', ...o,
+    });
 
+    it('returns loans where the member stands as guarantor/surety', async () => {
+      dataSource.query.mockResolvedValueOnce([row()]);
       const sureties = await service.getSuretyRegister({ memberNo: '1001' });
-
-      expect(sureties).toBeDefined();
       expect(sureties).toHaveLength(1);
-      expect(sureties[0].suretyMbno).toBe('1001');
-      expect(sureties[0].outstandingBalance).toBe(80000);
+      expect(sureties[0]).toMatchObject({ mbno: '1050', suretyMbno: '1001', suretyName: 'Asha Patil', loanAmount: 100000, outstandingBalance: 80000 });
+    });
+
+    it('surety 0 means no surety: it prints nothing (it used to print 0), and the second surety is returned too', async () => {
+      dataSource.query.mockResolvedValueOnce([
+        row({ surety_mbno: '0', surety_name: 'X', surety2_mbno: '610024243', surety2_name: 'A ANAND' }),
+        row({ surety_mbno: '610031971', surety_name: 'MAAN MEENA', surety2_mbno: '0' }),
+      ]);
+      const [a, b] = await service.getSuretyRegister({ memberNo: '1' });
+      expect(a).toMatchObject({ suretyMbno: '', suretyName: '', surety2Mbno: '610024243', surety2Name: 'A ANAND' });
+      expect(b).toMatchObject({ suretyMbno: '610031971', suretyName: 'MAAN MEENA', surety2Mbno: '', surety2Name: '' });
+    });
+
+    it('a range of more than 1000 members is refused with the count, as the legacy "Select Upto 1000 Members"', async () => {
+      dataSource.query.mockResolvedValueOnce([{ n: '2650' }]);
+      await expect(service.getSuretyRegister({ memberFrom: '30001358', memberTo: '610026946' })).rejects.toThrow(/Select upto 1000 members: this range has 2650/);
+      expect(dataSource.query).toHaveBeenCalledTimes(1); // the register itself is not run
+    });
+
+    it('exactly 1000 members is allowed, the range may be typed either way round, and no hidden 500-row cut applies', async () => {
+      dataSource.query.mockResolvedValueOnce([{ n: '1000' }]).mockResolvedValueOnce([]);
+      await service.getSuretyRegister({ memberFrom: '610026946', memberTo: '610000000' });
+      const [countSql, countParams] = dataSource.query.mock.calls[0];
+      expect(String(countSql)).toContain('FROM member_master');
+      expect(countParams).toEqual([610000000, 610026946]);
+      const [sql, params] = dataSource.query.mock.calls[1];
+      expect(params).toEqual(['610000000', '610026946']);
+      expect(String(sql)).not.toContain('LIMIT');
+    });
+
+    it('an explicit limit still pages, capped', async () => {
+      dataSource.query.mockResolvedValueOnce([{ n: '5' }]).mockResolvedValueOnce([]);
+      await service.getSuretyRegister({ memberFrom: '1', memberTo: '9', limit: 999999, offset: 10 });
+      const [sql, params] = dataSource.query.mock.calls[1];
+      expect(String(sql)).toContain('LIMIT $3');
+      expect(params).toEqual(['1', '9', 50000, 10]);
+    });
+
+    it('a non-numeric range is a clear 400, and the loan is joined on member, case and type', async () => {
+      await expect(service.getSuretyRegister({ memberFrom: 'abc', memberTo: '9' })).rejects.toThrow(/must be numbers/);
+      expect(dataSource.query).not.toHaveBeenCalled();
+      dataSource.query.mockResolvedValueOnce([]);
+      await service.getSuretyRegister({ memberNo: '1001' });
+      expect(String(dataSource.query.mock.calls[0][0])).toContain('lm.loantype = lp.loantype');
+      expect(String(dataSource.query.mock.calls[0][0])).toContain("COALESCE(m.m_name, '')"); // the whole name, not first + last
+    });
+  });
+
+  describe('getLoanContributionsRegister (12.6)', () => {
+    it('a reversed period and a bad member number are clear 400s and nothing is queried', async () => {
+      await expect(service.getLoanContributionsRegister({ memberNo: '610031566', fromDate: '2026-12-02', toDate: '2020-04-01' })).rejects.toThrow(/cannot be after/);
+      await expect(service.getLoanContributionsRegister({ memberNo: 'abc', fromDate: '2020-04-01', toDate: '2026-12-02' })).rejects.toThrow(/must be a number/);
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('an unknown member is a 404, and the member is read by number with the whole name', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+      await expect(service.getLoanContributionsRegister({ memberNo: '999', fromDate: '2020-04-01', toDate: '2026-12-02' })).rejects.toThrow(/Member not found/);
+      const sql = String(dataSource.query.mock.calls[0][0]);
+      expect(sql).toContain('mbno = $1::numeric');
+      expect(sql).toContain("COALESCE(m_name, '')");
     });
   });
 
   describe('getLoanNilCertificate', () => {
-    it('verifies that member has no active or unpaid loans before issuing nil certificate', async () => {
-      dataSource.query
-        .mockResolvedValueOnce([]) // activeLoans
-        .mockResolvedValueOnce([{ member_name: 'Asha Patil', doj: '2015-01-01' }]); // memberRes
+    const memberRow = { member_name: 'Mr A CHANDRASEKHAR', doj: '1991-12-05' };
+    const loanRow = (o: any = {}) => ({ loan_type: 'RLN', case_no: '889295', balance: '200000.0000', ...o });
 
-      const cert = await service.getLoanNilCertificate('1001');
-
-      expect(cert.success).toBe(true);
-      expect(cert.data.isNil).toBe(true);
-      expect(cert.data.outstandingLoans).toHaveLength(0);
+    it('a member with no loan balance gets a nil certificate (the data comes back directly, not wrapped a second time)', async () => {
+      dataSource.query.mockResolvedValueOnce([memberRow]).mockResolvedValueOnce([]);
+      const cert = await service.getLoanNilCertificate('610021192');
+      expect(cert).toEqual({ memberNo: '610021192', memberName: 'Mr A CHANDRASEKHAR', joiningDate: '1991-12-05', isNil: true, outstandingLoans: [] });
+      expect((cert as any).success).toBeUndefined();
+      expect((cert as any).data).toBeUndefined();
     });
 
-    it('reports outstanding loans when balance is remaining', async () => {
-      dataSource.query
-        .mockResolvedValueOnce([
-          { head_name: 'RLN', head_code: 'LC01', balance: '12000' },
-        ]) // activeLoans
-        .mockResolvedValueOnce([{ member_name: 'Asha Patil', doj: '2015-01-01' }]); // memberRes
+    it('lists each outstanding loan with its type name, case number and balance', async () => {
+      dataSource.query.mockResolvedValueOnce([memberRow]).mockResolvedValueOnce([
+        loanRow(), loanRow({ loan_type: 'ALN', case_no: '20095', balance: '345997' }), loanRow({ loan_type: 'ELN', case_no: '7', balance: '10.005' }),
+      ]);
+      const cert = await service.getLoanNilCertificate('610021192');
+      expect(cert.isNil).toBe(false);
+      expect(cert.outstandingLoans).toEqual([
+        { headName: 'Regular Loan', headCode: '889295', balance: 200000 },
+        { headName: 'Emergency Loan', headCode: '20095', balance: 345997 },
+        { headName: 'Loan Against RD', headCode: '7', balance: 10.01 },
+      ]);
+    });
 
-      const cert = await service.getLoanNilCertificate('1001');
+    it('a member that does not exist is a 404, never a nil certificate', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+      await expect(service.getLoanNilCertificate('999')).rejects.toThrow(/not found/);
+      expect(dataSource.query).toHaveBeenCalledTimes(1); // the loans are not even looked at
+    });
 
-      expect(cert.success).toBe(true);
-      expect(cert.data.isNil).toBe(false);
-      expect(cert.data.outstandingLoans).toHaveLength(1);
+    it('a member number that is not a number is a 400 and nothing is queried', async () => {
+      for (const bad of ['abc', '', ' ', '12;DROP', '1.5']) await expect(service.getLoanNilCertificate(bad)).rejects.toThrow(/must be a number/);
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('the whole name (prefix, first, middle, last) is read and the member is matched as a number', async () => {
+      dataSource.query.mockResolvedValueOnce([memberRow]).mockResolvedValueOnce([]);
+      await service.getLoanNilCertificate('610021192');
+      const [memberSql, loanSql] = dataSource.query.mock.calls.map((c: any[]) => String(c[0]));
+      expect(memberSql).toContain("COALESCE(m_name, '')");
+      expect(memberSql).toContain('mbno = $1::numeric');
+      expect(loanSql).toContain('mbno = $1::numeric');
+      expect(loanSql).toContain('CAST(balance AS numeric) > 0');
     });
   });
 });

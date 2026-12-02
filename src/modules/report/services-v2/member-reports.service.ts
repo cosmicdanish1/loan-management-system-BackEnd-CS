@@ -147,6 +147,26 @@ export class MemberReportsService {
 
     const transactions = await this.dataSource.query(transactionQuery, params);
 
+    // ES-718: the balances a member carried into the ledger live in fundsmaster, not as ledger rows (share, FRS, RD/CD, FRS 2),
+    // and the legacy statement counts them (member 30001358 has no ledger row at all: Shares 100, Kayam FD 1,344,
+    // Insurance Deposit 72,744 on the legacy statement). The head names come from the head master, not the code.
+    const funds = await this.dataSource.query(
+      `SELECT COALESCE(MAX(shareopbal), 0) AS share, COALESCE(MAX(mdopbal), 0) AS md, COALESCE(MAX(cdopbal), 0) AS cd, COALESCE(MAX(md1_opbal), 0) AS md1
+         FROM fundsmaster WHERE mbno::numeric = $1::numeric`,
+      [memberNo],
+    );
+    const f = Array.isArray(funds) ? funds[0] : undefined;
+    const openings = {
+      L1001: Math.round((Number(f?.share) || 0) * 100) / 100,
+      L1002: Math.round((Number(f?.md) || 0) * 100) / 100,
+      L1004: Math.round((Number(f?.cd) || 0) * 100) / 100,
+      L1045: Math.round((Number(f?.md1) || 0) * 100) / 100,
+    };
+    const codes = [...new Set<string>([...transactions.map((t: any) => String(t.code ?? '').trim()), ...Object.keys(openings)].filter(Boolean))];
+    const headRows = await this.dataSource.query(`SELECT code, head_name FROM headmaster WHERE code = ANY($1)`, [codes]);
+    const headNames: Record<string, string> = {};
+    for (const h of Array.isArray(headRows) ? headRows : []) headNames[String(h.code)] = String(h.head_name ?? h.code);
+
     return {
       metadata: {
         totalCount,
@@ -158,6 +178,8 @@ export class MemberReportsService {
       officeName: member.office_name,
       fromDate: fromDate || 'Start',
       toDate: toDate || 'End',
+      openings,
+      headNames,
       transactions: transactions.map((t: any, idx: number) => ({
         key: ((offset || 0) + idx).toString(),
         date: t.date,
@@ -619,34 +641,73 @@ export class MemberReportsService {
   /**
    * Get account balance report by member range
    */
+  /**
+   * Account Balance (legacy "Member Balance"): one line per member in a member-number range with the balances the member
+   * holds today. Share, compulsory deposit and FRS are the balance carried into the ledger (fundsmaster) plus the ledger
+   * movement; the loans are the running balance of the loan master. It used to read the member_balances table, which is
+   * not kept in step with the ledger (610031566 showed a regular loan of 2,00,000 and no emergency loan, other members
+   * a flat 0), and returned only one figure, so the window could not draw a single line.
+   */
   async getAccountBalanceReport(dto: { fromAccountNo: string; toAccountNo: string }) {
-    let { fromAccountNo, toAccountNo } = dto;
-
-    // Auto-swap if fromAccountNo > toAccountNo
-    const fromNum = parseFloat(fromAccountNo);
-    const toNum = parseFloat(toAccountNo);
-    if (fromNum > toNum) {
-      [fromAccountNo, toAccountNo] = [toAccountNo, fromAccountNo];
+    const fromNum = Number(dto?.fromAccountNo);
+    const toNum = Number(dto?.toAccountNo);
+    const blank = (v: any) => v === undefined || v === null || String(v).trim() === '';
+    if (blank(dto?.fromAccountNo) || blank(dto?.toAccountNo) || !Number.isFinite(fromNum) || !Number.isFinite(toNum) || fromNum < 0 || toNum < 0) {
+      throw new BadRequestException('From and To member numbers must be numbers');
     }
+    // the legacy lets the range be typed either way round
+    const lo = Math.min(fromNum, toNum);
+    const hi = Math.max(fromNum, toNum);
 
-    // Use member_balances as primary table to avoid duplicates from member_master
-    const query = `
-      SELECT 
-        mb.mbno as "memberNo",
-        mb.member_name as "memberName",
-        (COALESCE(mb.shares, 0) + COALESCE(mb.compulsory_deposit, 0) - COALESCE(mb.regularloan, 0) - COALESCE(mb.emergency_loan_balance, 0)) as "currentBalance"
-      FROM member_balances mb
-      WHERE mb.mbno::numeric >= $1::numeric AND mb.mbno::numeric <= $2::numeric
-      ORDER BY mb.mbno::numeric
-    `;
+    const result = await this.dataSource.query(`
+      WITH m AS (
+        SELECT mbno, TRIM(CONCAT(COALESCE(prefix, ''), ' ', COALESCE(f_name, ''), ' ', COALESCE(m_name, ''), ' ', COALESCE(l_name, ''))) AS nm
+        FROM member_master WHERE mbno BETWEEN $1::numeric AND $2::numeric
+      ),
+      f AS (
+        SELECT mbno, MAX(COALESCE(shareopbal, 0)) AS sh, MAX(COALESCE(cdopbal, 0)) AS cd,
+               MAX(COALESCE(mdopbal, 0)) + MAX(COALESCE(md1_opbal, 0)) AS frs
+        FROM fundsmaster WHERE mbno BETWEEN $1::numeric AND $2::numeric GROUP BY mbno
+      ),
+      l AS (
+        SELECT mbno,
+          SUM(CASE WHEN code = 'L1001' THEN CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END ELSE 0 END) AS sh,
+          SUM(CASE WHEN code = 'L1004' THEN CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END ELSE 0 END) AS cd,
+          SUM(CASE WHEN code IN ('L1002', 'L1045') THEN CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END ELSE 0 END) AS frs
+        FROM ledger
+        WHERE mbno BETWEEN $1::numeric AND $2::numeric AND code IN ('L1001', 'L1004', 'L1002', 'L1045') AND trans_type IN ('CR', 'R', 'DR', 'P')
+        GROUP BY mbno
+      ),
+      ln AS (
+        SELECT mbno,
+          SUM(CASE WHEN loantype = 'RLN' THEN COALESCE(balance, 0) ELSE 0 END) AS rl,
+          SUM(CASE WHEN loantype IN ('ALN', 'ELN') THEN COALESCE(balance, 0) ELSE 0 END) AS el
+        FROM loan_master WHERE mbno BETWEEN $1::numeric AND $2::numeric GROUP BY mbno
+      )
+      SELECT m.mbno AS "memberNo", m.nm AS "memberName",
+             COALESCE(f.sh, 0) + COALESCE(l.sh, 0) AS "shares",
+             COALESCE(f.cd, 0) + COALESCE(l.cd, 0) AS "compulsoryDeposit",
+             COALESCE(f.frs, 0) + COALESCE(l.frs, 0) AS "frsBalance",
+             COALESCE(ln.rl, 0) AS "regularLoan",
+             COALESCE(ln.el, 0) AS "emergencyLoan"
+      FROM m LEFT JOIN f ON f.mbno = m.mbno LEFT JOIN l ON l.mbno = m.mbno LEFT JOIN ln ON ln.mbno = m.mbno
+      ORDER BY m.mbno
+    `, [lo, hi]);
 
-    const result = await this.dataSource.query(query, [fromAccountNo, toAccountNo]);
-
-    return result.map((r, idx) => ({
-      key: idx.toString(),
-      memberNo: r.memberNo,
-      memberName: r.memberName,
-      currentBalance: parseFloat(r.currentBalance) || 0
-    }));
+    const r2 = (v: any) => Math.round((Number(v) || 0) * 100) / 100;
+    return result.map((r: any, idx: number) => {
+      const shares = r2(r.shares), cd = r2(r.compulsoryDeposit), frs = r2(r.frsBalance), rl = r2(r.regularLoan), el = r2(r.emergencyLoan);
+      return {
+        key: String(idx),
+        memberNo: String(Number(r.memberNo)),
+        memberName: String(r.memberName ?? '').trim(),
+        shares,
+        compulsoryDeposit: cd,
+        frsBalance: frs,
+        regularLoan: rl,
+        emergencyLoan: el,
+        netBalance: r2(shares + cd + frs - rl - el),
+      };
+    });
   }
 }

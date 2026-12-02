@@ -37,7 +37,7 @@ export class UtilityReportsService {
    */
   async getOfficeList(wingNo?: string) {
     let query = `
-      SELECT officeno, wingno, name
+      SELECT officeno, wingno, name, city, divno
       FROM division_master
       WHERE officeno IS NOT NULL
     `;
@@ -56,7 +56,10 @@ export class UtilityReportsService {
     return result.map((o: any) => ({
       officeNo: o.officeno,
       wingNo: o.wingno,
-      name: o.name
+      name: o.name,
+      // ES-715: the legacy Branch box reads "1-BHILAI-BHILAI-61" (office no - name - city - division no)
+      city: o.city,
+      divNo: o.divno
     }));
   }
 
@@ -183,6 +186,10 @@ export class UtilityReportsService {
     if (!Number.isInteger(year) || year < 1990 || year > 2100) {
       throw new BadRequestException(`Invalid year '${dto.year}'.`);
     }
+    // an unknown account type used to answer with an empty list, as if nothing was closed
+    if (accountType && !['ALL', 'FD', 'RD'].includes(String(accountType).toUpperCase())) {
+      throw new BadRequestException(`Invalid account type '${accountType}'. Use FD, RD or ALL.`);
+    }
     const fromDate = parseSafeDate(`${year}-${month.toString().padStart(2, '0')}-01`);
     const dateObj = new Date(year, month, 0);
     const toDate = parseSafeDate(`${year}-${month.toString().padStart(2, '0')}-${dateObj.getDate()}`);
@@ -191,8 +198,9 @@ export class UtilityReportsService {
     // there is no account_closing_register table and recurring_deposits is an unused demo table.
     let results: any[] = [];
 
-    if (!accountType || accountType === 'FD' || accountType === 'RD' || accountType === 'ALL') {
-      const flag = accountType === 'FD' ? 'F' : accountType === 'RD' ? 'R' : null;
+    if (!accountType || ['FD', 'RD', 'ALL'].includes(String(accountType).toUpperCase())) {
+      const type = String(accountType ?? '').toUpperCase();
+      const flag = type === 'FD' ? 'F' : type === 'RD' ? 'R' : null;
       const params: any[] = [fromDate, toDate];
       let flagClause = '';
       if (flag) {
@@ -203,7 +211,8 @@ export class UtilityReportsService {
         SELECT
           f.account_number as account_no,
           f.mbno as member_no,
-          COALESCE(NULLIF(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.l_name, '')), ''), TRIM(COALESCE(f.f_name, '') || ' ' || COALESCE(f.l_name, ''))) as member_name,
+          COALESCE(NULLIF(REGEXP_REPLACE(TRIM(COALESCE(m.prefix, '') || ' ' || COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g'), ''),
+                   REGEXP_REPLACE(TRIM(COALESCE(f.f_name, '') || ' ' || COALESCE(f.m_name, '') || ' ' || COALESCE(f.l_name, '')), '\\s+', ' ', 'g')) as member_name,
           CASE WHEN f.fdrdflag = 'R' THEN 'RD' ELSE 'FD' END as account_type,
           f.statusdate as closing_date,
           CAST(f.matamount AS numeric) as final_amount,
@@ -292,7 +301,11 @@ export class UtilityReportsService {
       LIMIT 1
     `;
 
-    const results = await this.dataSource.query(query, [memberNo, monthNo, Number(year)]);
+    const yearNo = Number(year);
+    if (!Number.isInteger(yearNo) || yearNo < 1990 || yearNo > 2100) throw new BadRequestException(`Invalid year '${year}'.`);
+    if (!/^\d+$/.test(String(memberNo ?? '').trim())) throw new BadRequestException('Member number must be a number');
+
+    const results = await this.dataSource.query(query, [String(memberNo).trim(), monthNo, yearNo]);
 
     if (results.length === 0) {
       throw new NotFoundException('No recovery details found for the selected member and period');

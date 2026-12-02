@@ -30,6 +30,14 @@ export class SupportQuery {
     @Column({ type: 'varchar', length: 20, default: 'OPEN' })
     status: SupportStatus;
 
+    /** The ticket's own status word in Jira (e.g. "In Progress"), as last read. */
+    @Column({ name: 'jira_status_name', type: 'varchar', length: 80, nullable: true })
+    jiraStatusName: string | null;
+
+    /** When the status was last read from Jira. */
+    @Column({ name: 'status_checked_at', type: 'timestamptz', nullable: true })
+    statusCheckedAt: Date | null;
+
     @Column({ name: 'reporter_userid', type: 'varchar', length: 50, nullable: true })
     reporterUserId: string | null;
 

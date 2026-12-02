@@ -119,13 +119,41 @@ describe('UtilityReportsService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('rejects year outside valid range with BadRequestException', async () => {
+    it('an unknown account type is a clear 400, not an empty list; FD, RD, ALL and lower case are accepted', async () => {
+      await expect(service.getAccountClosingRegister({ month: 9, year: 2026, accountType: 'XYZ' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(dataSource.query).not.toHaveBeenCalled();
+      dataSource.query.mockResolvedValue([]);
+      for (const t of ['FD', 'RD', 'ALL', 'rd', undefined]) await service.getAccountClosingRegister({ month: 9, year: 2026, accountType: t as any });
+      expect(dataSource.query).toHaveBeenCalledTimes(5);
+      expect(dataSource.query.mock.calls[3][1]).toEqual([expect.any(Date), expect.any(Date), 'R']); // lower case rd is the RD filter
+      expect(dataSource.query.mock.calls[2][1]).toHaveLength(2); // ALL has no type filter
+    });
+
+    it('lists closed deposits by closing day with the whole member name', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await service.getAccountClosingRegister({ month: 11, year: 2026 });
+      const sql = String(dataSource.query.mock.calls[0][0]);
+      expect(sql).toContain("f.status = 'C'");
+      expect(sql).toContain('f.statusdate < ($2::date + INTERVAL');
+      expect(sql).toContain("COALESCE(m.m_name, '')");
+    });
+
+        it('rejects year outside valid range with BadRequestException', async () => {
       await expect(
         service.getAccountClosingRegister({ month: 9, year: 1980 }),
       ).rejects.toBeInstanceOf(BadRequestException);
       await expect(
         service.getAccountClosingRegister({ month: 9, year: 2150 }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('getRecoveryDetails input checks (12.5)', () => {
+    it('a bad year or member number is a clear 400 (a text year used to be a database error), and nothing is queried', async () => {
+      await expect(service.getRecoveryDetails({ memberNo: '130023098', month: '12', year: 'abc' as any })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.getRecoveryDetails({ memberNo: '130023098', month: '12', year: 1800 })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.getRecoveryDetails({ memberNo: 'x', month: '12', year: 2026 })).rejects.toBeInstanceOf(BadRequestException);
+      expect(dataSource.query).not.toHaveBeenCalled();
     });
   });
 

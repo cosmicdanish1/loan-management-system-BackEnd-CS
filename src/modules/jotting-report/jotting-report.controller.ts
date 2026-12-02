@@ -26,7 +26,9 @@ export class JottingReportController {
     @Query('headCode') headCode: string,
     @Query('asOnDate') asOnDate: string,
     @Query('wingName') wingName?: string,
+    @Query('wingNo') wingNo?: string,
     @Query('officeName') officeName?: string,
+    @Query('officeNo') officeNo?: string,
     @Query('sortBy') sortBy?: string,
   ) {
     // ES-303: bad input is a 400 with a reason, not a database error

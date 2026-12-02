@@ -1,3 +1,4 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { DepositReportsService } from '../../../src/modules/report/services-v2/deposit-reports.service';
 
 describe('DepositReportsService', () => {
@@ -43,6 +44,20 @@ describe('DepositReportsService', () => {
 
       expect(statement).toBeDefined();
       expect(dataSource.query).toHaveBeenCalled();
+    });
+
+    it('a financial year belongs to the period when they overlap: a From date after 1 April no longer hides the running year', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await service.getRDStatement({ memberNo: '9999962374', fromDate: '2026-06-01', toDate: '2026-12-02' });
+      const sqls = dataSource.query.mock.calls.map((c: any[]) => String(c[0])).filter((q: string) => q.includes('FROM yearend') || q.includes('rd_financial_year_summary'));
+      expect(sqls.length).toBeGreaterThanOrEqual(2);
+      for (const q of sqls) {
+        expect(q).toMatch(/y\.end_date >= \$\d/);
+        expect(q).toMatch(/y\.start_date <= \$\d/);
+        expect(q).not.toMatch(/y\.start_date >= /);
+      }
+      const params = dataSource.query.mock.calls.map((c: any[]) => c[1]).find((p: any[]) => Array.isArray(p) && p.some((x: any) => x instanceof Date));
+      expect(params).toBeDefined();
     });
 
     it('returns empty array when memberNo is omitted', async () => {
@@ -96,27 +111,77 @@ describe('DepositReportsService', () => {
     });
   });
 
-  describe('getDepositMaturity', () => {
-    it('lists deposits maturing within target period', async () => {
-      dataSource.query.mockResolvedValueOnce([
-        {
-          certificate_no: 'FD100',
-          member_no: '1001',
-          member_name: 'Asha Patil',
-          deposit_amount: '50000',
-          maturity_amount: '56000',
-          maturity_date: '2026-10-15',
-          roi: '7.5',
-        },
-      ]);
+  describe('getDepositMaturity (Deposit Due Date Register)', () => {
+    const row = (o: any = {}) => ({
+      account_no: '20003', member_no: '610022159', member_name: 'RACHANA ANJALI ANAND', deposit_type: 'Fixed Deposit',
+      amount: '100000', deposit_date: '2026-01-20', due_date: '2027-01-20', interest_rate: '8.00', maturity_amount: '108000.00', ...o,
+    });
 
-      const maturities = await service.getDepositMaturity({
-        fromDate: '2026-10-01',
-        toDate: '2026-10-31',
-      });
+    it('returns each deposit with its deposit date, due date, rate and amounts', async () => {
+      dataSource.query.mockResolvedValueOnce([row()]);
+      const res = await service.getDepositMaturity({ fromDate: '2027-01-01', toDate: '2027-01-31' });
+      expect(res).toEqual([{
+        key: '0', accountNo: '20003', memberNo: '610022159', memberName: 'RACHANA ANJALI ANAND', depositType: 'Fixed Deposit',
+        amount: 100000, depositDate: '2026-01-20', dueDate: '2027-01-20', interestRate: 8, maturityAmount: 108000,
+      }]);
+    });
 
-      expect(maturities).toBeDefined();
-      expect(dataSource.query).toHaveBeenCalled();
+    it('compares the maturity date by day with ISO dates, so a deposit maturing on the To date is listed', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+      await service.getDepositMaturity({ fromDate: '2026-12-02', toDate: '2027-01-01' });
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(String(sql)).toContain('f.matdate::date >= $1::date AND f.matdate::date <= $2::date');
+      expect(params).toEqual(['2026-12-02', '2027-01-01']);
+    });
+
+    it('closed deposits are not listed, and the type filter is a bound parameter', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await service.getDepositMaturity({ fromDate: '2026-12-02', toDate: '2027-01-01', depositType: 'Recurring Deposit' });
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(String(sql)).toContain("COALESCE(f.status, '') <> 'C'");
+      expect(String(sql)).toContain('f.fdrdflag = $3');
+      expect(params).toEqual(['2026-12-02', '2027-01-01', 'R']);
+      await service.getDepositMaturity({ fromDate: '2026-12-02', toDate: '2027-01-01', depositType: 'ALL' });
+      expect(dataSource.query.mock.calls[1][1]).toEqual(['2026-12-02', '2027-01-01']);
+    });
+
+    it('reads the whole name (prefix, first, middle, last)', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+      await service.getDepositMaturity({ fromDate: '2026-12-02', toDate: '2027-01-01' });
+      expect(String(dataSource.query.mock.calls[0][0])).toContain("COALESCE(m.m_name, '')");
+    });
+
+    it('a missing, bad or reversed date, or an unknown deposit type, is a clear 400 and nothing is queried', async () => {
+      const bad: any[] = [
+        [{ fromDate: '', toDate: '2027-01-01' }, /valid dates/],
+        [{ fromDate: '2026-12-02', toDate: '' }, /valid dates/],
+        [{ fromDate: '2027-02-01', toDate: '2027-01-01' }, /cannot be after/],
+        [{ fromDate: '2026-12-02', toDate: '2027-01-01', depositType: 'Savings' }, /Deposit type/],
+      ];
+      for (const [dto, msg] of bad) await expect(service.getDepositMaturity(dto)).rejects.toThrow(msg);
+      await expect(service.getDepositMaturity({ fromDate: '2026-13-45', toDate: '2027-01-01' })).rejects.toThrow();
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getShareCertificate (12.3)', () => {
+    it('the share balance is the carried-in share plus the movement on the share head, not the stale fundsmaster shareamt', async () => {
+      dataSource.query.mockResolvedValueOnce([{ member_no: '610031566', member_name: 'A ANAND', address: 'H.NO.84', membership_date: '2012-06-12', office_name: 'BHILAI', share_balance: '10000' }]);
+      const cert: any = await service.getShareCertificate({ memberNo: '610031566' });
+      expect(cert.shareBalance).toBe(10000);
+      const sql = String(dataSource.query.mock.calls[0][0]);
+      expect(sql).toContain('shareopbal');
+      expect(sql).toContain("code = 'L1001'");
+      expect(sql).not.toContain('SELECT shareamt');
+      expect(sql).toContain('m.mbno = $1::numeric');
+    });
+
+    it('an unknown member is a 404 (it used to be an empty 200), and a bad member number is a 400 with nothing queried', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+      await expect(service.getShareCertificate({ memberNo: '999' })).rejects.toBeInstanceOf(NotFoundException);
+      dataSource.query.mockClear();
+      for (const bad of ['', ' ', 'abc', '1.5', "1'; DROP"]) await expect(service.getShareCertificate({ memberNo: bad })).rejects.toBeInstanceOf(BadRequestException);
+      expect(dataSource.query).not.toHaveBeenCalled();
     });
   });
 

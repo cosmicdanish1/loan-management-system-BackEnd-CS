@@ -67,7 +67,8 @@ describe('report extra: cash book legacy R/P rows', () => {
     const d = ds([
       [/COUNT\(DISTINCT/, [{ count: '1' }]],
       [/GROUP BY headcode/, [{ code: 'A1', headName: 'H', receipt: '1000', payment: '400' }]],
-      [/COALESCE\(SUM\(COALESCE/, [{ balance: '250' }]],
+      [/COALESCE\(SUM\(CASE WHEN l\.trans_type/, [{ receipt: '1000', payment: '400' }]],
+      [/op_bal/, [{ balance: '250' }]],
     ]);
     const r: any = await new CashBookReportsService(d).getCashBookMonthly({ month: 'Sep', year: 2026 });
     expect(r.openingBalance).toBe(250);
@@ -78,7 +79,8 @@ describe('report extra: cash book legacy R/P rows', () => {
     const d = ds([
       [/COUNT\(DISTINCT/, [{ count: '30' }]],
       [/GROUP BY headcode/, [{ code: 'A1', headName: 'H', receipt: '1', payment: '0' }, { code: 'A2', headName: 'H', receipt: '1', payment: '0' }]],
-      [/COALESCE\(SUM\(COALESCE/, [{ balance: '0' }]],
+      [/COALESCE\(SUM\(CASE WHEN l\.trans_type/, [{ receipt: '2', payment: '0' }]],
+      [/op_bal/, [{ balance: '0' }]],
     ]);
     const r: any = await new CashBookReportsService(d).getCashBookMonthly({ month: 'Sep', year: 2026, limit: 2, offset: 10 });
     expect(r.data.map((x: any) => x.key)).toEqual(['10', '11']);
