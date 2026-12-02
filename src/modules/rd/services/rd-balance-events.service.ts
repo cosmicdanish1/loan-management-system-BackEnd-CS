@@ -435,6 +435,39 @@ export class RdBalanceEventsService {
         return this.appendEvent(mbno, yearcode, 'LOAN_ADDITION', amount, asOfDate, narration, createdBy, externalQueryRunner);
     }
 
+    /**
+     * ES-688: a reversed loan disbursement takes back the RD addition it made. Removes the LATEST LOAN_ADDITION event
+     * written for that loan case, then re-walks the rest of that year's timeline so every resulting_balance is again
+     * the running total (a later event's balance included the removed amount). Runs on the reversal's own transaction.
+     * Returns how many events were removed (0 when the loan had no RD shortfall).
+     */
+    async removeLoanAddition(mbno: string, loanCaseNo: string, queryRunner: QueryRunner): Promise<number> {
+        const narration = `RD shortfall withheld from loan ${loanCaseNo} disbursement`;
+        const found = await queryRunner.query(
+            `SELECT id, yearcode FROM rd_balance_events
+              WHERE mbno = $1 AND event_type = 'LOAN_ADDITION' AND narration = $2
+              ORDER BY id DESC LIMIT 1`,
+            [String(mbno), narration],
+        );
+        if (!found || found.length === 0) return 0;
+        const { id, yearcode } = found[0];
+        await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('rd_balance_' || $1 || '_' || $2))`, [String(mbno), String(yearcode)]);
+        await queryRunner.query(`DELETE FROM rd_balance_events WHERE id = $1`, [id]);
+        const rest = await queryRunner.query(
+            `SELECT id, event_type, amount, resulting_balance FROM rd_balance_events
+              WHERE mbno = $1 AND yearcode = $2 ORDER BY event_date ASC, id ASC`,
+            [String(mbno), yearcode],
+        );
+        let running = 0;
+        for (const r of rest) {
+            running = Math.round((running + (r.event_type === 'WITHDRAWAL' ? -Number(r.amount) : Number(r.amount))) * 100) / 100;
+            if (Math.abs(running - Number(r.resulting_balance)) > 0.004) {
+                await queryRunner.query(`UPDATE rd_balance_events SET resulting_balance = $1 WHERE id = $2`, [running, r.id]);
+            }
+        }
+        return 1;
+    }
+
     /** Called only by the financial-year closing step (interest is credited
      *  once, at year-end). */
     async recordInterestCredit(

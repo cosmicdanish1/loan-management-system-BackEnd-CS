@@ -29,6 +29,7 @@ import {
   InterestCalculationResultDto,
 } from '../dto';
 import { BackupService } from './backup.service';
+import { takeHeadSnapshot, readHeadSnapshot } from './day-end-snapshot';
 
 @Injectable()
 export class DayEndService {
@@ -489,6 +490,10 @@ export class DayEndService {
         await queryRunner.manager.save(DayEndProcess, process);
       }
 
+      // ES-698: save every head's closing balance for this day (audit copy, as the legacy DAILY_GL_HISTORY) and check the
+      // previous snapshot for drift. It must never stop Day-End, so it runs behind a savepoint and its failure is only reported.
+      results.headSnapshot = await this.saveHeadSnapshot(queryRunner, process.processDate, processId);
+
       // Mark process as COMPLETED inside the same transaction
       process.status = DayEndStatus.COMPLETED;
       process.completedAt = new Date();
@@ -570,6 +575,28 @@ export class DayEndService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  private async saveHeadSnapshot(queryRunner: any, processDate: Date, processId: number): Promise<any> {
+    await queryRunner.query('SAVEPOINT head_snapshot');
+    try {
+      const result = await takeHeadSnapshot((sql, params) => queryRunner.query(sql, params), processDate, processId);
+      await queryRunner.query('RELEASE SAVEPOINT head_snapshot');
+      if (result.drift.length > 0) {
+        this.logger.warn(`Day-End snapshot drift: ${result.drift.length} head(s) of ${result.previousDate} changed after that day closed: ` +
+          result.drift.slice(0, 10).map(d => `${d.code} ${d.difference}`).join(', '));
+      }
+      return result;
+    } catch (error) {
+      await queryRunner.query('ROLLBACK TO SAVEPOINT head_snapshot');
+      this.logger.error('Day-End head snapshot failed (Day-End continues):', error);
+      return { skipped: true, message: String((error as any)?.message ?? error), heads: 0, drift: [] };
+    }
+  }
+
+  /** Saved head-balance snapshot of a closed day. */
+  async getHeadSnapshot(date: string) {
+    return readHeadSnapshot((sql, params) => this.dataSource.query(sql, params), date);
   }
 
   /**

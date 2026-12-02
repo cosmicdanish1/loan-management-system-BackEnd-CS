@@ -69,21 +69,61 @@ describe('transaction/VoucherService.createVoucher', () => {
 describe('transaction/VoucherService.generateLoanVoucher and deleteVoucher', () => {
   beforeEach(() => { jest.spyOn(console, 'log').mockImplementation(() => undefined); jest.spyOn(console, 'error').mockImplementation(() => undefined); });
   afterEach(() => jest.restoreAllMocks());
-  const mk = (o: { loan?: any[]; existing?: any[]; voucher?: any[] } = {}) => {
+  const mk = (o: { loan?: any[]; existing?: any[]; voucher?: any[]; working?: string; closed?: boolean } = {}) => {
     const r = runner((sql) => {
+      if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return o.working ? [{ d: o.working }] : [];
+      if (/dayend_flag = 'Y'/.test(sql)) return o.closed ? [{ '?column?': 1 }] : [];
       if (/FROM loan_pending/.test(sql)) return o.loan ?? [{ loancaseno: 7, mbno: 5, sanctioned_amt: '100000', loantype: 'RLN' }];
       if (/LOAN_CASE:/.test(sql) || /FROM vouchers WHERE "remarks"/.test(sql)) return o.existing ?? [];
       if (/FROM vouchers WHERE "voucherNumber"/.test(sql)) return o.voucher ?? [];
       if (/MAX\(/.test(sql)) return [{ next_id: 10 }];
       return undefined;
     });
-    return { svc: new VoucherService(r.ds, { getNextVoucherNumber: jest.fn().mockResolvedValue('VCH002') } as any, {} as any, { isReagreementCase: jest.fn().mockResolvedValue(false), onVoucherRejected: jest.fn() } as any), ...r };
+    const seq = { getNextVoucherNumber: jest.fn().mockResolvedValue('VCH002') };
+    return { seq, svc: new VoucherService(r.ds, seq as any, {} as any, { isReagreementCase: jest.fn().mockResolvedValue(false), onVoucherRejected: jest.fn() } as any), ...r };
   };
   const lv = (o: any = {}) => ({ loanCaseNo: 7, paymentMode: 'CASH', breakdown: [{ amount: 100000, code: 'A1002', name: 'Loan' }], ...o });
   it('a case that is not sanctioned or already disbursed is refused', async () => { await expect(mk({ loan: [] }).svc.generateLoanVoucher(lv())).rejects.toThrow(/not found or not sanctioned or already disbursed/); });
   it('stages a payment voucher with the loan case in the remarks', async () => {
     const t = mk(); expect(await t.svc.generateLoanVoucher(lv())).toMatchObject({ success: true, voucherNo: 'VCH002' });
     expect(t.calls.find((c) => /INSERT INTO vouchers/.test(c[0]))[1][9]).toBe('LOAN_CASE:7|PAY_MODE:CASH');
+  });
+  it('ES-633: the voucher and its rows carry the Day-End working date, not the clock', async () => {
+    const t = mk({ working: '2026-08-25' }); await t.svc.generateLoanVoucher(lv());
+    const day = (d: any) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    expect(day(t.calls.find((c) => /INSERT INTO vouchers/.test(c[0]))[1][2])).toBe('2026-08-25');
+    expect(day(t.calls.find((c) => /INSERT INTO transactions/.test(c[0]))[1][2])).toBe('2026-08-25');
+  });
+  it('ES-464: every staged row records who staged the voucher', async () => {
+    const t = mk(); await t.svc.generateLoanVoucher(lv({ createdBy: 'clerk1' }));
+    expect(t.calls.filter((c) => /INSERT INTO transactions/.test(c[0])).every((c) => c[1][13] === 'clerk1' && /username\s*\)/.test(c[0]))).toBe(true);
+    const t2 = mk(); await t2.svc.generateLoanVoucher(lv());
+    expect(t2.calls.find((c) => /INSERT INTO transactions/.test(c[0]))[1][13]).toBe('SYSTEM');
+  });
+  it('ES-634: a voucher refused by validation does not use up a voucher number', async () => {
+    const cases: Array<[string, ReturnType<typeof mk>, any]> = [
+      ['not sanctioned', mk({ loan: [] }), lv()],
+      ['bank without an account', mk(), lv({ paymentMode: 'BANK' })],
+      ['amount above the sanction', mk(), lv({ actualAmount: 5_000_000 })],
+      ['breakdown not adding up', mk(), lv({ breakdown: [{ amount: 50000, code: 'A1002', name: 'Loan' }] })],
+      ['a pending voucher exists', mk({ existing: [{ voucherNumber: 'VCH001' }] }), lv()],
+    ];
+    for (const [, t, data] of cases) {
+      await expect(t.svc.generateLoanVoucher(data)).rejects.toThrow(BadRequestException);
+      expect(t.seq.getNextVoucherNumber).not.toHaveBeenCalled();
+    }
+    const ok = mk(); await ok.svc.generateLoanVoucher(lv());
+    expect(ok.seq.getNextVoucherNumber).toHaveBeenCalledTimes(1);
+  });
+  it('ES-633: a closed working day refuses the voucher before a voucher number is used', async () => {
+    const t = mk({ working: '2026-08-25', closed: true });
+    await expect(t.svc.generateLoanVoucher(lv())).rejects.toThrow(/already closed/);
+  });
+  it('ES-686: a Receipt line is staged as R and a Payment line as P', async () => {
+    const t = mk(); await t.svc.generateLoanVoucher(lv({ actualAmount: 99500, breakdown: [
+      { amount: 100000, code: 'A1002', name: 'Loan', rp: 'Payment' }, { amount: 500, code: 'E1018', name: 'AGM EXP.', rp: 'Receipt' }] }));
+    const rows = t.calls.filter((c) => /INSERT INTO transactions/.test(c[0]));
+    expect(rows.map((c) => [c[1][1], c[1][11]])).toEqual([['P', 'A1002'], ['R', 'E1018']]);
   });
   it('a second voucher for the same sanctioned case is refused while one is pending', async () => {
     const t = mk({ existing: [{ voucherNumber: 'VCH001' }] }); await expect(t.svc.generateLoanVoucher(lv())).rejects.toThrow(BadRequestException);

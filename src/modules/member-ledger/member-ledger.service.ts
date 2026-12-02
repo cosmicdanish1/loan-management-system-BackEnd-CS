@@ -97,10 +97,11 @@ export class MemberLedgerService {
         }>;
 
       // Calculate opening balance (transactions before the from date)
-      const openingBalance = await this.calculateOpeningBalance(
-        memberNumberStr,
-        dto.headCode,
-        startOfDay
+      // ES-705: plus the balance the member carried into the ledger (fundsmaster opening), as the legacy report and the
+      // Member Detail Ledger (ES-576) do. Only RD/CD, share, FRS and FRS 2 have one; every other head adds 0.
+      const fundsOpening = await this.getFundsOpeningBalances(memberNumberStr);
+      const openingBalance = round2(
+        (await this.calculateOpeningBalance(memberNumberStr, dto.headCode, startOfDay)) + (fundsOpening[dto.headCode] || 0),
       );
 
       // Transform ledger entries

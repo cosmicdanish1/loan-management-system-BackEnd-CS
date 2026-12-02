@@ -1,9 +1,10 @@
 import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
-import { assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { assertPostingDateOpen, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
 import { DataSource } from 'typeorm';
 import { isDebitNormal } from '../../shared/utils/balance-direction';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
+import { memberBalanceColumn, movedBalance } from '../../shared/utils/member-balance-columns';
 
 export interface TransferEntry {
     srNo: number;
@@ -23,87 +24,117 @@ export interface GenerateResult {
     excCredit: number;
 }
 
+type Runner = { query: (sql: string, params?: any[]) => Promise<any> };
+
+/** The window sends this when the Credit Limit box is left empty (no limit). */
+export const NO_LIMIT = 999999999;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * How much of a member's debit-head balance goes to the credit head and how much to the excess head.
+ * The legacy rule (Pr_MemberBalanceTransfer): the whole balance when the credit head stays within the limit after it
+ * (limit >= credit-head balance + debit-head balance); otherwise only what is left under the limit
+ * (limit - credit-head balance, never below 0); the rest goes to the excess head. (The legacy then zeroed this amount
+ * by two later UPDATE statements, which is why its window never produced a transfer; that is not copied.)
+ */
+export function splitTransfer(dbHeadBal: number, crHeadBal: number, creditLimit: number): { crAmt: number; exCrAmt: number } {
+    const db = round2(dbHeadBal);
+    const crAmt = creditLimit >= crHeadBal + db ? db : Math.max(round2(creditLimit - crHeadBal), 0);
+    return { crAmt: round2(crAmt), exCrAmt: round2(db - crAmt) };
+}
+
 @Injectable()
 export class MemberBalanceTransferService {
     private readonly logger = new Logger(MemberBalanceTransferService.name);
 
     constructor(private readonly dataSource: DataSource) {}
 
+    /** The heads must exist and be three different heads (the excess head is optional). Returns each head's type and side. */
+    private async loadHeads(runner: Runner, debitHead: string, creditHead: string, excessHead: string) {
+        const codes = [debitHead, creditHead, excessHead].map(c => String(c ?? '').trim()).filter(Boolean);
+        if (!debitHead || !creditHead) throw new BadRequestException('Choose both the Debit Head and the Credit Head.');
+        if (new Set(codes).size !== codes.length) {
+            throw new BadRequestException('The Debit Head, the Credit Head and the Excess Head must be three different heads.');
+        }
+        const rows = await runner.query(`SELECT code, pflag, headtype FROM headmaster WHERE code = ANY($1)`, [codes]);
+        const by = new Map<string, any>(rows.map((r: any) => [String(r.code).trim(), r]));
+        for (const c of codes) {
+            if (!by.has(c)) throw new BadRequestException(`Head ${c} does not exist.`);
+        }
+        const type = (c: string) => String(by.get(c)?.headtype ?? '').trim() || 'OTH';
+        return {
+            debitNormal: { db: isDebitNormal(by.get(debitHead)?.pflag), cr: isDebitNormal(by.get(creditHead)?.pflag) },
+            accType: { db: type(debitHead), cr: type(creditHead), ex: excessHead ? type(excessHead) : 'OTH' },
+        };
+    }
+
+    /** Balance of one head per member as on a date, in ONE grouped query (the legacy used one grouped report per head). */
+    private async headBalances(runner: Runner, head: string, debitNormal: boolean, asOn: string, mbnos?: string[]): Promise<Map<string, number>> {
+        const rows = await runner.query(
+            `SELECT mbno::text AS mbno,
+                    COALESCE(SUM(CASE WHEN trans_type = 'DR' THEN trans_amt::numeric ELSE 0 END), 0) AS dr,
+                    COALESCE(SUM(CASE WHEN trans_type = 'CR' THEN trans_amt::numeric ELSE 0 END), 0) AS cr
+               FROM ledger
+              WHERE code = $1 AND mbno > 0 AND trans_date::date <= $2::date ${mbnos ? 'AND mbno::text = ANY($3)' : ''}
+              GROUP BY mbno`,
+            mbnos ? [head, asOn, mbnos] : [head, asOn],
+        );
+        const out = new Map<string, number>();
+        for (const r of rows) {
+            const dr = parseFloat(r.dr) || 0;
+            const cr = parseFloat(r.cr) || 0;
+            out.set(String(r.mbno), round2(debitNormal ? dr - cr : cr - dr));
+        }
+        return out;
+    }
+
     private async computeEntries(
-        runner: { query: (sql: string, params?: any[]) => Promise<any> },
+        runner: Runner,
         debitHead: string,
         creditHead: string,
+        excessHead: string,
         creditLimit: number,
         balanceAsOn: string,
         onlyMbnos?: string[],
     ): Promise<TransferEntry[]> {
-        const dbPflag = await runner.query(`SELECT pflag FROM headmaster WHERE code = $1 LIMIT 1`, [debitHead]);
-        const crPflag = await runner.query(`SELECT pflag FROM headmaster WHERE code = $1 LIMIT 1`, [creditHead]);
-        const dbDebitNormal = isDebitNormal(dbPflag[0]?.pflag);
-        const crDebitNormal = isDebitNormal(crPflag[0]?.pflag);
+        const heads = await this.loadHeads(runner, debitHead, creditHead, excessHead);
+        const only = onlyMbnos && onlyMbnos.length > 0 ? Array.from(new Set(onlyMbnos.map(String))) : undefined;
 
-        const members = onlyMbnos && onlyMbnos.length > 0
-            ? onlyMbnos.map(mbno => ({ mbno }))
-            : await runner.query(`
-                SELECT f.mbno::text as mbno
-                FROM fundsmaster f
-                JOIN member_master m ON m.mbno = f.mbno
-                WHERE m.isactive = 'Y' OR m.isactive IS NULL
-                ORDER BY f.mbno
-            `);
+        const dbBal = await this.headBalances(runner, debitHead, heads.debitNormal.db, balanceAsOn, only);
+        // Only a member with something to move: a balance that is zero or on the wrong side is left alone (ES-693)
+        const candidates = [...dbBal.entries()].filter(([, b]) => b > 0.004).map(([m]) => m);
+        if (candidates.length === 0) return [];
 
-        const nameRows = onlyMbnos && onlyMbnos.length > 0
-            ? await runner.query(
-                `SELECT mbno::text as mbno, REGEXP_REPLACE(TRIM(COALESCE(f_name,'') || ' ' || COALESCE(m_name,'') || ' ' || COALESCE(l_name,'')), '\\s+', ' ', 'g') as name
-                 FROM member_master WHERE mbno::text = ANY($1)`,
-                [onlyMbnos],
-            )
-            : [];
-        const nameMap = new Map(nameRows.map((r: any) => [r.mbno, r.name]));
+        // Active members that have a funds row, with their names (one query for all)
+        const people = await runner.query(
+            `SELECT m.mbno::text AS mbno,
+                    REGEXP_REPLACE(TRIM(COALESCE(m.f_name,'') || ' ' || COALESCE(m.m_name,'') || ' ' || COALESCE(m.l_name,'')), '\\s+', ' ', 'g') AS name
+               FROM member_master m
+              WHERE m.mbno::text = ANY($1)
+                AND (m.isactive = 'Y' OR m.isactive IS NULL)
+                AND EXISTS (SELECT 1 FROM fundsmaster f WHERE f.mbno = m.mbno)
+              ORDER BY m.mbno`,
+            [candidates],
+        );
+        const crBal = await this.headBalances(runner, creditHead, heads.debitNormal.cr, balanceAsOn, people.map((p: any) => p.mbno));
 
         const entries: TransferEntry[] = [];
-
-        for (const member of members) {
-            const mbno = member.mbno;
-
-            const dbBalResult = await runner.query(`
-                SELECT COALESCE(SUM(CASE WHEN trans_type='DR' THEN trans_amt::numeric ELSE 0 END), 0) as dr,
-                       COALESCE(SUM(CASE WHEN trans_type='CR' THEN trans_amt::numeric ELSE 0 END), 0) as cr
-                FROM ledger WHERE code = $1 AND mbno::text = $2 AND trans_date::date <= $3::date
-            `, [debitHead, mbno, balanceAsOn]);
-
-            const crBalResult = await runner.query(`
-                SELECT COALESCE(SUM(CASE WHEN trans_type='DR' THEN trans_amt::numeric ELSE 0 END), 0) as dr,
-                       COALESCE(SUM(CASE WHEN trans_type='CR' THEN trans_amt::numeric ELSE 0 END), 0) as cr
-                FROM ledger WHERE code = $1 AND mbno::text = $2 AND trans_date::date <= $3::date
-            `, [creditHead, mbno, balanceAsOn]);
-
-            const dbDr = parseFloat(dbBalResult[0]?.dr) || 0;
-            const dbCr = parseFloat(dbBalResult[0]?.cr) || 0;
-            const crDr = parseFloat(crBalResult[0]?.dr) || 0;
-            const crCr = parseFloat(crBalResult[0]?.cr) || 0;
-
-            const dbHeadBal = dbDebitNormal ? (dbDr - dbCr) : (dbCr - dbDr);
-            const crHeadBal = crDebitNormal ? (crDr - crCr) : (crCr - crDr);
-
-            if (Math.abs(dbHeadBal) < 0.01) continue;
-
-            const transferAmt = Math.round(Math.abs(dbHeadBal) * 100) / 100;
-            const crAmt = Math.min(transferAmt, creditLimit);
-            const exCrAmt = Math.round((transferAmt - crAmt) * 100) / 100;
-
+        for (const p of people) {
+            const db = dbBal.get(p.mbno) ?? 0;
+            const cr = crBal.get(p.mbno) ?? 0;
+            const split = splitTransfer(db, cr, creditLimit);
             entries.push({
                 srNo: entries.length + 1,
-                mbno,
-                name: (nameMap.get(mbno) as string | undefined)?.trim() || '',
-                dbHeadBal: Math.round(dbHeadBal * 100) / 100,
-                crHeadBal: Math.round(crHeadBal * 100) / 100,
-                dbAmt: transferAmt,
-                crAmt,
-                exCrAmt: exCrAmt > 0 ? exCrAmt : 0,
+                mbno: p.mbno,
+                name: String(p.name ?? '').trim(),
+                dbHeadBal: db,
+                crHeadBal: cr,
+                dbAmt: round2(db),
+                crAmt: split.crAmt,
+                exCrAmt: split.exCrAmt,
             });
         }
-
         return entries;
     }
 
@@ -115,34 +146,14 @@ export class MemberBalanceTransferService {
         balanceAsOn: string,
     ): Promise<GenerateResult> {
         this.logger.log(`Generating member balance transfer: DR=${debitHead} CR=${creditHead} limit=${creditLimit}`);
-
-        // Need names for every member on the generate pass (post only needs the
-        // subset that's actually being re-posted, fetched inside computeEntries).
-        const members = await this.dataSource.query(`
-            SELECT f.mbno::text as mbno,
-                   REGEXP_REPLACE(TRIM(COALESCE(m.f_name,'') || ' ' || COALESCE(m.m_name,'') || ' ' || COALESCE(m.l_name,'')), '\\s+', ' ', 'g') as name
-            FROM fundsmaster f
-            JOIN member_master m ON m.mbno = f.mbno
-            WHERE m.isactive = 'Y' OR m.isactive IS NULL
-            ORDER BY f.mbno
-        `);
-        const nameMap = new Map(members.map((m: any) => [m.mbno, m.name]));
-
-        const entries = await this.computeEntries(this.dataSource, debitHead, creditHead, creditLimit, balanceAsOn);
-        for (const e of entries) e.name = (nameMap.get(e.mbno) as string | undefined)?.trim() || '';
+        const entries = await this.computeEntries(this.dataSource, debitHead, creditHead, String(excessHead ?? '').trim(), creditLimit, balanceAsOn);
 
         const totalDebit = entries.reduce((s, e) => s + e.dbAmt, 0);
         const totalCredit = entries.reduce((s, e) => s + e.crAmt, 0);
         const excCredit = entries.reduce((s, e) => s + e.exCrAmt, 0);
-
         this.logger.log(`Generated ${entries.length} transfer entries. Total DR=${totalDebit} CR=${totalCredit} Exc=${excCredit}`);
 
-        return {
-            entries,
-            totalDebit: Math.round(totalDebit * 100) / 100,
-            totalCredit: Math.round(totalCredit * 100) / 100,
-            excCredit: Math.round(excCredit * 100) / 100,
-        };
+        return { entries, totalDebit: round2(totalDebit), totalCredit: round2(totalCredit), excCredit: round2(excCredit) };
     }
 
     async post(
@@ -151,94 +162,90 @@ export class MemberBalanceTransferService {
         creditHead: string,
         excessHead: string,
         postedBy: string = 'admin',
-        creditLimit: number = 999999999,
-        balanceAsOn: string = new Date().toISOString().split('T')[0],
+        creditLimit: number = NO_LIMIT,
+        balanceAsOn?: string,
     ): Promise<{ success: boolean; message: string; voucherNo: string }> {
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
         await queryRunner.startTransaction();
 
         try {
-            // BUG FIX: this used to post whatever dbAmt/crAmt the client sent back,
-            // unchanged from an earlier generate() call — no server-side check that
-            // those amounts still reflect current ledger balances. A stale generate
-            // (balances moved between generate and post) or a directly-crafted API
-            // call could post arbitrary amounts straight to the ledger with no
-            // verification at all. The UI never lets the user edit these amounts
-            // (read-only review grid), so recomputing fresh here — using only the
-            // member numbers from the client, everything else derived server-side —
-            // is a no-op for honest use and closes the gap for anyone else.
-            const mbnos = entries.map(e => e.mbno);
-            const freshEntries = await this.computeEntries(
-                queryRunner, debitHead, creditHead, creditLimit, balanceAsOn, mbnos,
-            );
+            excessHead = String(excessHead ?? '').trim();
+
+            // ES-691: the transfer is dated with the Day-End working date (or today's date when Day End > Date settings
+            // says so for this window), like the legacy; a closed day or financial year refuses it.
+            const posting = await resolvePostingDate(queryRunner, 'MEMBER_BALANCE_TRANSFER');
+            await assertPostingDateOpen(queryRunner, posting.date); // ES-458
+            const postingDate = postingDateAsDate(posting.date);
+            const asOn = balanceAsOn || posting.date;
+            if (asOn > posting.date) {
+                throw new BadRequestException(`Balance As On (${asOn}) cannot be after the posting date (${posting.date}).`);
+            }
+
+            // One transfer at a time: the balances below are read AFTER the lock, so two requests for the same members
+            // cannot both read the same balance and both post it.
+            await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
+            await lockLedgerIds(queryRunner); // ES-445
+
+            // BUG FIX: this used to post whatever amounts the client sent back. Only the member numbers are trusted;
+            // everything else is recomputed here from the ledger.
+            const mbnos = Array.from(new Set(entries.map(e => String(e.mbno))));
+            if (mbnos.length === 0) throw new BadRequestException('There are no members to transfer.');
+            const heads = await this.loadHeads(queryRunner, debitHead, creditHead, excessHead);
+            const freshEntries = await this.computeEntries(queryRunner, debitHead, creditHead, excessHead, creditLimit, asOn, mbnos);
+            if (freshEntries.length === 0) {
+                throw new BadRequestException('None of these members has a balance to transfer any more. Generate the list again.');
+            }
 
             // ES-421: the part above the credit limit must go to the excess head. Without one, that leg used to be
             // skipped silently, so the voucher posted more on the debit side than on the credit side.
             const withExcess = freshEntries.filter(e => e.exCrAmt > 0);
-            if (withExcess.length > 0 && !String(excessHead ?? '').trim()) {
+            if (withExcess.length > 0 && !excessHead) {
                 throw new BadRequestException(
                     `${withExcess.length} member(s) have more than the credit limit to transfer (e.g. member ${withExcess[0].mbno}: ${withExcess[0].exCrAmt}). Choose an excess head.`,
                 );
             }
 
-            await assertPostingDateOpen(queryRunner, new Date()); // ES-458
             const voucherNo = await generateVoucherNo(queryRunner, 'J');
 
-            // BUG FIX 35: ledger has no unique constraint on trans_no/ledgerid, so an unguarded
-            // MAX()+1 lets concurrent postings silently write duplicate ids. Transaction-scoped
-            // advisory lock serializes callers for the remainder of this transaction.
-            await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
-            await lockLedgerIds(queryRunner); // ES-445
             const maxLedgerResult = await queryRunner.query(`SELECT COALESCE(MAX(ledgerid), 0) as max_id FROM ledger`);
             let nextLedgerId = parseInt(maxLedgerResult[0].max_id) + 1;
             const maxTransResult = await queryRunner.query(`SELECT COALESCE(MAX(trans_no), 0) as max_no FROM ledger`);
             let nextTransNo = parseInt(maxTransResult[0].max_no) + 1;
 
-            let posted = 0;
-
-            for (const entry of freshEntries) {
-                if (entry.dbAmt <= 0) continue;
-
-                // DR debit head (take from source)
+            // One ledger line, its Cash Book line (a transfer line: DR = ptransfer, CR = rtransfer, as journals) and the
+            // member balance column it moves (RD/CD, Share, loan heads), all on the voucher date and voucher number.
+            const line = async (side: 'DR' | 'CR', code: string, accType: string, mbno: string, amount: number, narration: string) => {
                 await queryRunner.query(`
                     INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type,
                         trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
-                    VALUES ($1, NOW(), 'DR', $2, $3, 0, 'OTH', $4, $5, 'J', 'T', 0, $6, $7, $8)
-                `, [nextTransNo++, debitHead, entry.mbno, entry.dbAmt, voucherNo,
-                    `Balance Transfer: ${debitHead} → ${creditHead}`, postedBy, nextLedgerId++]);
-
-                // CR credit head (put into destination, up to limit)
-                if (entry.crAmt > 0) {
-                    await queryRunner.query(`
-                        INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type,
-                            trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
-                        VALUES ($1, NOW(), 'CR', $2, $3, 0, 'OTH', $4, $5, 'J', 'T', 0, $6, $7, $8)
-                    `, [nextTransNo++, creditHead, entry.mbno, entry.crAmt, voucherNo,
-                        `Balance Transfer: ${debitHead} → ${creditHead}`, postedBy, nextLedgerId++]);
-                }
-
-                // CR excess head (overflow beyond credit limit)
-                if (entry.exCrAmt > 0 && excessHead) {
-                    await queryRunner.query(`
-                        INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type,
-                            trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
-                        VALUES ($1, NOW(), 'CR', $2, $3, 0, 'OTH', $4, $5, 'J', 'T', 0, $6, $7, $8)
-                    `, [nextTransNo++, excessHead, entry.mbno, entry.exCrAmt, voucherNo,
-                        `Balance Transfer Excess: ${debitHead} → ${excessHead}`, postedBy, nextLedgerId++]);
-                }
-
-                // Cashbook entries
-                await queryRunner.query(`
-                    INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date)
-                    VALUES ($1, $2, 0, 0, 0, $3, NOW())
-                `, [debitHead, `Transfer DR ${debitHead}`, entry.dbAmt]);
+                    VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'J', 'J', 0, $9, $10, $11)
+                `, [nextTransNo++, postingDate, side, code, mbno, accType, amount, voucherNo, narration, postedBy, nextLedgerId++]);
 
                 await queryRunner.query(`
-                    INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date)
-                    VALUES ($1, $2, 0, $3, 0, 0, NOW())
-                `, [creditHead, `Transfer CR ${creditHead}`, entry.crAmt]);
+                    INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date, voucher_no, username)
+                    VALUES ($1, $2, 0, $3, 0, $4, $5, $6, $7)
+                `, [code, narration, side === 'CR' ? amount : 0, side === 'DR' ? amount : 0, postingDate, voucherNo, postedBy]);
 
+                const column = memberBalanceColumn(code, accType);
+                if (column) {
+                    const cur = await queryRunner.query(`SELECT COALESCE(${column.col}, 0) AS bal FROM member_balances WHERE mbno = $1 FOR UPDATE`, [mbno]);
+                    if (cur.length > 0) {
+                        await queryRunner.query(`UPDATE member_balances SET ${column.col} = $1 WHERE mbno = $2`,
+                            [movedBalance(parseFloat(cur[0].bal) || 0, column, side, amount), mbno]);
+                    }
+                }
+            };
+
+            let posted = 0;
+            for (const entry of freshEntries) {
+                if (entry.dbAmt <= 0) continue;
+                const toCredit = `Balance Transfer: ${debitHead} → ${creditHead}`;
+                await line('DR', debitHead, heads.accType.db, entry.mbno, entry.dbAmt, toCredit);
+                if (entry.crAmt > 0) await line('CR', creditHead, heads.accType.cr, entry.mbno, entry.crAmt, toCredit);
+                if (entry.exCrAmt > 0) {
+                    await line('CR', excessHead, heads.accType.ex, entry.mbno, entry.exCrAmt, `Balance Transfer Excess: ${debitHead} → ${excessHead}`);
+                }
                 posted++;
             }
 

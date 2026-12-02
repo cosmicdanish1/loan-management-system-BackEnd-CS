@@ -51,9 +51,11 @@ describe('DayBookService grouped report', () => {
     const report = await service.getDayBookGroupedReport({ date: '2026-09-20' });
 
     expect(report.openingBalance).toBe(500);
-    expect(report.totalReceipts).toBe(250);
+    expect(report.totalReceipts).toBe(300); // 250 + 50, the sum of the CR legs
     expect(report.totalPayments).toBe(100);
-    expect(report.closingBalance).toBe(650);
+    expect(report.closingBalance).toBe(700); // 500 + 300 - 100
+    expect(report.cashReceipts).toBe(250);
+    expect(report.cashPayments).toBe(100);
     expect(report.totalTransactions).toBe(3);
     expect(report.paymentGroups).toHaveLength(1);
     expect(report.paymentGroups[0].total).toBe(100);
@@ -64,6 +66,43 @@ describe('DayBookService grouped report', () => {
   it('rejects a malformed date before querying', async () => {
     const { service } = build();
     await expect(service.getDayBookGroupedReport({ date: '20-09-2026' })).rejects.toThrow();
+  });
+
+  it('ES-702: as the legacy, lists every mode except Cash-In-Hand; totals are the group sums; closing = opening + receipt - payment', async () => {
+    const { service, ledger } = build({
+      rows: [
+        { ledgerid: 1, trans_type: 'CR', mb_no: '1', head_code: 'A1008', head_name: 'Bank', amount: '1000', voucher_no: 'R1', username: 'u', member_name: 'A' },
+        { ledgerid: 2, trans_type: 'DR', mb_no: '2', head_code: 'A1047', head_name: 'Emergency Loan', amount: '400', voucher_no: 'R1', username: 'u', member_name: 'B' },
+        { ledgerid: 3, trans_type: 'DR', mb_no: '0', head_code: 'L1002', head_name: 'Journal', amount: '0', voucher_no: 'J1', username: 'u', member_name: '' },
+      ],
+      opening: { balance: '178940' },
+      move: { cash_in: '5', cash_out: '3' },
+    });
+    const r = await service.getDayBookGroupedReport({ date: '2025-08-20' });
+    const sql = String(ledger.query.mock.calls[0][0]);
+    expect(sql).not.toMatch(/modeofpay/);
+    expect(sql).toMatch(/l\.code != 'A1001'/);
+    expect(r.totalReceipts).toBe(1000);
+    expect(r.totalPayments).toBe(400);
+    expect(r.closingBalance).toBe(179540);
+    expect(r.paymentGroups.map(g => g.headCode)).toEqual(['A1047', 'L1002']); // the 0.00 journal line is kept
+    expect(r.receiptGroups.reduce((s, g) => s + g.total, 0)).toBe(r.totalReceipts);
+    expect(r.paymentGroups.reduce((s, g) => s + g.total, 0)).toBe(r.totalPayments);
+  });
+
+  it('legacy P / R rows are payments / receipts in the groups, the opening and the day movement', async () => {
+    const { service, ledger } = build({
+      rows: [
+        { ledgerid: 1, trans_type: 'R', mb_no: '1', head_code: 'I1002', head_name: 'Interest', amount: '40', voucher_no: 'R1', username: 'u', member_name: 'A' },
+        { ledgerid: 2, trans_type: 'P', mb_no: '2', head_code: 'E1019', head_name: 'Sitting', amount: '30', voucher_no: 'P1', username: 'u', member_name: 'B' },
+      ],
+      move: { cash_in: '40', cash_out: '30' },
+    });
+    const r = await service.getDayBookGroupedReport({ date: '2026-08-19' });
+    expect(r.receiptGroups.map(g => g.headCode)).toEqual(['I1002']);
+    expect(r.paymentGroups.map(g => g.headCode)).toEqual(['E1019']);
+    for (const i of [1, 2]) expect(String(ledger.query.mock.calls[i][0])).toContain("IN ('DR', 'P')");
+    for (const i of [1, 2]) expect(String(ledger.query.mock.calls[i][0])).toContain("IN ('CR', 'R')");
   });
 });
 

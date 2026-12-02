@@ -1,7 +1,7 @@
 import { Body, Controller, Post, Request } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
-import { MemberBalanceTransferService } from './services-v2/member-balance-transfer.service';
+import { MemberBalanceTransferService, NO_LIMIT } from './services-v2/member-balance-transfer.service';
 import { GenerateMemberBalanceTransferDto, PostMemberBalanceTransferDto } from './dto/member-balance-transfer.dto';
 
 /**
@@ -32,8 +32,8 @@ export class MemberBalanceTransferController {
             dto.creditHead,
             dto.excessHead ?? '',
             postedBy,
-            dto.creditLimit ?? 999999999,
-            dto.balanceAsOn ?? new Date().toISOString().split('T')[0],
+            dto.creditLimit ?? NO_LIMIT,
+            dto.balanceAsOn,
         );
     }
 }

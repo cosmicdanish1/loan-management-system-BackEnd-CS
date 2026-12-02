@@ -228,7 +228,8 @@ describe('Pass Transactions: loan disbursement Cash Book lines (ES-630)', () => 
       require('path').resolve(__dirname, '../../../src/modules/transaction/services-v2/pass-transaction.service.ts'), 'utf8');
     const loanBranch = src.slice(src.indexOf('// Post Breakdown for Loan'), src.indexOf('// ==================== GENERIC POSTING LOGIC'));
     expect(loanBranch.includes('nextTransNo++, new Date()')).toBe(false);
-    expect((loanBranch.match(/INSERT INTO tblcashbook \([^)]*voucher_no\)/g) || []).length).toBe(3);
+    // loan line, manual Receipt deduction line (ES-686), RD / Share line, old-loan closure interest
+    expect((loanBranch.match(/INSERT INTO tblcashbook \([^)]*voucher_no\)/g) || []).length).toBe(4);
     expect((loanBranch.match(/loanPostDate/g) || []).length).toBeGreaterThanOrEqual(6);
   });
 });
@@ -242,7 +243,30 @@ describe('Pass Transactions: loan disbursement cash / bank leg (ES-630)', () => 
     expect(loanBranch).toContain("const cashHead = paidByBank ? bankHead! : 'A1001'");
     expect(loanBranch).toContain('netPaidOut = round2(netPaidOut + amt)');
     expect(loanBranch).toMatch(/if \(netPaidOut > 0\)/);
-    expect((loanBranch.match(/'CR', \$3, \$4/g) || []).length).toBe(1);
+    // the cash / bank credit, and the credit of a manual Receipt deduction line (ES-686)
+    expect((loanBranch.match(/'CR', \$3, \$4/g) || []).length).toBe(2);
+  });
+
+  it('ES-686: a Receipt line credits its head and lowers the cash paid out (as the legacy), instead of being paid out', () => {
+    expect(loanBranch).toContain("String(detail.trans_type ?? '').toUpperCase() === 'R'");
+    expect(loanBranch).toContain('netPaidOut = round2(netPaidOut - fullAmt)');
+  });
+
+  it('ES-687: a loan_master row that exists but is untouched (migrated sanctioned case) is completed; a repaid one is refused', () => {
+    expect(src).toContain('ON CONFLICT (loancaseno, mbno, loantype) DO UPDATE SET');
+    expect(src).toContain('WHERE loan_master.balance = loan_master.loan_amt');
+    expect(src).toContain('already has repayments or a changed balance');
+    // and its own row is never counted as an "existing active loan" to consolidate into itself
+    expect(src).toContain('AND loancaseno::text <> $3');
+    expect(src).toContain('[loan.mbno, loan.loantype, String(loan.loancaseno)]');
+  });
+
+  it('ES-688: reversing a disbursement also takes back its RD timeline addition', () => {
+    expect(src).toContain('this.rdBalanceEventsService.removeLoanAddition(String(loanRows[0].mbno), String(loanCaseNo), queryRunner)');
+  });
+
+  it('ES-633: the loan starts on the voucher (working) date, not the clock of the moment it is passed', () => {
+    expect(src).toContain('const disbursedAt = loanPostDate;');
   });
 
   it('a bank-paid loan is a transfer even though its header has no bank name', () => {

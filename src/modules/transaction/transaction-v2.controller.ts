@@ -44,8 +44,9 @@ export class TransactionV2Controller {
     @Post('loan-voucher')
     @ApiOperation({ summary: 'Generate a loan disbursement voucher' })
     @ApiResponse({ status: 201, description: 'Loan voucher generated successfully' })
-    async generateLoanVoucher(@Body() voucherData: any) {
-        return this.voucherService.generateLoanVoucher(voucherData);
+    async generateLoanVoucher(@Body() voucherData: any, @Req() req: any) {
+        // ES-464: the voucher is recorded under the signed-in user (token), never a name sent in the body
+        return this.voucherService.generateLoanVoucher({ ...(voucherData ?? {}), createdBy: req?.user?.username || 'SYSTEM' });
     }
 
     @Get('vouchers/pending')

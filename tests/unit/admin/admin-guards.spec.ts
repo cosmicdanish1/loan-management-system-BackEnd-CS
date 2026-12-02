@@ -124,7 +124,8 @@ describe('admin masters: a duplicate key is refused, nothing is overwritten (ES-
     const held = repo(); const d = ds(4);
     await expect(new DesignationService(held, d).remove('A')).rejects.toThrow(/4 member/);
     expect(held.delete).not.toHaveBeenCalled();
-    expect(d.query.mock.calls[0][1]).toEqual(['A']);
+    // the member check looks for the designation by its code and by its name (members keep the text); here both are 'A'
+    expect(d.query.mock.calls[0][1]).toEqual(['A', 'A']);
   });
 });
 

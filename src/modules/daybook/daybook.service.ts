@@ -6,6 +6,7 @@ import { Ledger } from '../cashbook/entities/ledger.entity';
 import { MemberMaster } from '../member/entities/member-master.entity';
 import { InterestMaster } from '../interest/entities/interest-master.entity';
 import { joinName } from '../shared/utils/name-utils';
+import { isDebitType, DEBIT_TYPES_SQL, CREDIT_TYPES_SQL, cashOpeningSql } from '../report/services-v2/ledger-types';
 import {
   GetDayBookDto,
   DayBookSummaryDto,
@@ -217,34 +218,30 @@ export class DayBookService {
           AND l.code IS NOT NULL AND TRIM(l.code) != ''
           AND l.code != 'A1001'
           AND l.receipt_vchr_no IS NOT NULL AND TRIM(l.receipt_vchr_no) != ''
+          -- ES-696/ES-702: as the legacy (checked 20-Aug-2025), every leg of every mode (cash, bank, journal) except the
+          -- Cash-In-Hand head is listed, zero-amount lines included.
         ORDER BY l.ledgerid, l.code, l.trans_type
       `, [reportDate]);
 
-      const openingResult = await this.ledgerRepository.query(`
-        SELECT
-          SUM(CASE WHEN trans_type = 'DR' THEN CAST(trans_amt AS numeric) ELSE 0 END) -
-          SUM(CASE WHEN trans_type = 'CR' THEN CAST(trans_amt AS numeric) ELSE 0 END) AS balance
-        FROM ledger
-        WHERE trans_date::date < $1::date AND code = 'A1001'
-      `, [reportDate]);
+      const openingResult = await this.ledgerRepository.query(cashOpeningSql(), [reportDate]);
       const openingBalance = parseFloat(openingResult[0]?.balance) || 0;
 
       const cashMoveResult = await this.ledgerRepository.query(`
         SELECT
-          SUM(CASE WHEN trans_type = 'DR' THEN CAST(trans_amt AS numeric) ELSE 0 END) AS cash_in,
-          SUM(CASE WHEN trans_type = 'CR' THEN CAST(trans_amt AS numeric) ELSE 0 END) AS cash_out
+          SUM(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END) AS cash_in,
+          SUM(CASE WHEN trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END) AS cash_out
         FROM ledger
         WHERE trans_date::date = $1::date AND code = 'A1001'
       `, [reportDate]);
-      const totalReceipts = parseFloat(cashMoveResult[0]?.cash_in) || 0;
-      const totalPayments = parseFloat(cashMoveResult[0]?.cash_out) || 0;
+      const cashIn = parseFloat(cashMoveResult[0]?.cash_in) || 0;
+      const cashOut = parseFloat(cashMoveResult[0]?.cash_out) || 0;
 
       // DR legs are payments, CR legs are receipts.
       const paymentMap = new Map<string, DayBookHeadGroupDto>();
       const receiptMap = new Map<string, DayBookHeadGroupDto>();
       for (const row of rows) {
         const mbNo = row.mb_no && row.mb_no !== '0' ? row.mb_no : '';
-        const map = row.trans_type === 'DR' ? paymentMap : receiptMap;
+        const map = isDebitType(String(row.trans_type).trim().toUpperCase()) ? paymentMap : receiptMap; // legacy P = payment, R = receipt
         let group = map.get(row.head_code);
         if (!group) {
           group = { headCode: row.head_code, headName: row.head_name || row.head_code, entries: [], total: 0 };
@@ -261,13 +258,24 @@ export class DayBookService {
         group.total += amount;
       }
 
+      // As the legacy: totals are the sums of the listed legs (CR = Receipt, DR = Payment) and
+      // Closing = Opening + Total Receipt - Total Payment (legacy 20-Aug-2025: 178940 + 1184609 - 1170375 = 193174).
+      const sumGroups = (m: Map<string, DayBookHeadGroupDto>) =>
+        Math.round(Array.from(m.values()).reduce((s, g) => s + g.total, 0) * 100) / 100;
+      const totalReceipts = sumGroups(receiptMap);
+      const totalPayments = sumGroups(paymentMap);
+      const cashReceipts = cashIn;
+      const cashPayments = cashOut;
+
       return {
         date: dto.date,
         openingBalance,
         totalReceipts,
         totalPayments,
         netBalance: totalReceipts - totalPayments,
-        closingBalance: openingBalance + totalReceipts - totalPayments,
+        closingBalance: Math.round((openingBalance + totalReceipts - totalPayments) * 100) / 100,
+        cashReceipts,
+        cashPayments,
         paymentGroups: Array.from(paymentMap.values()),
         receiptGroups: Array.from(receiptMap.values()),
         totalTransactions: rows.length,

@@ -1,7 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { parseSafeDate } from '../../shared/utils/date-utils';
-import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL, isDebitType } from './ledger-types';
+import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL, isDebitType, cashOpeningSql } from './ledger-types';
 
 // Report Head Order (ES-57): configured position first, heads not in the table last, then by code.
 const HEAD_ORDER_SQL = (col: string) =>
@@ -80,13 +80,7 @@ export class CashBookReportsService {
         // movement, the same as the Day-Book (1.3). The old opening balance was credits minus
         // debits over the whole ledger, which is not a cash position, and credit always equalled
         // debit because every voucher balances.
-        const openingResult = await this.dataSource.query(`
-            SELECT
-                SUM(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END) -
-                SUM(CASE WHEN trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END) AS balance
-            FROM ledger
-            WHERE trans_date::date < $1::date AND code = 'A1001'
-        `, [targetDate]);
+        const openingResult = await this.dataSource.query(cashOpeningSql(), [targetDate]);
         const dayResult = await this.dataSource.query(`
             SELECT
                 SUM(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END) AS cash_in,
@@ -122,12 +116,31 @@ export class CashBookReportsService {
             SELECT
                 headcode as head_code,
                 MAX(headname) as head_name,
-                SUM(COALESCE(rcash, 0)) as receipt_cash,
-                SUM(COALESCE(rtransfer, 0)) as receipt_transfer,
-                SUM(COALESCE(pcash, 0)) as payment_cash,
-                SUM(COALESCE(ptransfer, 0)) as payment_transfer
-            FROM tblcashbook
-            WHERE trans_date::date = $1::date
+                SUM(receipt_cash) as receipt_cash,
+                SUM(receipt_transfer) as receipt_transfer,
+                SUM(payment_cash) as payment_cash,
+                SUM(payment_transfer) as payment_transfer
+            FROM (
+                -- ES-703: built from the ledger for the chosen day (as the legacy rebuilds its tblCashBook work table for
+                -- the date), not from the stored tblcashbook, which only holds the days posted by this app. The
+                -- Cash-In-Hand and bank heads are the money itself and are not analysis heads. Cash = mode C, the rest
+                -- (bank, journal) = transfer.
+                SELECT
+                    l.code AS headcode,
+                    COALESCE(h.head_name, l.code) AS headname,
+                    CASE WHEN l.trans_type IN ${CREDIT_TYPES_SQL} AND UPPER(TRIM(COALESCE(l.modeofpay, 'C'))) = 'C' THEN CAST(l.trans_amt AS numeric) ELSE 0 END AS receipt_cash,
+                    CASE WHEN l.trans_type IN ${CREDIT_TYPES_SQL} AND UPPER(TRIM(COALESCE(l.modeofpay, 'C'))) <> 'C' THEN CAST(l.trans_amt AS numeric) ELSE 0 END AS receipt_transfer,
+                    CASE WHEN l.trans_type IN ${DEBIT_TYPES_SQL} AND UPPER(TRIM(COALESCE(l.modeofpay, 'C'))) = 'C' THEN CAST(l.trans_amt AS numeric) ELSE 0 END AS payment_cash,
+                    CASE WHEN l.trans_type IN ${DEBIT_TYPES_SQL} AND UPPER(TRIM(COALESCE(l.modeofpay, 'C'))) <> 'C' THEN CAST(l.trans_amt AS numeric) ELSE 0 END AS payment_transfer
+                FROM ledger l
+                LEFT JOIN headmaster h ON h.code = l.code
+                WHERE l.trans_date::date = $1::date
+                  AND l.code IS NOT NULL AND TRIM(l.code) <> ''
+                  AND l.code <> 'A1001'
+                  -- bank heads are the money itself, so only their CASH legs (cash paid into / drawn from the bank) are listed
+                  AND (COALESCE(h.headtype, '') <> 'BANK' OR UPPER(TRIM(COALESCE(l.modeofpay, 'C'))) = 'C')
+                  AND COALESCE(h.headtype, '') <> 'CINH'
+            ) x
             GROUP BY headcode
             ORDER BY ${HEAD_ORDER_SQL('headcode')}
         `, [targetDate]);
@@ -139,29 +152,29 @@ export class CashBookReportsService {
         const totalReceipts = totalReceiptsCash + totalReceiptsTransfer;
         const totalPayments = totalPaymentsCash + totalPaymentsTransfer;
 
-        // Keep cash and transfer opening balances separate. tblcashbook has no
-        // distinct clearing column, so clearing remains explicitly zero.
-        const openingBalanceResult = await this.dataSource.query(`
-            SELECT
-                SUM(COALESCE(rcash, 0)) - SUM(COALESCE(pcash, 0)) as cash_balance,
-                SUM(COALESCE(rtransfer, 0)) - SUM(COALESCE(ptransfer, 0)) as transfer_balance
-            FROM tblcashbook
-            WHERE trans_date::date < $1::date
-        `, [targetDate]);
+        // ES-697: the Cash In Hand column is the real cash position, the same as Cash Book 1.1, Day Book and
+        // Consolidation: Cash-In-Hand (A1001) in the ledger before the day, plus the day's CASH receipts, minus its CASH
+        // payments. It used to be a running sum of rcash - pcash over every tblcashbook row ever written, and the day's
+        // transfer (bank / journal) receipts and payments were added to the same column. Transfers stay in their own
+        // columns of the grid; the Saving and Clearing columns of the legacy page are explicit zeros.
+        const openingResult = await this.dataSource.query(cashOpeningSql(), [targetDate]);
 
-        const openingCashInHand = parseFloat(openingBalanceResult[0]?.cash_balance) || 0;
-        const openingTransferBalance = parseFloat(openingBalanceResult[0]?.transfer_balance) || 0;
+        const openingCashInHand = Math.round((parseFloat(openingResult[0]?.balance) || 0) * 100) / 100;
+        const openingTransferBalance = 0;
         const openingClearingBalance = 0;
-        const openingBalance = openingCashInHand + openingTransferBalance + openingClearingBalance;
-        const closingBalance = openingBalance + totalReceipts - totalPayments;
-        const closingCashInHand = openingCashInHand + totalReceiptsCash - totalPaymentsCash;
-        const closingTransferBalance = openingTransferBalance + totalReceiptsTransfer - totalPaymentsTransfer;
+        const openingBalance = openingCashInHand;
+        const closingCashInHand = Math.round((openingCashInHand + totalReceiptsCash - totalPaymentsCash) * 100) / 100;
+        const closingBalance = closingCashInHand;
+        const closingTransferBalance = Math.round((totalReceiptsTransfer - totalPaymentsTransfer) * 100) / 100;
 
         return {
             date: date,
             openingBalance: openingBalance,
-            totalReceipts: totalReceipts,
-            totalPayments: totalPayments,
+            // Cash receipts and payments of the day (what moves Cash In Hand); the all-mode totals are kept beside them
+            totalReceipts: totalReceiptsCash,
+            totalPayments: totalPaymentsCash,
+            totalReceiptsAllModes: totalReceipts,
+            totalPaymentsAllModes: totalPayments,
             closingBalance: closingBalance,
             totalReceiptsCash,
             totalReceiptsTransfer,

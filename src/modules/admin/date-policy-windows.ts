@@ -26,14 +26,14 @@ export const DATE_POLICY_WINDOWS: DatePolicyWindow[] = [
     { key: 'MEMBER_MASTER', label: 'Member Master (nominee declaration date and the starting RD/CD deposit)', area: 'Masters', kind: 'posts', wired: true },
     // Loans
     { key: 'LOAN_APP', label: 'Loan Application (application date)', area: 'Loan', kind: 'stores', wired: true },
-    { key: 'LOAN_PAYMENT', label: 'Loan Payment (disbursement)', area: 'Loan', kind: 'posts', wired: false },
+    { key: 'LOAN_PAYMENT', label: 'Loan Payment (disbursement)', area: 'Loan', kind: 'posts', wired: true },
     { key: 'LOAN_REPAYMENT', label: 'NR Repayment', area: 'Loan', kind: 'posts', wired: false },
     { key: 'LOAN_EARLY_CLOSURE', label: 'Loan Early Closure', area: 'Loan', kind: 'posts', wired: false },
     { key: 'LOAN_REAGREEMENT', label: 'Loan Re-agreement', area: 'Loan', kind: 'posts', wired: false },
     // Deposits and transfers
     { key: 'COMPULSORY_DEPOSIT_TRANSACTION', label: 'RD/CD Transaction', area: 'Deposits', kind: 'posts', wired: false },
     { key: 'COMPULSORY_DEPOSIT_LEGACY', label: 'RD/CD Transaction Legacy', area: 'Deposits', kind: 'posts', wired: false },
-    { key: 'MEMBER_BALANCE_TRANSFER', label: 'Member Balance Transfer', area: 'Deposits', kind: 'posts', wired: false },
+    { key: 'MEMBER_BALANCE_TRANSFER', label: 'Member Balance Transfer', area: 'Deposits', kind: 'posts', wired: true },
     { key: 'SAVING_AC_OPENING', label: 'Saving A/c Opening', area: 'Deposits', kind: 'stores', wired: false },
     { key: 'SAVING_RECEIPT_PAYMENT', label: 'Saving [Receipt -- Payment]', area: 'Deposits', kind: 'posts', wired: false },
     { key: 'RD_MEMBER_SETUP', label: 'RD/CD Member Setup', area: 'Deposits', kind: 'posts', wired: false },

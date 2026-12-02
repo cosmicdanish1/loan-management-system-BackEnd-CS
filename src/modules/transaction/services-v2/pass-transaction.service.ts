@@ -327,8 +327,9 @@ export class PassTransactionService {
                 const existingActiveLoans = await queryRunner.query(
                     `SELECT loancaseno, balance, loan_amt, no_of_instal, instal_amt, intt_amount FROM loan_master
                      WHERE mbno = $1 AND loantype = $2 AND balance > 0
+                       AND loancaseno::text <> $3  -- ES-687: the case being disbursed is not one of its own old loans
                      FOR UPDATE`,
-                    [loan.mbno, loan.loantype]
+                    [loan.mbno, loan.loantype, String(loan.loancaseno)]
                 );
                 const existingBalanceTotal = existingActiveLoans.reduce(
                     (sum: number, r: any) => sum + (parseFloat(r.balance) || 0), 0
@@ -393,7 +394,7 @@ export class PassTransactionService {
                 let totalLagNetting = 0;
                 const oldClosureBreakdown: Record<string, { nrInterest: number; apInterest: number; penalInterest: number; closureInterest: number }> = {};
                 if (existingActiveLoans.length > 0) {
-                    const consolidationPostingDate = new Date();
+                    const consolidationPostingDate = loanPostDate; // ES-633: old loans are closed up to the voucher (working) date
                     for (const oldLoan of existingActiveLoans) {
                         const closureQuote = await this.loanRepaymentService.calculateEarlyClosure(
                             oldLoan.loancaseno, consolidationPostingDate, 0, false, loan.mbno,
@@ -532,7 +533,8 @@ export class PassTransactionService {
                 const appDate = loan.app_date ? new Date(loan.app_date) : new Date();
                 const emiCalc = calculateConstantEmi(combinedPrincipal, rate, noOfInstal, appDate, slot1DelayMonths, slot2DelayMonths, roundingMode, slot1StartDay, slot1EndDay);
                 const instalAmt = round2(emiCalc.monthlyPrincipal);
-                const disbursedAt = new Date();
+                // ES-633: the loan starts on the voucher (working) date, not on the clock of the moment it is passed
+                const disbursedAt = loanPostDate;
                 const firstDueMonth = firstDueMonthFromDisbursement(disbursedAt, emiCalc.firstDueDelayMonths);
                 console.log(`[PassTransaction] ${LOAN_INTEREST_METHOD} slot ${emiCalc.slot}/${emiCalc.subSlot ?? 'STANDARD'} ` +
                     `(interest +${emiCalc.interestDelayMonths}mo, first EMI +${emiCalc.firstDueDelayMonths}mo, ` +
@@ -546,15 +548,32 @@ export class PassTransactionService {
                         rate, no_of_instal, instal_amt, balance, openbalance,
                         purpose, intt_amount, penalrate, gracedays, smpenalpct, smpenaldiv, delay_months, loan_payment_model, loan_interest_method
                     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+                    -- ES-687: the legacy creates the loan_master row when the loan is SANCTIONED, so a migrated
+                    -- sanctioned-but-unpaid case already has one. That untouched row (nothing repaid yet) is
+                    -- completed here; a row that has been paid on is never overwritten.
+                    ON CONFLICT (loancaseno, mbno, loantype) DO UPDATE SET
+                        loan_amt = EXCLUDED.loan_amt, payment_date = EXCLUDED.payment_date, rate = EXCLUDED.rate,
+                        no_of_instal = EXCLUDED.no_of_instal, instal_amt = EXCLUDED.instal_amt, balance = EXCLUDED.balance,
+                        openbalance = EXCLUDED.openbalance, purpose = EXCLUDED.purpose, intt_amount = EXCLUDED.intt_amount,
+                        penalrate = EXCLUDED.penalrate, gracedays = EXCLUDED.gracedays, smpenalpct = EXCLUDED.smpenalpct,
+                        smpenaldiv = EXCLUDED.smpenaldiv, delay_months = EXCLUDED.delay_months,
+                        loan_payment_model = EXCLUDED.loan_payment_model, loan_interest_method = EXCLUDED.loan_interest_method
+                    WHERE loan_master.balance = loan_master.loan_amt AND COALESCE(loan_master.openbalance, 0) = 0
+                    RETURNING mbno
                 `;
                 console.log(`[PassTransaction] Activating loan in loan_master for mbno: ${loan.mbno}`);
-                await queryRunner.query(insertLoanMasterQuery, [
+                const activated = await queryRunner.query(insertLoanMasterQuery, [
                     loan.mbno, loan.loantype, loan.loancaseno, combinedPrincipal, disbursedAt,
                     rate, noOfInstal, instalAmt, combinedPrincipal, 0,  // balance=combinedPrincipal, openbalance=0 (matches legacy)
                     loan.purpose || '', emiCalc.monthlyInterestForEMI, penalrate, gracedays, smpenalpct, smpenaldiv, emiCalc.firstDueDelayMonths,
                     'SEPARATE_INTEREST',
                     LOAN_INTEREST_METHOD,
                 ]);
+                const activatedRows = Array.isArray(activated?.[0]) ? activated[0] : activated;
+                if (!activatedRows || activatedRows.length === 0) {
+                    throw new BadRequestException(
+                        `Loan case ${loan.loancaseno} of member ${loan.mbno} already has repayments or a changed balance, so it cannot be disbursed again.`);
+                }
 
                 // A penal rate the sanctioning officer set for THIS loan (with a reason) is kept as its own exception,
                 // so the penalty engine charges it. Without a reason the stored penalrate is just the snapshot and
@@ -614,7 +633,7 @@ export class PassTransactionService {
                             ? round2(oldConstantInterest)
                             : round2(Math.max(0, oldInstal - mp));
                     }
-                    const watchUntil = new Date();
+                    const watchUntil = new Date(loanPostDate);
                     watchUntil.setMonth(watchUntil.getMonth() + emiCalc.firstDueDelayMonths);
                     // loancaseno alone is unscoped enough to hit a different member's
                     // case sharing this number, or (within this same member) the
@@ -674,8 +693,8 @@ export class PassTransactionService {
                              principal_amount, interest_amount, penal_amount, months_overdue, receipt_no, narration, posted_by)
                          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, NULL, $11, $12)`,
                         [
-                            loan.mbno, oldLoan.loancaseno, loan.loantype, new Date(),
-                            new Date().getMonth() + 1, new Date().getFullYear(),
+                            loan.mbno, oldLoan.loancaseno, loan.loantype, loanPostDate,
+                            loanPostDate.getMonth() + 1, loanPostDate.getFullYear(),
                             round2(oldBalance + breakdown.closureInterest), oldBalance,
                             round2(breakdown.nrInterest + breakdown.apInterest), breakdown.penalInterest,
                             `Consolidated into loan case ${loan.loancaseno} (principal ₹${oldBalance} `
@@ -843,6 +862,34 @@ export class PassTransactionService {
                 for (const detail of details) {
                     if (deductionHeadCodes.has(String(detail.code ?? '').trim())) continue;
                     const fullAmt = parseMoney(detail.trans_amt);
+
+                    // ES-686: a Receipt line the user added on the Loan Payment screen (an expense / fee head such as
+                    // E1018 AGM EXP.) is money TAKEN from the loan amount, as in the legacy: the head is credited and
+                    // the cash paid out is lower by the same amount. It used to be posted like a second loan leg
+                    // (head debited, cash paid out higher). Lines staged before this fix carry 'P' and keep the old shape.
+                    if (String(detail.trans_type ?? '').toUpperCase() === 'R') {
+                        if (fullAmt <= 0) continue;
+                        const receiptHead = String(detail.code ?? '').trim();
+                        if (!receiptHead) {
+                            throw new BadRequestException(`Voucher ${voucherNo} has a deduction line with no head code. Reject (delete) it and enter it again.`);
+                        }
+                        await queryRunner.query(`
+                            INSERT INTO ledger (
+                                trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type,
+                                trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance,
+                                narration, username, ledgerid
+                            ) VALUES ($1, $2, 'CR', $3, $4, $5, 'OTH', $6, $7, 'JV', $8, 0, $9, $10, $11)
+                        `, [
+                            nextTransNo++, loanPostDate, receiptHead, loan.mbno, loan.loancaseno,
+                            fullAmt, voucherNo, mode, detail.narration || '', postedBy, nextLedgerId++,
+                        ]);
+                        await queryRunner.query(`
+                            INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date, voucher_no)
+                            VALUES ($1, $2, $3, $4, 0, 0, $5, $6)
+                        `, [receiptHead, detail.narration || 'Loan deduction', mode === 'C' ? fullAmt : 0, mode === 'C' ? 0 : fullAmt, loanPostDate, voucherNo]);
+                        netPaidOut = round2(netPaidOut - fullAmt);
+                        continue;
+                    }
                     const withheld = Math.min(remainingDeduction, fullAmt);
                     remainingDeduction -= withheld;
                     const amt = fullAmt - withheld;
@@ -948,7 +995,7 @@ export class PassTransactionService {
                         const yearcode = await this.getCurrentYearcode(queryRunner);
                         if (yearcode) {
                             await this.rdBalanceEventsService.recordLoanAddition(
-                                loan.mbno, yearcode, deduction.amount, new Date(),
+                                loan.mbno, yearcode, deduction.amount, loanPostDate,
                                 `RD shortfall withheld from loan ${loan.loancaseno} disbursement`,
                                 postedBy, queryRunner,
                             );
@@ -1331,6 +1378,8 @@ export class PassTransactionService {
                     [loanCaseNo]
                 );
                 if (loanRows[0]) {
+                    // ES-688: the RD addition the disbursement made to the member's RD timeline is taken back too
+                    await this.rdBalanceEventsService.removeLoanAddition(String(loanRows[0].mbno), String(loanCaseNo), queryRunner);
                     await queryRunner.query(
                         `DELETE FROM loan_schedule_versions WHERE mbno=$1 AND loantype=$2 AND loancaseno::text=$3`,
                         [loanRows[0].mbno, loanRows[0].loantype, loanCaseNo],

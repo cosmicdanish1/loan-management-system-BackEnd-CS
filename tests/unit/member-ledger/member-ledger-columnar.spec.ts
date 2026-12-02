@@ -66,7 +66,7 @@ describe('MemberLedgerService columnar balance boundaries', () => {
       { createQueryBuilder: jest.fn().mockReturnValueOnce(entryQuery).mockReturnValueOnce(openingQuery) } as any,
       { findOne: jest.fn().mockResolvedValue({ mbno: '1001', f_name: 'Test', m_name: '', l_name: 'Member' }) } as any,
       { findOne: jest.fn().mockResolvedValue({ head_name: 'Share' }) } as any,
-      {} as any,
+      { query: jest.fn().mockResolvedValue([]) } as any,
       { sortByHeadOrder: async (items: any[]) => items } as any,
     );
 
@@ -124,7 +124,7 @@ describe('MemberLedgerService report edge cases', () => {
     const entryQb = makeQb(entries); const openQb = makeQb(opening);
     const svc = new MemberLedgerService(
       { createQueryBuilder: jest.fn().mockReturnValueOnce(entryQb).mockReturnValueOnce(openQb) } as any,
-      { findOne: jest.fn().mockResolvedValue(member) } as any, { findOne: jest.fn().mockResolvedValue(null) } as any, {} as any,
+      { findOne: jest.fn().mockResolvedValue(member) } as any, { findOne: jest.fn().mockResolvedValue(null) } as any, { query: jest.fn().mockResolvedValue([]) } as any,
       { sortByHeadOrder: async (i: any[]) => i } as any,
     );
     return { svc, entryQb };

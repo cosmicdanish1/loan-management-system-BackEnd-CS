@@ -75,6 +75,10 @@ export class PrintVoucherService {
         const transactions = await query.orderBy('transaction.trans_no', 'ASC').getMany();
 
         if (transactions.length === 0) {
+            // ES-708: vouchers of the legacy migration (74,000+) live in the ledger only; transactions holds just the
+            // vouchers this app saved. Read the Receipt / Payment voucher from the ledger when it is not in transactions.
+            const fromLedger = await this.getLedgerVoucher(voucherNo, voucherDate);
+            if (fromLedger) return fromLedger;
             throw new NotFoundException(`Voucher ${voucherNo} not found`);
         }
 
@@ -138,17 +142,100 @@ export class PrintVoucherService {
     }
 
     async getAllVoucherReferences(): Promise<VoucherReference[]> {
-        const rows = await this.transactionsRepository.createQueryBuilder('transaction')
-            .select('transaction.receipt_vchr_no', 'voucher_no')
-            .addSelect('CAST(transaction.trans_date AS date)', 'voucher_date')
-            .where("transaction.receipt_vchr_no != ''")
-            .andWhere("COALESCE(transaction.vchr_type, '') NOT IN ('JV', 'J')")
-            .groupBy('transaction.receipt_vchr_no')
-            .addGroupBy('CAST(transaction.trans_date AS date)')
-            .orderBy('voucher_date', 'DESC')
-            .addOrderBy('voucher_no', 'DESC')
-            .getRawMany();
-        return rows.map(row => ({ voucher_no: row.voucher_no, voucher_date: this.voucherDateString(row.voucher_date) }));
+        // ES-708: the date comes back as TEXT (to_char). It used to be a JS Date made from a local midnight and cut with
+        // toISOString(), which is the day before on an IST server, so the list said 22-Nov while the voucher is dated
+        // 23-Nov and the lookup with that date answered "Voucher not found".
+        const [transactionRows, ledgerRows] = await Promise.all([
+            this.transactionsRepository.query(
+                `SELECT receipt_vchr_no AS voucher_no, to_char(CAST(trans_date AS date), 'YYYY-MM-DD') AS voucher_date
+                   FROM transactions
+                  WHERE receipt_vchr_no != '' AND COALESCE(vchr_type, '') NOT IN ('JV', 'J')
+                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`,
+            ),
+            this.ledgerRepository.query(
+                `SELECT receipt_vchr_no AS voucher_no, to_char(CAST(trans_date AS date), 'YYYY-MM-DD') AS voucher_date
+                   FROM ledger
+                  WHERE receipt_vchr_no != '' AND vchr_type IN ('P', 'R')
+                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`,
+            ),
+        ]);
+        const byKey = new Map<string, VoucherReference>();
+        for (const row of [...ledgerRows, ...transactionRows]) {
+            const ref = { voucher_no: row.voucher_no, voucher_date: this.voucherDateString(row.voucher_date) };
+            byKey.set(`${ref.voucher_no}|${ref.voucher_date}`, ref);
+        }
+        return [...byKey.values()].sort((left, right) =>
+            right.voucher_date.localeCompare(left.voucher_date) || VOUCHER_NO_COLLATOR.compare(right.voucher_no, left.voucher_no));
+    }
+
+    /**
+     * A Receipt / Payment voucher of the legacy migration, rebuilt from the ledger. The ledger holds both sides of the
+     * voucher: the lines (heads and members) and the counter leg on Cash-In-Hand or a bank head (credit side of a Payment
+     * voucher, debit side of a Receipt voucher). The legacy window shows the lines only, so the counter leg is left out.
+     */
+    private async getLedgerVoucher(voucherNo: string, voucherDate?: string): Promise<VoucherPrintDto | null> {
+        const params: any[] = [voucherNo];
+        let dateFilter = '';
+        if (voucherDate) {
+            params.push(voucherDate);
+            dateFilter = "AND l.trans_date >= CAST($2 AS date) AND l.trans_date < CAST($2 AS date) + INTERVAL '1 day'";
+        }
+        const rows: any[] = await this.ledgerRepository.query(
+            `SELECT l.ledgerid, l.trans_no, to_char(l.trans_date, 'YYYY-MM-DD') AS voucher_date, l.trans_date, l.trans_type, l.vchr_type,
+                    l.code, l.mbno, l.trans_amt, l.narration, l.modeofpay, l.cust_bank_name,
+                    COALESCE(h.head_name, l.code) AS head_name, COALESCE(h.headtype, '') AS headtype
+               FROM ledger l
+               LEFT JOIN headmaster h ON h.code = l.code
+              WHERE l.receipt_vchr_no = $1 AND l.vchr_type IN ('P', 'R') ${dateFilter}
+              ORDER BY l.ledgerid`,
+            params,
+        );
+        if (rows.length === 0) return null;
+
+        const isPayment = String(rows[0].vchr_type).trim().toUpperCase() === 'P';
+        const counterSide = isPayment ? 'Receipt' : 'Payment'; // the counter leg is the opposite side of the lines
+        const lines = rows.filter(r => !(['CINH', 'BANK'].includes(String(r.headtype)) && this.directionFor(r.trans_type) === counterSide));
+        const used = lines.length > 0 ? lines : rows;
+
+        const dto = new VoucherPrintDto();
+        dto.voucher_no = voucherNo;
+        dto.trans_date = rows[0].trans_date;
+        dto.narration = String(rows.find(r => r.narration)?.narration ?? '');
+        const directions = new Set(used.map(r => this.directionFor(r.trans_type)));
+        dto.dr_cr = directions.size === 1 ? [...directions][0] : 'Mixed';
+        const modes: Record<string, string> = { C: 'Cash', Q: 'Cheque', B: 'Bank Transfer' };
+        dto.mode = modes[String(used[0].modeofpay ?? '').trim().toUpperCase()] || 'Other';
+        dto.bank_name = used[0].cust_bank_name || undefined;
+
+        const firstMember = used.find(r => r.mbno && Number(r.mbno) !== 0);
+        if (firstMember) {
+            const member = await this.memberMasterRepository.findOne({ where: { mbno: String(firstMember.mbno) } });
+            dto.member_no = firstMember.mbno;
+            dto.member_name = member ? member.fullName : 'Unknown Member';
+        }
+
+        dto.entries = [];
+        let total = 0;
+        for (const r of used) {
+            const entry = new VoucherPrintEntryDto();
+            entry.trans_no = Number(r.ledgerid);
+            entry.head_code = r.code;
+            entry.head_name = r.head_name;
+            entry.amount = this.amountFor(r.trans_amt);
+            entry.direction = this.directionFor(r.trans_type);
+            entry.narration = r.narration ?? '';
+            if (r.mbno && Number(r.mbno) !== 0) {
+                entry.mbno = r.mbno;
+                const member = await this.memberMasterRepository.findOne({ where: { mbno: String(r.mbno) } });
+                entry.member_name = member?.fullName || 'Unknown Member';
+            } else {
+                entry.member_name = '';
+            }
+            dto.entries.push(entry);
+            total += entry.amount;
+        }
+        dto.total_amount = Math.round(total * 100) / 100;
+        return dto;
     }
 
     async getAllJournalVoucherNos(): Promise<string[]> {

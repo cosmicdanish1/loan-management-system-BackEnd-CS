@@ -11,6 +11,7 @@ import {
   DefaultValuePipe,
   HttpStatus,
   Put,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -48,6 +49,15 @@ import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 @Controller('admin/day-end')
 export class DayEndController {
   constructor(private readonly dayEndService: DayEndService, private readonly datePolicy: DatePolicyService) { }
+
+  @RequireMenuAction('DAY_END')
+  @Get('snapshot/:date')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @ApiOperation({ summary: 'Head-balance snapshot saved by Day-End for a closed day' })
+  async getHeadSnapshot(@Param('date') date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException('Date must be YYYY-MM-DD.');
+    return this.dayEndService.getHeadSnapshot(date);
+  }
 
   @RequireMenuAction('DAY_END')
   @Post('initiate')

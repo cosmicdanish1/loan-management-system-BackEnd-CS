@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 import { Transactions } from '../cashbook/entities/transactions.entity';
 import { HeadMaster } from './entities/head-master.entity';
 import { ReportHeadOrderService } from '../report-head-order/report-head-order.service';
-import { isCreditType, CREDIT_TYPES_SQL, DEBIT_TYPES_SQL } from '../report/services-v2/ledger-types';
+import { isCreditType, CREDIT_TYPES_SQL, DEBIT_TYPES_SQL, cashOpeningSql } from '../report/services-v2/ledger-types';
 import {
   GetConsolidationDto,
 } from './dto/consolidation.dto';
@@ -22,16 +22,17 @@ export class ConsolidationService {
   ) { }
 
   /**
-   * Consolidation of the day's accounts, in the shape the window reads:
-   * receiptGroups (CR) and paymentGroups (DR) by head, each with a line per member, plus the
-   * Cash-In-Hand (A1001) opening, cash movement and closing.
+   * Consolidation of the day's accounts, exactly as the legacy screen (checked against the legacy on 14-Nov and 20-Aug-2026):
    *
-   * - Rows: every ledger leg of the day except Cash-In-Hand, one per ledger id, with the head
-   *   name from headmaster and the member name from member_master. Legs without a voucher
-   *   number are skipped.
-   * - Opening / closing and the two totals are the real Cash-In-Hand position and movement, the
-   *   same as the Day-Book. They cannot be the sum of the groups: every voucher balances, so the
-   *   groups would always give receipts equal to payments and a closing balance that never moves.
+   * - Rows: EVERY ledger leg of the day, one per ledger id, in every mode (cash, bank, journal) and including the
+   *   Cash-In-Hand head itself. CR legs are listed under RECEIPT and DR legs under PAYMENT, so a cash payment shows
+   *   under RECEIPT and a cash receipt under PAYMENT, as the legacy does (ES-701).
+   * - Inside each head the lines are per OFFICE ("1 BHILAI", "2 POWER HOUSE"), from the member's office, and
+   *   "Miscellineous" for legs that have no member. The code column carries the office number.
+   * - Total Receipt = all CR legs and Total Payment = all DR legs (equal when the day balances);
+   *   Total Cash = Opening + Total Receipt; Closing = Total Cash - Total Payment, so it equals the opening on a balanced
+   *   day. The opening is the Cash-In-Hand position before the day (head opening balance + ledger).
+   * - The real cash movement of the day (A1001 only) is kept in cashReceipts / cashPayments / cashClosingBalance.
    * - The day is matched on the calendar-date string (ledger.trans_date has no time zone).
    * - Heads keep the order set in Report Head Order.
    */
@@ -50,28 +51,18 @@ export class ConsolidationService {
           l.trans_type,
           CAST(l.trans_amt AS numeric)                            AS amount,
           CAST(l.mbno AS text)                                    AS mb_no,
-          REGEXP_REPLACE(TRIM(
-            COALESCE(m.f_name,'') || ' ' ||
-            COALESCE(m.m_name,'') || ' ' ||
-            COALESCE(m.l_name,'')
-          ), '\\s+', ' ', 'g')                                                       AS member_name
+          CAST(m.officeno AS text)                                AS office_no,
+          d.name                                                  AS office_name
         FROM ledger l
         LEFT JOIN headmaster      h  ON h.code   = l.code
         LEFT JOIN member_master   m  ON CAST(m.mbno AS text) = CAST(l.mbno AS text)
+        LEFT JOIN division_master d  ON CAST(d.officeno AS text) = CAST(m.officeno AS text)
         WHERE l.trans_date::date = $1::date
           AND l.code IS NOT NULL AND TRIM(l.code) != ''
-          AND l.code != 'A1001'
-          AND l.receipt_vchr_no IS NOT NULL AND TRIM(l.receipt_vchr_no) != ''
         ORDER BY l.ledgerid, l.code, l.trans_type
       `, [reportDate]);
 
-      const openingResult = await this.transactionsRepository.query(`
-        SELECT
-          SUM(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END) -
-          SUM(CASE WHEN trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END) AS balance
-        FROM ledger
-        WHERE trans_date::date < $1::date AND code = 'A1001'
-      `, [reportDate]);
+      const openingResult = await this.transactionsRepository.query(cashOpeningSql(), [reportDate]);
       const openingBalance = parseFloat(openingResult[0]?.balance) || 0;
 
       const cashMoveResult = await this.transactionsRepository.query(`
@@ -101,23 +92,32 @@ export class ConsolidationService {
         }
         group.total += amt;
 
-        const mbNo = (row.mb_no && row.mb_no !== '0' && row.mb_no !== 'null') ? row.mb_no : null;
-        const subKey = mbNo || 'MISC';
-        const memberLabel = row.member_name?.trim() || (mbNo ? `Member ${mbNo}` : 'Miscellineous');
+        // One line per office; a leg without a member (or whose member has no office) is "Miscellineous"
+        const hasMember = !!row.mb_no && row.mb_no !== '0' && row.mb_no !== 'null';
+        const officeNo = hasMember && row.office_no && row.office_no !== 'null' ? String(row.office_no).trim() : '';
+        const subKey = officeNo || 'MISC';
+        const label = officeNo ? (String(row.office_name ?? '').trim() || `Office ${officeNo}`) : 'Miscellineous';
         let sub = group.subEntries.get(subKey);
         if (!sub) {
-          sub = { mbNo: mbNo || '', memberName: memberLabel, amount: 0 };
+          sub = { mbNo: officeNo, memberName: label, amount: 0 };
           group.subEntries.set(subKey, sub);
         }
         sub.amount += amt;
       }
 
+      // offices in number order, Miscellineous last
+      const orderedSubs = (g: Group) => Array.from(g.subEntries.values()).sort((a, b) => {
+        if (!a.mbNo && b.mbNo) return 1;
+        if (a.mbNo && !b.mbNo) return -1;
+        return Number(a.mbNo) - Number(b.mbNo);
+      });
+
       const toGroups = async (m: Map<string, Group>) => {
         const list = Array.from(m.values()).map(g => ({
           headCode: g.headCode,
           headName: g.headName,
-          total: g.total,
-          subEntries: Array.from(g.subEntries.values()),
+          total: Math.round(g.total * 100) / 100,
+          subEntries: orderedSubs(g).map(s => ({ ...s, amount: Math.round(s.amount * 100) / 100 })),
         }));
         return this.headOrder.sortByHeadOrder(list, (g: any) => g.headCode);
       };
@@ -125,17 +125,25 @@ export class ConsolidationService {
       const receiptGroups = await toGroups(receiptMap);
       const paymentGroups = await toGroups(paymentMap);
 
-      const totalCash = openingBalance + totalCashReceipts;
-      const closingBalance = totalCash - totalCashPayments;
+      // As the legacy: the two totals are the sums of the listed legs, and Closing = Opening + Total Receipt - Total Payment
+      const sum = (gs: Array<{ total: number }>) => Math.round(gs.reduce((s, g) => s + g.total, 0) * 100) / 100;
+      const totalReceipts = sum(receiptGroups);
+      const totalPayments = sum(paymentGroups);
+      const totalCash = Math.round((openingBalance + totalReceipts) * 100) / 100;
+      const closingBalance = Math.round((totalCash - totalPayments) * 100) / 100;
 
       return {
         date: dto.date,
         openingBalance,
-        totalReceipts: totalCashReceipts,
-        totalPayments: totalCashPayments,
+        totalReceipts,
+        totalPayments,
         totalCash,
         closingBalance,
-        netBalance: totalCashReceipts - totalCashPayments,
+        netBalance: Math.round((totalReceipts - totalPayments) * 100) / 100,
+        // the real cash movement (Cash-In-Hand only), for the views that want it
+        cashReceipts: totalCashReceipts,
+        cashPayments: totalCashPayments,
+        cashClosingBalance: Math.round((openingBalance + totalCashReceipts - totalCashPayments) * 100) / 100,
         receiptGroups,
         paymentGroups,
         totalHeads: receiptMap.size + paymentMap.size,

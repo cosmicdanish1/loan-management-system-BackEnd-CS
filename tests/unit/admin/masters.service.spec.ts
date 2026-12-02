@@ -39,8 +39,18 @@ describe('admin/WingService', () => {
 
 describe('admin/DesignationService', () => {
   it('findAll orders by code', async () => {
-    const r = repo(); await new DesignationService(r, {} as any).findAll();
+    const r = repo(); await new DesignationService(r, { query: jest.fn().mockResolvedValue([]) } as any).findAll();
     expect(r.find).toHaveBeenCalledWith({ order: { code: 'ASC' } });
+  });
+  it('findAll adds how many members hold each designation (by code or name, any letter case)', async () => {
+    const r = repo({ find: jest.fn().mockResolvedValue([{ code: 'CLERK', name: 'Clerk' }, { code: 'D1', name: 'Manager' }, { code: 'X', name: 'X' }]) });
+    const ds = { query: jest.fn().mockResolvedValue([{ k: 'CLERK', n: 203 }, { k: 'MANAGER', n: 5 }]) };
+    expect((await new DesignationService(r, ds as any).findAll()).map((d) => d.memberCount)).toEqual([203, 5, 0]);
+  });
+  it('create trims the code and name', async () => {
+    const r = repo({ findOne: jest.fn().mockResolvedValue(null) });
+    await new DesignationService(r, dsCount(0)).create({ code: ' A1 ', name: ' Clerk ' } as any);
+    expect(r.create).toHaveBeenCalledWith(expect.objectContaining({ code: 'A1', name: 'Clerk' }));
   });
   it('findOne 404', async () => { await expect(new DesignationService(repo(), {} as any).findOne('A')).rejects.toThrow(NotFoundException); });
   it('create with an existing code is refused', async () => {

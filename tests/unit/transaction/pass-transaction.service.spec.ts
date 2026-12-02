@@ -47,7 +47,7 @@ const build = (opts: RunnerOptions = {}) => {
   const dataSource: any = { createQueryRunner: jest.fn().mockReturnValue(qr) };
   const config: any = { getConfigValue: jest.fn().mockResolvedValue(12) };
   const eligibility: any = { checkEligibility: jest.fn(), getDisbursementDeductions: jest.fn().mockResolvedValue([]) };
-  const rdEvents: any = { recordLoanAddition: jest.fn() };
+  const rdEvents: any = { recordLoanAddition: jest.fn(), removeLoanAddition: jest.fn().mockResolvedValue(0) };
   const repayment: any = { calculateEarlyClosure: jest.fn() };
   const reagreement: any = {
     passInTransaction: jest.fn().mockResolvedValue({ newLoanCaseNo: 'NEW1' }),

@@ -13,6 +13,8 @@ export class DesignationService {
     ) { }
 
     async create(createDesignationDto: CreateDesignationDto): Promise<Designation> {
+        createDesignationDto.code = String(createDesignationDto.code ?? '').trim();
+        createDesignationDto.name = String(createDesignationDto.name ?? '').trim();
         // save() on an existing primary key silently overwrites that designation; creating must never do that (ES-299)
         if (await this.designationRepository.findOne({ where: { code: createDesignationDto.code } })) {
             throw new ConflictException(`Designation ${createDesignationDto.code} already exists. Use update to change it.`);
@@ -21,11 +23,17 @@ export class DesignationService {
         return this.designationRepository.save(designation);
     }
 
-    async findAll(): Promise<Designation[]> {
-        return this.designationRepository.find({
-            order: {
-                code: 'ASC',
-            },
+    /** All designations with how many members hold each (members store the designation text, which is the code). */
+    async findAll(): Promise<Array<Designation & { memberCount: number }>> {
+        const rows = await this.designationRepository.find({ order: { code: 'ASC' } });
+        const counts = await this.dataSource.query(
+            `SELECT upper(btrim(desig)) AS k, COUNT(*)::int AS n FROM member_master WHERE desig IS NOT NULL AND btrim(desig) <> '' GROUP BY 1`,
+        );
+        const by = new Map<string, number>(counts.map((c: any) => [String(c.k), Number(c.n)]));
+        return rows.map((d) => {
+            const c = String(d.code).trim().toUpperCase();
+            const n = String(d.name).trim().toUpperCase();
+            return { ...d, memberCount: (by.get(c) ?? 0) + (n !== c ? (by.get(n) ?? 0) : 0) };
         });
     }
 
@@ -45,7 +53,11 @@ export class DesignationService {
 
     async remove(code: string): Promise<void> {
         // A designation that members still hold cannot be deleted (same rule as offices and wings, ES-326)
-        const used = await this.dataSource.query(`SELECT COUNT(*)::int AS n FROM member_master WHERE desig = $1`, [code]);
+        const row = await this.designationRepository.findOne({ where: { code } });
+        const used = await this.dataSource.query(
+            `SELECT COUNT(*)::int AS n FROM member_master WHERE upper(btrim(desig)) IN (upper(btrim($1)), upper(btrim($2)))`,
+            [code, row?.name ?? code],
+        );
         if (Number(used[0]?.n) > 0) {
             throw new ConflictException(`Designation ${code} cannot be deleted: ${used[0].n} member(s) hold it.`);
         }

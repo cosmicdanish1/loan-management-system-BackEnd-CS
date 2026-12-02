@@ -4,6 +4,7 @@ import { SequenceGeneratorService } from '../../shared/services';
 import { NotificationService } from '../../notification/services/notification.service';
 import { NotificationChannel } from '../../notification/entities/notification-log.entity';
 import { parseBusinessDate } from '../../shared/utils/date-utils';
+import { assertPostingDateOpen, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
 import { LoanReagreementService } from '../../loan/services-v2/reagreement/loan-reagreement.service';
 
 /** Voucher types this service stages; anything else is refused (ES-313) */
@@ -233,10 +234,13 @@ export class VoucherService {
                 throw new BadRequestException(`Loan case ${voucherData.loanCaseNo} already has a pending voucher (${pendingForCase[0].voucherNumber}). Pass or reject it first.`);
             }
 
-            // 1. Get sequential voucher number
-            const voucherNumber = await this.sequenceGenerator.getNextVoucherNumber();
+            // ES-633: the voucher carries the Day-End working date (or today's date when Day End > Date settings says
+            // so for Loan Payment), like the legacy, not the clock of the moment. A closed day or year refuses it.
+            const posting = await resolvePostingDate(queryRunner, 'LOAN_PAYMENT');
+            await assertPostingDateOpen(queryRunner, posting.date);
+            const postingDate = postingDateAsDate(posting.date);
 
-            // 2. Validate loan case exists and is sanctioned
+            // 1. Validate loan case exists and is sanctioned (the voucher number is taken only after every check has passed, ES-634)
             const loanQuery = `
                 SELECT loancaseno, mbno, sanctioned_amt, flg_sanctioned, flg_paid, loantype, purpose
                 FROM loan_pending 
@@ -290,12 +294,16 @@ export class VoucherService {
                     throw new BadRequestException(`The breakdown lines add up to ${linesTotal}, but the voucher total is ${totalAmount}.`);
                 }
             }
+            // ES-634: every check above has passed, so only now is a voucher number used up. A voucher refused by
+            // validation (not sanctioned, bank without an account, amount too high, breakdown not adding up) no longer
+            // leaves a gap in the numbers.
+            const voucherNumber = await this.sequenceGenerator.getNextVoucherNumber();
             const nextId = await this.getNextId(queryRunner, 'vouchers');
 
             await queryRunner.query(voucherHeaderQuery, [
                 nextId,
                 voucherNumber,
-                new Date(),
+                postingDate,
                 'PAYMENT',
                 totalAmount,
                 `Loan disbursement for case ${voucherData.loanCaseNo}`,
@@ -317,14 +325,19 @@ export class VoucherService {
                         INSERT INTO transactions (
                             trans_no, trans_type, trans_date, mbno, trans_amt, 
                             receipt_vchr_no, vchr_type, modeofpay, pass_flag, cashier_flag,
-                            narration, code, cheq_amt
-                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                            narration, code, cheq_amt, username
+                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                     `;
+                    // ES-464: who staged the voucher (the signed-in user; the controller overrides any name from the client)
+                    const stagedBy = String(voucherData.createdBy || 'SYSTEM').trim().slice(0, 50) || 'SYSTEM';
 
+                    // ES-686: a Receipt line (share / RD shortfall, or a deduction such as an expense head) keeps its sign:
+                    // 'R' = money taken from the loan amount, 'P' = money paid out. Pass posts them in opposite directions.
+                    const isReceiptEntry = /^r/i.test(String(entry?.rp ?? entry?.type ?? '').trim());
                     await queryRunner.query(transQuery, [
                         transNo,
-                        'P', // Payment
-                        new Date(),
+                        isReceiptEntry ? 'R' : 'P',
+                        postingDate,
                         loan.mbno,
                         entry.amount,
                         voucherNumber,
@@ -334,7 +347,8 @@ export class VoucherService {
                         'N', // cashier_flag
                         `${entry.name} [Code: ${entry.code}]`,
                         entry.code || null,
-                        0 // cheq_amt default
+                        0, // cheq_amt default
+                        stagedBy
                     ]);
                 }
             }

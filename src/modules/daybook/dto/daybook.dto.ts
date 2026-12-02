@@ -57,8 +57,8 @@ export class DayBookHeadGroupDto {
 
 /**
  * The all-heads Day-Book: every ledger leg of the day except Cash-In-Hand,
- * grouped Payment (DR) / Receipt (CR) by head. Opening/closing and the two
- * totals are the real Cash-In-Hand (A1001) position and movement.
+ * grouped Payment (DR) / Receipt (CR) by head, as the legacy. The two totals are the sums of the listed legs and
+ * Closing = Opening + Total Receipt - Total Payment; the real cash movement is in cashReceipts / cashPayments.
  */
 export class DayBookGroupedDto {
   date: string;
@@ -67,6 +67,8 @@ export class DayBookGroupedDto {
   totalPayments: number;
   netBalance: number;
   closingBalance: number;
+  cashReceipts: number;
+  cashPayments: number;
   paymentGroups: DayBookHeadGroupDto[];
   receiptGroups: DayBookHeadGroupDto[];
   totalTransactions: number;
