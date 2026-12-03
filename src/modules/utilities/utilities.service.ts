@@ -461,7 +461,8 @@ export class UtilitiesService {
       if (amount > 999_999_999.99) throw new BadRequestException('Amount cannot be more than 99,99,99,999.99.');
       if (Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6) throw new BadRequestException('Amount can have at most 2 decimal places.');
       data = { ...body, fromAccount: from, toAccount: to, amount };
-      const transDate = parseBusinessDate(body.transferDate, 'Transfer date');
+      // ES-615: dated on the Day-End working date (the same setting as Member Balance Transfer); a date sent by the caller is ignored
+      const transDate = postingDateAsDate((await resolvePostingDate(queryRunner, 'MEMBER_BALANCE_TRANSFER')).date);
       await assertPostingDateOpen(queryRunner, transDate); // ES-458
       const known = await queryRunner.query(`SELECT mbno::text AS mbno FROM member_master WHERE mbno::text = ANY($1)`, [[from, to]]);
       const knownSet = new Set(known.map((r: any) => r.mbno));
@@ -546,7 +547,9 @@ export class UtilitiesService {
       }
       if (amountIn > 999_999_999.99) throw new BadRequestException('Amount cannot be more than 99,99,99,999.99.');
       if (Math.abs(Math.round(amountIn * 100) - amountIn * 100) > 1e-6) throw new BadRequestException('Amount can have at most 2 decimal places.');
-      const parsedDate = parseBusinessDate(body.transDate, 'Transaction date');
+      // ES-615: dated on the Day-End working date (or today when Day End > Date settings says so for this window); a date
+      // sent by the screen is ignored.
+      const parsedDate = postingDateAsDate((await resolvePostingDate(queryRunner, 'SAVING_RECEIPT_PAYMENT')).date);
       await assertPostingDateOpen(queryRunner, parsedDate); // ES-458
       data = { ...body, accountNo, amount: amountIn };
       this.logger.log(`[SavingTxn] Saving ${data.transactionType} for account=${data.accountNo} amount=${data.amount}`);
@@ -1574,9 +1577,16 @@ export class UtilitiesService {
     try {
       this.logger.log(`[LoanEntry] Saving ${data.loanType} loan for member ${data.memberNo}`);
 
-      // Get next loancaseno
+      // Get next loancaseno.
+      // ES-752: taken under a lock, and above BOTH loan_master and loan_pending. Unlocked, two entries saved together
+      // read the same MAX and both got the same case number (the unique key is case + member + type, so both
+      // succeeded for different members). Looking at loan_master only also handed out the number of a pending application.
+      await lockNextId(queryRunner, 'loan_master', 'loancaseno');
       const maxResult = await queryRunner.query(
-        `SELECT COALESCE(MAX(loancaseno), 0) + 1 AS next_case FROM loan_master`
+        `SELECT GREATEST(
+            COALESCE((SELECT MAX(loancaseno) FROM loan_master), 0),
+            COALESCE((SELECT MAX(loancaseno) FROM loan_pending), 0)
+          ) + 1 AS next_case`
       );
       const loanCaseNo = Number(maxResult[0]?.next_case ?? 1);
 
@@ -1599,19 +1609,20 @@ export class UtilitiesService {
       // Insert/update suretymaster if guarantors provided
       if (data.g1MbNo || data.g2MbNo) {
         // Check if surety record exists for this member
+        // ES-750: per loan case (mbno + loancaseno); a member-wide UPDATE rewrote the guarantors of all earlier loans.
         const existing = await queryRunner.query(
-          `SELECT mbno FROM suretymaster WHERE mbno = $1`, [data.memberNo]
+          `SELECT mbno FROM suretymaster WHERE mbno = $1 AND loancaseno::text = $2`, [data.memberNo, String(loanCaseNo)]
         );
         if (existing.length > 0) {
           await queryRunner.query(
-            `UPDATE suretymaster SET g1mbno = $1, g2mbno = $2 WHERE mbno = $3`,
-            [data.g1MbNo || 0, data.g2MbNo || 0, data.memberNo]
+            `UPDATE suretymaster SET g1mbno = $1, g2mbno = $2 WHERE mbno = $3 AND loancaseno::text = $4`,
+            [data.g1MbNo || 0, data.g2MbNo || 0, data.memberNo, String(loanCaseNo)]
           );
         } else {
           await queryRunner.query(
-            `INSERT INTO suretymaster (mbno, amount, g1mbno, g2mbno, g1amt, g2amt, addflag)
-             VALUES ($1, 0, $2, $3, 0, 0, 'N')`,
-            [data.memberNo, data.g1MbNo || 0, data.g2MbNo || 0]
+            `INSERT INTO suretymaster (mbno, amount, g1mbno, g2mbno, g1amt, g2amt, addflag, loancaseno)
+             VALUES ($1, 0, $2, $3, 0, 0, 'N', $4)`,
+            [data.memberNo, data.g1MbNo || 0, data.g2MbNo || 0, loanCaseNo]
           );
         }
       }

@@ -4,6 +4,7 @@ import { RdRulesService } from '../rd-rules.service';
 import { toDateOnlyString } from '../rd-date-math';
 import { SequenceGeneratorService } from '../../shared/services';
 import { postRdCdPayment } from '../rd-cd-receipt';
+import { postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 
 export type RdBalanceEventType =
     | 'OPENING'
@@ -386,9 +387,9 @@ export class RdBalanceEventsService {
         if (!this.sequenceGenerator) throw new Error('Voucher numbering is not available.');
         if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Withdrawal amount must be a number greater than zero.');
         if (amount > 9_999_999.99) throw new BadRequestException('Withdrawal amount is too large.');
-        if (!(asOfDate instanceof Date) || Number.isNaN(asOfDate.getTime())) throw new BadRequestException('The withdrawal date is not a valid date.');
-        const endOfToday = new Date(); endOfToday.setHours(23, 59, 59, 999);
-        if (asOfDate.getTime() > endOfToday.getTime()) throw new BadRequestException('The withdrawal date cannot be in the future.');
+        // ES-615: the withdrawal is dated on the Day-End working date (or today when Day End > Date settings says so for
+        // RD/CD Withdrawal); a date sent by the screen is ignored.
+        asOfDate = postingDateAsDate((await resolvePostingDate(this.dataSource, 'RD_WITHDRAWAL')).date);
         const dateStr = toDateOnlyString(asOfDate);
 
         const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();

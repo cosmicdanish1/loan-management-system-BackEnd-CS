@@ -204,25 +204,32 @@ export class LoanApplicationService {
                     0, appDate, installments, purpose, 'N', 'N', formNumber, g1mbno, g2mbno]);
             }
 
-            // Sync suretymaster (UPSERT) whenever guarantors are provided
-            if (g1mbno || g2mbno) {
-                const sm = await queryRunner.query(
-                    `SELECT mbno FROM suretymaster WHERE mbno = $1`, [loanData.memberNo]
-                );
-                if (sm.length > 0) {
+            // ES-750: suretymaster is kept PER LOAN CASE (mbno + loancaseno), the same key loan-surety.service uses.
+            // It used to be keyed by member alone, so saving a new application rewrote the guarantors of every
+            // earlier loan of that member and inserted rows with no case number.
+            const smCase = await queryRunner.query(
+                `SELECT 1 FROM suretymaster WHERE mbno = $1 AND loancaseno::text = $2 FOR UPDATE`,
+                [loanData.memberNo, String(loanCaseNo)]
+            );
+            if (isSurety(surety1Text) || isSurety(surety2Text)) {
+                if (smCase.length > 0) {
                     await queryRunner.query(
-                        `UPDATE suretymaster SET g1mbno = $1, g2mbno = $2 WHERE mbno = $3`,
-                        [g1mbno, g2mbno, loanData.memberNo]
+                        `UPDATE suretymaster SET g1mbno = $1, g2mbno = $2 WHERE mbno = $3 AND loancaseno::text = $4`,
+                        [g1mbno, g2mbno, loanData.memberNo, String(loanCaseNo)]
                     );
-                    console.log(`[LoanApplication] ✅ Updated suretymaster for member: ${loanData.memberNo}`);
                 } else {
                     await queryRunner.query(
-                        `INSERT INTO suretymaster (mbno, amount, g1mbno, g2mbno, g1amt, g2amt, addflag)
-                         VALUES ($1, 0, $2, $3, 0, 0, 'N')`,
-                        [loanData.memberNo, g1mbno, g2mbno]
+                        `INSERT INTO suretymaster (mbno, amount, g1mbno, g2mbno, g1amt, g2amt, addflag, loancaseno)
+                         VALUES ($1, 0, $2, $3, 0, 0, 'N', $4)`,
+                        [loanData.memberNo, g1mbno, g2mbno, loanCaseNo]
                     );
-                    console.log(`[LoanApplication] ✅ Inserted suretymaster for member: ${loanData.memberNo}`);
                 }
+            } else if (smCase.length > 0) {
+                // the guarantors of this case were removed on edit: drop only this case's row
+                await queryRunner.query(
+                    `DELETE FROM suretymaster WHERE mbno = $1 AND loancaseno::text = $2`,
+                    [loanData.memberNo, String(loanCaseNo)]
+                );
             }
 
             // Save nominees — always replace existing rows for this case

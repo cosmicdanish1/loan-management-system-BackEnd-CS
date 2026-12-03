@@ -6,6 +6,8 @@ import {
   Body,
   Param,
   Query,
+  Put,
+  Req,
   UseGuards,
   HttpStatus,
 } from '@nestjs/common';
@@ -23,6 +25,7 @@ import { Roles } from '../../auth/decorators/roles.decorator';
 import { RequirePermissions } from '../../auth/decorators/permissions.decorator';
 import { UserRole, UserPermission } from '../../auth/entities/user.entity';
 import { BackupService } from '../services/backup.service';
+import { BackupScheduleService } from '../services/backup-schedule.service';
 import {
   CreateBackupDto,
   RestoreBackupDto,
@@ -38,7 +41,7 @@ import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 @UseGuards(JwtAuthGuard, RoleGuard, PermissionsGuard)
 @Controller('admin/backup')
 export class BackupController {
-  constructor(private readonly backupService: BackupService) {}
+  constructor(private readonly backupService: BackupService, private readonly schedule: BackupScheduleService) {}
 
   @RequireMenuAction('DATABASE_BACKUP')
   @Post('create')
@@ -82,6 +85,34 @@ export class BackupController {
     @Body() restoreBackupDto: RestoreBackupDto,
   ): Promise<RestoreResultDto> {
     return this.backupService.restoreDatabase(restoreBackupDto.filename);
+  }
+
+  // Automatic backup: on/off, time of day, how long to keep, last result, and "back up now" (Settings > Backups)
+  @RequireMenuAction('DATABASE_BACKUP')
+  @Get('schedule')
+  @Roles(UserRole.ADMIN)
+  @RequirePermissions(UserPermission.PERFORM_BACKUP)
+  @ApiOperation({ summary: 'Automatic backup settings and the result of the last run' })
+  async getSchedule() {
+    return this.schedule.getStatus();
+  }
+
+  @RequireMenuAction('DATABASE_BACKUP')
+  @Put('schedule')
+  @Roles(UserRole.ADMIN)
+  @RequirePermissions(UserPermission.PERFORM_BACKUP)
+  @ApiOperation({ summary: 'Change the automatic backup: enabled, time (HH:mm) and keepDays' })
+  async updateSchedule(@Body() body: { enabled?: boolean; time?: string; keepDays?: number }, @Req() req: any) {
+    return this.schedule.updateSettings(body, req?.user?.username ?? null);
+  }
+
+  @RequireMenuAction('DATABASE_BACKUP')
+  @Post('schedule/run-now')
+  @Roles(UserRole.ADMIN)
+  @RequirePermissions(UserPermission.PERFORM_BACKUP)
+  @ApiOperation({ summary: 'Start an automatic-style backup now (returns at once; the status shows when it is done)' })
+  async runScheduleNow(@Req() req: any) {
+    return this.schedule.runNow(req?.user?.username ?? null);
   }
 
   @Get('list')

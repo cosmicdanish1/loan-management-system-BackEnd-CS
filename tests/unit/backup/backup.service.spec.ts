@@ -27,7 +27,7 @@ describe('admin BackupService (real files in a temp folder, no pg_dump)', () => 
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const sqlFile = (name: string, body = '-- PostgreSQL database dump\nCREATE TABLE t (a int);') => { fs.writeFileSync(path.join(dir, name), body); return path.join(dir, name); };
+  const sqlFile = (name: string, body = '-- PostgreSQL database dump\nCREATE TABLE t (a int);\n-- PostgreSQL database dump complete\n') => { fs.writeFileSync(path.join(dir, name), body); return path.join(dir, name); };
 
   it('creates the backup folder when it does not exist', () => {
     const nested = path.join(dir, 'a', 'b');
@@ -44,7 +44,7 @@ describe('admin BackupService (real files in a temp folder, no pg_dump)', () => 
       expect(cmd).toContain('-d society');
       expect(cmd).not.toContain('secret');
       expect(opts.env.PGPASSWORD).toBe('secret');
-      expect(r.filename).toMatch(/^manual_.*\.sql$/);
+      expect(r.filename).toMatch(/^manual_.*\.sql\.gz$/); // dumps are gzip-compressed
       expect(r.size).toBeGreaterThan(0);
       expect(r.checksum).toBe(crypto.createHash('sha256').update(fs.readFileSync(r.path)).digest('hex'));
       expect(fs.existsSync(`${r.path}.meta`)).toBe(true);
@@ -52,7 +52,7 @@ describe('admin BackupService (real files in a temp folder, no pg_dump)', () => 
 
     it('uses a timestamped default name', async () => {
       mockExecAsync.mockImplementation(async (cmd: string) => { fs.writeFileSync(/-f "([^"]+)"/.exec(cmd)![1], 'x'); return {}; });
-      expect((await svc.createDatabaseBackup()).filename).toMatch(/^backup_\d{4}-\d{2}-\d{2}T.*\.sql$/);
+      expect((await svc.createDatabaseBackup()).filename).toMatch(/^backup_\d{4}-\d{2}-\d{2}T.*\.sql\.gz$/);
     });
 
     it('a failing pg_dump becomes a 400 and leaves no metadata', async () => {
@@ -73,21 +73,21 @@ describe('admin BackupService (real files in a temp folder, no pg_dump)', () => 
       sqlFile('good.sql'); mockExecAsync.mockResolvedValue({});
       const r = await svc.restoreDatabase('good.sql');
       expect(r.success).toBe(true);
-      expect(mockExecAsync.mock.calls[0][0]).toMatch(/^psql /);
-      expect(mockExecAsync.mock.calls[0][1].env.PGPASSWORD).toBe('secret');
+      // a restore first takes a safety dump of the current database (ES-375), then runs psql on the backup
+      const psql = mockExecAsync.mock.calls.find((c: any) => /ON_ERROR_STOP=1/.test(c[0]))!;
+      expect(psql[0]).toMatch(/psql/);
+      expect(psql[1].env.PGPASSWORD).toBe('secret');
+      expect(mockExecAsync.mock.calls.some((c: any) => /pg_dump/.test(c[0]) && /pre_restore_/.test(c[0]))).toBe(true);
     });
-    it('a missing backup is reported as a failed restore (success false), psql never runs', async () => {
-      const r = await svc.restoreDatabase('nope.sql');
-      expect(r.success).toBe(false);
-      expect(r.message).toMatch(/not found/i);
+    it('a missing backup is a 404 (ES-376), psql never runs', async () => {
+      await expect(svc.restoreDatabase('nope.sql')).rejects.toBeInstanceOf(NotFoundException);
       expect(mockExecAsync).not.toHaveBeenCalled();
     });
     it('a corrupted backup (checksum differs from its metadata) is refused', async () => {
       const f = sqlFile('bad.sql');
       fs.writeFileSync(`${f}.meta`, JSON.stringify({ filename: 'bad.sql', checksum: 'deadbeef', createdAt: new Date() }));
-      const r = await svc.restoreDatabase('bad.sql');
-      expect(r.success).toBe(false);
-      expect(r.message).toMatch(/corrupted/i);
+      await expect(svc.restoreDatabase('bad.sql')).rejects.toThrow(/corrupted/i);
+      await expect(svc.restoreDatabase('bad.sql')).rejects.toBeInstanceOf(BadRequestException);
       expect(mockExecAsync).not.toHaveBeenCalled();
     });
     it('a psql failure is reported as a failed restore', async () => {
@@ -96,11 +96,11 @@ describe('admin BackupService (real files in a temp folder, no pg_dump)', () => 
     });
     it('a file name that climbs out of the backup folder is refused', async () => {
       const outside = path.join(path.dirname(dir), `outside-${path.basename(dir)}.sql`);
-      fs.writeFileSync(outside, '-- PostgreSQL database dump');
+      fs.writeFileSync(outside, '-- PostgreSQL database dump\n-- PostgreSQL database dump complete\n');
       mockExecAsync.mockResolvedValue({});
-      const r = await svc.restoreDatabase(`..${path.sep}${path.basename(outside)}`);
+      const r = svc.restoreDatabase(`..${path.sep}${path.basename(outside)}`);
+      await expect(r).rejects.toBeInstanceOf(BadRequestException);
       fs.unlinkSync(outside);
-      expect(r.success).toBe(false);
       expect(mockExecAsync).not.toHaveBeenCalled();
     });
   });
@@ -143,10 +143,14 @@ describe('admin BackupService (real files in a temp folder, no pg_dump)', () => 
       expect(await svc.verifyBackupIntegrity(sqlFile('ok.sql'))).toBe(true);
       expect(await svc.verifyBackupIntegrity(sqlFile('junk.sql', 'hello world'))).toBe(false);
     });
-    it('a file matching the checksum in its metadata is valid', async () => {
+    it('a file matching the checksum in its metadata is valid with the full check; the quick check also needs a finished dump', async () => {
       const f = sqlFile('m.sql', 'whatever');
       fs.writeFileSync(`${f}.meta`, JSON.stringify({ checksum: crypto.createHash('sha256').update('whatever').digest('hex') }));
-      expect(await svc.verifyBackupIntegrity(f)).toBe(true);
+      expect(await svc.verifyBackupIntegrity(f, true)).toBe(true);
+      expect(await svc.verifyBackupIntegrity(f)).toBe(false);
+    });
+    it('a dump that was cut off (no closing line) is invalid in the quick check', async () => {
+      expect(await svc.verifyBackupIntegrity(sqlFile('cut.sql', '-- PostgreSQL database dump\nCREATE TABLE t (a int);\n'))).toBe(false);
     });
   });
 

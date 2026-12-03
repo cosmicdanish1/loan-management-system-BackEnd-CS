@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
 import { SequenceGeneratorService } from '../../shared/services';
 import { DataSource } from 'typeorm';
@@ -129,7 +129,13 @@ export class CompulsoryDepositService {
             // ES-461: this used MAX(CAST("voucherNumber" AS INTEGER)), which fails on every VCH### number ("invalid input
             // syntax for type integer: VCH061"), so bulk CD posting never worked. The shared generator is used instead,
             // the same one every other voucher uses (it also skips numbers that already exist).
-            await assertPostingDateOpen(queryRunner, new Date()); // ES-458
+            // ES-615: dated on the Day-End working date (or today when Day End > Date settings says so for this window:
+            // RD/CD Transaction = interest, RD/CD Transaction Legacy = charge); a closed day or year refuses it.
+            const posting = isCharge
+                ? await resolvePostingDate(queryRunner, 'COMPULSORY_DEPOSIT_LEGACY')
+                : await resolvePostingDate(queryRunner, 'COMPULSORY_DEPOSIT_TRANSACTION');
+            const postDay = posting.date;
+            await assertPostingDateOpen(queryRunner, postDay); // ES-458
             const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();
 
             // 2. Create Voucher Header
@@ -138,8 +144,8 @@ export class CompulsoryDepositService {
                 INSERT INTO vouchers (
                     id, "voucherNumber", "voucherDate", "voucherType", "totalAmount", 
                     description, status, "remarks", "createdAt"
-                ) VALUES ($1, $2, NOW(), 'JOURNAL', $3, $4, 'POSTED', $5, NOW())
-            `, [nextVchrId, voucherNo, dto.totalAmount, dto.narration || (isCharge ? 'Bulk Compulsory Deposit Charge' : 'Bulk Compulsory Deposit Interest Posting'), isCharge ? 'CD_CHARGE' : 'CD_POSTING']);
+                ) VALUES ($1, $2, $6::date, 'JOURNAL', $3, $4, 'POSTED', $5, NOW())
+            `, [nextVchrId, voucherNo, dto.totalAmount, dto.narration || (isCharge ? 'Bulk Compulsory Deposit Charge' : 'Bulk Compulsory Deposit Interest Posting'), isCharge ? 'CD_CHARGE' : 'CD_POSTING', postDay]);
 
             // 3. Post DEBIT entry to Income Head
             const nextTransId = await this.getNextId(queryRunner, 'transactions', 'trans_no');
@@ -147,8 +153,8 @@ export class CompulsoryDepositService {
                 INSERT INTO transactions (
                     trans_no, trans_type, trans_date, trans_amt, receipt_vchr_no, vchr_type,
                     modeofpay, pass_flag, cashier_flag, code, narration, username, cheq_amt
-                ) VALUES ($1, $7, NOW(), $2, $3, 'CD', 'J', 'Y', 'Y', $4, $5, $6, 0)
-            `, [nextTransId, dto.totalAmount, voucherNo, headCode.substring(0, 5), isCharge ? 'Bulk CD Charge (Credit Head)' : 'Bulk CD Post (Debit Head)', username, isCharge ? 'R' : 'P']);
+                ) VALUES ($1, $7, $8::date, $2, $3, 'CD', 'J', 'Y', 'Y', $4, $5, $6, 0)
+            `, [nextTransId, dto.totalAmount, voucherNo, headCode.substring(0, 5), isCharge ? 'Bulk CD Charge (Credit Head)' : 'Bulk CD Post (Debit Head)', username, isCharge ? 'R' : 'P', postDay]);
 
             // Ledger ids and numbers for every row of this voucher, taken once under the shared ledger lock (ES-445)
             await lockNextId(queryRunner, 'ledger', 'ledgerid');
@@ -159,8 +165,8 @@ export class CompulsoryDepositService {
                     INSERT INTO ledger (
                         trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no,
                         vchr_type, modeofpay, pl_balance, narration, username, ledgerid
-                    ) VALUES ($1, NOW(), $2, $3, $4, 0, $5, $6, $7, 'CD', 'J', $8, $9, $10, $11)
-                `, [ledgerTransNo++, direction, code, mbno, accType, amount, voucherNo, plBalance, text, username, ledgerId++]);
+                    ) VALUES ($1, $12::date, $2, $3, $4, 0, $5, $6, $7, 'CD', 'J', $8, $9, $10, $11)
+                `, [ledgerTransNo++, direction, code, mbno, accType, amount, voucherNo, plBalance, text, username, ledgerId++, postDay]);
             };
 
             // 4. Post CREDIT entries per member and update balances
@@ -173,8 +179,8 @@ export class CompulsoryDepositService {
                     INSERT INTO transactions (
                         trans_no, trans_type, trans_date, mbno, trans_amt, receipt_vchr_no, 
                         vchr_type, modeofpay, pass_flag, cashier_flag, narration, username, cheq_amt
-                    ) VALUES ($1, $7, NOW(), $2, $3, $4, 'CD', 'J', 'Y', 'Y', $5, $6, 0)
-                `, [currentTransNo++, dist.memberNo, dist.postAmount, voucherNo, `${isCharge ? 'CD Charge' : 'CD Credit'}: ${dto.narration}`, username, isCharge ? 'P' : 'R']);
+                    ) VALUES ($1, $7, $8::date, $2, $3, $4, 'CD', 'J', 'Y', 'Y', $5, $6, 0)
+                `, [currentTransNo++, dist.memberNo, dist.postAmount, voucherNo, `${isCharge ? 'CD Charge' : 'CD Credit'}: ${dto.narration}`, username, isCharge ? 'P' : 'R', postDay]);
 
                 // b. Update Member Balance. UPDATE ... RETURNING comes back as [rows, count]; a member with no balance row yet
                 // gets one (before, the update silently matched nothing and the stored balance never grew).

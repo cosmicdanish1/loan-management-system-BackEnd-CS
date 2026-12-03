@@ -266,7 +266,7 @@ describe('LedgerPostingService loan recovery (ES-447)', () => {
     expect(balanceUpdate[1]).toEqual([700, '1001']);
     const [repayment] = calls(qr, /^INSERT INTO loan_repayment_ledger/);
     expect(repayment[0]).toContain("'SYSTEM-BULK', 'DEMAND'");
-    expect(repayment[1]).toEqual([1001, '10', 'RLN', 1, 2026, 900, 700, 200, 'G00001', 'Bulk Demand Recovery Posting']);
+    expect(repayment[1]).toEqual([1001, '10', 'RLN', 1, 2026, 900, 700, 200, 'G00001', 'Bulk Demand Recovery Posting', expect.any(String)]); // ES-615: dated on the posting day
     expect(result.loanRecovery).toEqual({ members: 1, loanCases: 1, principal: 700, interest: 200, unappliedPrincipal: 0, unappliedInterest: 0 });
   });
 
@@ -316,7 +316,7 @@ describe('LedgerPostingService loan recovery (ES-447)', () => {
     const result: any = await post(service);
     const rows = calls(qr, /^INSERT INTO loan_repayment_ledger/);
     expect(rows).toHaveLength(1);
-    expect(rows[0][1]).toEqual([1001, '20', 'ALN', 1, 2026, 6771, 4166, 2605, 'G00001', 'Bulk Demand Recovery Posting']);
+    expect(rows[0][1]).toEqual([1001, '20', 'ALN', 1, 2026, 6771, 4166, 2605, 'G00001', 'Bulk Demand Recovery Posting', expect.any(String)]); // ES-615: dated on the posting day
     expect(calls(qr, /^UPDATE loan_master SET balance/)[0][1]).toEqual([4166, '20', '1001', 'ALN']); // only the principal moves the balance
     expect(result.loanRecovery).toEqual({ members: 1, loanCases: 1, principal: 4166, interest: 2605, unappliedPrincipal: 0, unappliedInterest: 0 });
     expect(result.message).not.toContain('Not applied');
@@ -339,7 +339,7 @@ describe('LedgerPostingService loan recovery (ES-447)', () => {
     const result: any = await post(service);
     const rows = calls(qr, /^INSERT INTO loan_repayment_ledger/);
     expect(rows).toHaveLength(1);
-    expect(rows[0][1]).toEqual([1001, '20', 'ALN', 1, 2026, 150, 0, 150, 'G00001', 'Bulk Demand Recovery Posting']);
+    expect(rows[0][1]).toEqual([1001, '20', 'ALN', 1, 2026, 150, 0, 150, 'G00001', 'Bulk Demand Recovery Posting', expect.any(String)]); // ES-615: dated on the posting day
     expect(calls(qr, /^UPDATE loan_master SET balance/)).toHaveLength(0);
     expect(result.loanRecovery.unappliedInterest).toBe(0);
   });

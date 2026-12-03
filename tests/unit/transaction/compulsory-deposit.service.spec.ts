@@ -12,6 +12,7 @@ const build = (opts: { rows?: any[]; failOn?: string; heads?: string[]; members?
       calls.push({ sql, params });
       if (opts.failOn && sql.includes(opts.failOn)) throw new Error('db down');
       if (/FROM headmaster WHERE UPPER\(TRIM\(code\)\)/.test(sql)) return (opts.heads ?? ['I1002']).includes(params?.[0]) ? [{ '?column?': 1 }] : [];
+      if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return [{ d: '2026-08-25' }]; // ES-615: the open Day-End working date
       if (/SELECT mbno FROM member_master/.test(sql)) {
         return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001, 1002]).includes(Number(m))).map((m: number) => ({ mbno: m }));
       }
@@ -69,10 +70,17 @@ describe('CompulsoryDepositService posting', () => {
     const balanceUpdate = calls.find(({ sql }) => sql.includes('UPDATE member_balances'));
     expect(balanceUpdate?.params).toEqual([50, 1001]);
 
-    const creditRows = calls.filter(({ sql }) => sql.includes('VALUES ($1, $7, NOW(), $2, $3, $4'));
+    const creditRows = calls.filter(({ sql }) => sql.includes('VALUES ($1, $7, $8::date, $2, $3, $4'));
     expect(creditRows).toHaveLength(1);
     expect(creditRows[0].params).toEqual(expect.arrayContaining([1001, 50, 'VCH1001']));
     expect(creditRows[0].params?.[6]).toBe('R'); // interest: the member row is the credit
+    // ES-615: every row is dated on the Day-End working date, never on the clock
+    expect(creditRows[0].params?.[7]).toBe('2026-08-25');
+    const voucherInsert = calls.find(({ sql }) => sql.includes('INSERT INTO vouchers'));
+    expect(voucherInsert?.params?.[5]).toBe('2026-08-25');
+    const ledgerRows = calls.filter(({ sql }) => sql.includes('INSERT INTO ledger'));
+    expect(ledgerRows.length).toBeGreaterThan(0);
+    for (const r of ledgerRows) expect(r.params?.[11]).toBe('2026-08-25');
   });
 
   it('rejects a header total that does not equal the sum of the distributions', async () => {

@@ -189,7 +189,10 @@ describe('Pass Transactions: Demand Receipt (D voucher)', () => {
     const { service, calls } = build({ header: demandHeader(), details, demandRows: [{ demand_posted: 'N' }], balances: { 610031566: 0 } });
     await service.passTransaction('V1');
     const mark = calls.find(({ sql }) => sql.startsWith('UPDATE demand_master SET demand_posted = \'Y\''));
-    expect(mark?.params).toEqual(['610031566', 2027, 1, 'V1']);
+    expect(mark?.params?.slice(0, 4)).toEqual(['610031566', 2027, 1, 'V1']);
+    // ES-615: the demand is marked posted on the voucher's own date, not on the clock
+    expect(mark?.sql).toContain('dmnd_post_date = $5::date');
+    expect(mark?.sql).not.toContain('NOW()');
   });
 
   it('builds a by-hand demand row (sd = H) when the member has none that month', async () => {

@@ -52,12 +52,18 @@ describe('UtilitiesService.processBalanceTransfer (ES-357)', () => {
     ['huge amount', { amount: 1e12 }, 'cannot be more than'],
     ['same account', { toAccount: '1001' }, 'cannot be the same'],
     ['account not digits', { fromAccount: 'abc' }, 'member number'],
-    ['bad date', { transferDate: 'not a date' }, 'not a valid date'],
-    ['future date', { transferDate: '2099-01-01' }, 'future'],
   ])('%s is a 400 and writes nothing', async (_n, patch, text) => {
     const { svc, calls } = transferService();
     await expect(svc.processBalanceTransfer({ ...good, ...(patch as any) })).rejects.toThrow(text as string);
     expect(calls.some(c => /INSERT INTO ledger/.test(c))).toBe(false);
+  });
+
+  // ES-615: the transfer is dated on the Day-End working date; a date sent by the caller (bad or future) is ignored
+  it('ignores the date sent by the caller', async () => {
+    const { svc, calls } = transferService();
+    const r = await svc.processBalanceTransfer({ ...good, transferDate: '2099-01-01' } as any);
+    expect(r.success).toBe(true);
+    expect(calls.filter(c => /INSERT INTO ledger/.test(c))).toHaveLength(2);
   });
 
   it('a to-account that is not a member is a 400 and writes nothing', async () => {
@@ -93,6 +99,14 @@ describe('UtilitiesService.saveSavingTransaction (ES-302)', () => {
     return { svc: new UtilitiesService({ createQueryRunner: () => qr, query: jest.fn() } as any, {} as any, {} as any), calls, qr };
   };
 
+  // ES-615: the saving transaction is dated on the Day-End working date; a date sent by the screen (even a future one) is ignored
+  it('ignores the date sent by the screen', async () => {
+    const { svc, calls } = mk('1000');
+    await svc.saveSavingTransaction({ ...base, transDate: '2099-01-01' } as any, 'u').catch(() => undefined);
+    const dated = calls.filter(([, p]) => Array.isArray(p) && p.some((v) => v instanceof Date && v.getFullYear() === 2099));
+    expect(dated).toHaveLength(0);
+  });
+
   it.each([
     ['no account', { accountNo: '' }, 'Account number is required'],
     ['amount 0', { amount: 0 }, 'greater than 0'],
@@ -100,7 +114,6 @@ describe('UtilitiesService.saveSavingTransaction (ES-302)', () => {
     ['3 decimals', { amount: 1.234 }, '2 decimal'],
     ['unknown type', { transactionType: 'BANANA' }, "'deposit' or 'withdrawal'"],
     ['unknown mode', { paymentMode: 'cheque' }, "'cash' or 'bank'"],
-    ['future date', { transDate: '2099-01-01' }, 'future'],
   ])('%s is a 400', async (_n, patch, text) => {
     await expect(mk('100.00').svc.saveSavingTransaction({ ...base, ...(patch as any) })).rejects.toThrow(text as string);
   });

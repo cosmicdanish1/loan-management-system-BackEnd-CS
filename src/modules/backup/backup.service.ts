@@ -8,6 +8,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { BackupLog } from './entities/backup-log.entity';
+import * as zlib from 'zlib';
+import { LOG_TABLES_DUMP_ARG } from '../shared/utils/backup-excludes';
+import { compressionOn } from '../shared/utils/backup-compress';
 
 const execAsync = promisify(exec);
 
@@ -95,11 +98,19 @@ export class BackupService implements OnApplicationBootstrap {
 
       const files = fs.readdirSync(defaultBackupPath);
       for (const file of files) {
-        if (file.endsWith('.sql')) {
+        if (file.endsWith('.sql') || file.endsWith('.sql.gz')) {
           const existing = await this.backupLogRepository.findOne({ where: { fileName: file } });
           if (!existing) {
             const filePath = path.join(defaultBackupPath, file);
             const stats = fs.statSync(filePath);
+            // An empty file is a failed dump, not a backup: it is recorded as failed so it never counts as a recent backup
+            if (stats.size === 0) {
+              await this.backupLogRepository.save({
+                fileName: file, filePath, fileSize: '0', backupType: this.determineBackupType(file), status: 'failed', durationMs: 0,
+                errorMessage: 'The backup file is empty', createdAt: stats.birthtime,
+              });
+              continue;
+            }
             // The admin backup service (also the 02:00 cron) writes <file>.meta with the measured duration (ES-35)
             let durationMs = 0;
             try {
@@ -183,6 +194,12 @@ export class BackupService implements OnApplicationBootstrap {
       // Verify file was actually created
       if (!fs.existsSync(filePath)) {
         throw new Error(`pg_dump finished but file was not found at: ${filePath}`);
+      }
+
+      // An empty dump is a failed backup, whatever the exit code said: never log it as a success.
+      if (fs.statSync(filePath).size === 0) {
+        fs.unlinkSync(filePath);
+        throw new Error('pg_dump produced an empty file');
       }
 
       // ENCRYPTION STEP
@@ -290,6 +307,7 @@ export class BackupService implements OnApplicationBootstrap {
       '--verbose',
       '--clean',
       '--if-exists',
+      LOG_TABLES_DUMP_ARG,
     ];
 
     // Add options based on backup type
@@ -496,7 +514,7 @@ export class BackupService implements OnApplicationBootstrap {
       if (fs.existsSync(searchPath)) {
         const files = fs.readdirSync(searchPath);
         for (const file of files) {
-          if (file.endsWith('.sql')) {
+          if (file.endsWith('.sql') || file.endsWith('.sql.gz')) {
             const filePath = path.join(searchPath, file);
             const stats = fs.statSync(filePath);
             if (stats.birthtime < cutoffDate) {
@@ -545,7 +563,14 @@ export class BackupService implements OnApplicationBootstrap {
       // Write the IV at the beginning of the file so we can decrypt it later
       output.write(iv);
 
-      input.pipe(cipher).pipe(output);
+      // the dump is text: gzip it first (about 5 to 10 times smaller), then encrypt; restore and verify spot the gzip magic
+      if (compressionOn()) {
+        const gzip = zlib.createGzip({ level: 6 });
+        gzip.on('error', (err) => reject(err));
+        input.pipe(gzip).pipe(cipher).pipe(output);
+      } else {
+        input.pipe(cipher).pipe(output);
+      }
 
       output.on('finish', () => resolve());
       output.on('error', (err) => reject(err));

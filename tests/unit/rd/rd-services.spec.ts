@@ -36,7 +36,8 @@ describe('rd/RdMemberConfigService.setMonthlyAmount', () => {
   it('unknown financial year: 400', async () => { await expect(mk({ year: [] }).svc.setMonthlyAmount('5', 3, 500, 'u')).rejects.toThrow(/does not exist/); });
   it('inserts a new history row (older amounts are kept) with the effective date or today', async () => {
     const t = mk(); await t.svc.setMonthlyAmount('5', 3, 500, 'bob', new Date('2026-06-01'));
-    const ins = t.ds.query.mock.calls.find((c: any[]) => /INSERT INTO rd_member_config/.test(c[0])); expect(ins[1]).toEqual(['5', 3, 500, new Date('2026-06-01'), 'bob']);
+    const ins = t.ds.query.mock.calls.find((c: any[]) => /INSERT INTO rd_member_config/.test(c[0])); expect(ins[1].slice(0, 5)).toEqual(['5', 3, 500, new Date('2026-06-01'), 'bob']);
+    expect(typeof ins[1][5]).toBe('string'); // ES-615: the default date (used when none is given) is the working date as text
   });
   it('a non numeric amount is refused (NaN < minimum is false)', async () => { await expect(mk().svc.setMonthlyAmount('5', 3, NaN, 'u')).rejects.toThrow(BadRequestException); });
   it('an absurd amount (1e12) is refused', async () => { await expect(mk().svc.setMonthlyAmount('5', 3, 1e12, 'u')).rejects.toThrow(BadRequestException); });
@@ -110,11 +111,12 @@ describe('rd/RdLienService', () => {
 
 describe('rd/RdRepaymentService', () => {
   const fy = { start_date: '2026-04-01', end_date: '2027-03-31' };
-  function mk(o: { fy?: any[]; existing?: any[]; config?: any[]; closed?: any[]; member?: any[] } = {}) {
+  function mk(o: { fy?: any[]; existing?: any[]; config?: any[]; closed?: any[]; member?: any[]; workingDate?: string } = {}) {
     const qr = mkQr();
     const ds: any = {
       qr, createQueryRunner: () => qr,
       query: jest.fn(async (sql: string) => {
+        if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return o.workingDate ? [{ d: o.workingDate }] : []; // ES-615
         if (/FROM yearend/.test(sql)) return o.fy ?? [fy];
         if (/FROM rd_installment_ledger/.test(sql)) return o.existing ?? [];
         if (/FROM rd_member_config/.test(sql)) return o.config ?? [];
@@ -182,9 +184,10 @@ describe('rd/RdRepaymentService', () => {
   });
   it('a smaller payment is PARTIAL', async () => { expect((await pay(mk({ config: [{ monthly_rd_amount: '700' }] }), 300)).status).toBe('PARTIAL'); });
   it('a payment in a later month is flagged as arrear clearance, same month is not', async () => {
-    const late = mk(); await pay(late, 500, 4, 2026, new Date(2026, 5, 3));
+    // ES-615: the payment is dated on the Day-End working date, a date sent by the screen is ignored
+    const late = mk({ workingDate: '2026-06-03' }); await pay(late, 500, 4, 2026, new Date(2026, 3, 20));
     expect(late.ds.qr.query.mock.calls.find((c: any[]) => /INSERT INTO rd_installment_ledger/.test(c[0]))[1][8]).toBe(true);
-    const ok = mk(); await pay(ok, 500, 4, 2026, new Date(2026, 3, 20));
+    const ok = mk({ workingDate: '2026-04-20' }); await pay(ok, 500, 4, 2026, new Date(2026, 5, 3));
     expect(ok.ds.qr.query.mock.calls.find((c: any[]) => /INSERT INTO rd_installment_ledger/.test(c[0]))[1][8]).toBe(false);
   });
 });

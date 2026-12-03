@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RdRulesService } from '../rd-rules.service';
+import { resolvePostingDate } from '../../shared/utils/posting-date';
 
 export interface RdMemberConfigHistoryRow {
     id: number;
@@ -73,8 +74,9 @@ export class RdMemberConfigService {
 
         await runner.query(
             `INSERT INTO rd_member_config (mbno, yearcode, monthly_rd_amount, effective_from_date, set_by)
-             VALUES ($1, $2, $3, COALESCE($4, CURRENT_DATE), $5)`,
-            [mbno, yearcode, monthlyRdAmount, effectiveFromDate ?? null, setBy],
+             VALUES ($1, $2, $3, COALESCE($4, $6::date), $5)`,
+            // ES-615: no date given = effective from the Day-End working date (or today when Day End > Date settings says so)
+            [mbno, yearcode, monthlyRdAmount, effectiveFromDate ?? null, setBy, (await resolvePostingDate(runner, 'RD_MEMBER_SETUP')).date],
         );
     }
 

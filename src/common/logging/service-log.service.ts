@@ -39,8 +39,12 @@ export interface ServiceLogEntry {
  *  oldest rows (by created_at) are deleted until back under budget — no age
  *  limit; a row lives indefinitely as long as total size stays under this. */
 const MAX_TOTAL_BYTES = 1 * 1024 ** 3; // 1GB
-const DELETE_BATCH_SIZE = 500;
-const MAX_BATCHES_PER_RUN = 200; // safety cap: up to 100k rows purged per run
+const DELETE_BATCH_SIZE = 5000;
+const MAX_BATCHES_PER_RUN = 200; // safety cap: up to 1M rows purged per run (it was 100k, less than a busy hour of SQL logging writes)
+/** The SQL query log is by far the biggest and the least useful after a day or two: it is kept by age, not by size. */
+export const DB_QUERIES_SERVICE = 'db-queries';
+const DB_QUERIES_TABLE = 'service_log_db_queries';
+export const dbQueriesKeepDays = (): number => Math.max(1, Math.floor(Number(process.env.SERVICE_LOG_DB_QUERIES_DAYS) || 1));
 
 /**
  * Structured, per-service event log persisted to Postgres.
@@ -173,24 +177,46 @@ export class ServiceLogService implements OnModuleInit {
     );
   }
 
-  /** Total on-disk size across every service_log* partition (table + indexes). */
+  /** On-disk size of the service_log* partitions that the size budget governs (table + indexes). The SQL query log is
+   *  left out: it is kept by age (see purgeOldDbQueries), and its space is not handed back to the disk after a purge, so
+   *  counting it would keep the budget "exceeded" for ever and make the sweep eat the auth and loan logs. */
   private async currentSizeBytes(): Promise<number> {
     const res = await this.dataSource.query(
       `SELECT COALESCE(SUM(pg_total_relation_size(quote_ident(table_name))), 0)::bigint AS bytes
        FROM information_schema.tables
-       WHERE table_schema = 'public' AND table_name LIKE 'service_log%'`,
+       WHERE table_schema = 'public' AND table_name LIKE 'service_log%' AND table_name <> $1`,
+      [DB_QUERIES_TABLE],
     );
     return Number(res[0].bytes);
   }
 
-  /** Hourly — once total size exceeds MAX_TOTAL_BYTES, delete the oldest rows
+  /** Deletes SQL query log rows older than the keep period, in batches. Returns how many it deleted. */
+  async purgeOldDbQueries(days: number = dbQueriesKeepDays()): Promise<number> {
+    let total = 0;
+    for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
+      const rows = await this.dataSource.query(
+        `DELETE FROM ${DB_QUERIES_TABLE}
+         WHERE ctid IN (SELECT ctid FROM ${DB_QUERIES_TABLE} WHERE created_at < now() - make_interval(days => $1) LIMIT $2)
+         RETURNING 1`,
+        [days, DELETE_BATCH_SIZE],
+      );
+      const n = rows?.length ?? 0;
+      total += n;
+      if (n < DELETE_BATCH_SIZE) break;
+    }
+    return total;
+  }
+
+  /** Every 15 minutes — SQL query log rows older than the keep period (one day unless SERVICE_LOG_DB_QUERIES_DAYS says otherwise) go first; then, once total size exceeds MAX_TOTAL_BYTES, delete the oldest rows
    *  (across every partition, by created_at) in batches until back under
    *  budget. id alone isn't unique across partitions — the table's primary
    *  key is (id, service) — so both are selected and matched on delete. */
-  @Cron('11 * * * *') // hourly
+  @Cron('*/15 * * * *') // every 15 minutes
   async enforceStorageBudget(): Promise<void> {
     if (!this.ready) return;
     try {
+      const old = await this.purgeOldDbQueries();
+      if (old > 0) this.logger.log(`SQL query log: deleted ${old} row(s) older than ${dbQueriesKeepDays()} day(s).`);
       let totalBytes = await this.currentSizeBytes();
       if (totalBytes <= MAX_TOTAL_BYTES) return;
 
@@ -200,7 +226,7 @@ export class ServiceLogService implements OnModuleInit {
         const deleted = await this.dataSource.query(
           `DELETE FROM service_log
            WHERE (id, service) IN (
-             SELECT id, service FROM service_log ORDER BY created_at ASC LIMIT $1
+             SELECT id, service FROM service_log WHERE service <> '${DB_QUERIES_SERVICE}' ORDER BY created_at ASC LIMIT $1
            )
            RETURNING id`,
           [DELETE_BATCH_SIZE],

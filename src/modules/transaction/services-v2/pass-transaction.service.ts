@@ -1,5 +1,5 @@
 import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
-import { assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { assertPostingDateOpen, getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
 import { DataSource, QueryRunner } from 'typeorm';
 import { SystemConfigService } from '../../admin/services/system-config.service';
 import { calculateConstantEmi, firstDueMonthFromDisbursement, persistRbSchedule, round2, LoanRoundingMode, DEFAULT_SLOT1_START_DAY, DEFAULT_SLOT1_END_DAY } from '../../loan/services-v2/loan-rb-schedule.util';
@@ -50,7 +50,9 @@ export class PassTransactionService {
      *  uses everywhere else. */
     private async getCurrentYearcode(queryRunner: QueryRunner): Promise<number | null> {
         const rows = await queryRunner.query(
-            `SELECT yearcode FROM yearend WHERE start_date <= NOW() AND end_date >= NOW() LIMIT 1`,
+            // ES-615: the financial year of the Day-End working date (today's date when Day-End was never set up), not of the PC clock
+            `SELECT yearcode FROM yearend WHERE start_date <= $1::date AND end_date >= $1::date LIMIT 1`,
+            [(await getWorkingDateText(queryRunner)) ?? systemDateText()],
         );
         return rows[0] ? Number(rows[0].yearcode) : null;
     }
@@ -112,11 +114,13 @@ export class PassTransactionService {
                 throw new BadRequestException(`Voucher ${voucherNo} has not been completed in Voucher Payment yet. Open Voucher Payment, choose cash or bank and save it first.`);
             }
             // ES-458: Pass posts on today's date; a closed day (Day-End done) or a closed financial year takes no postings
-            await assertPostingDateOpen(queryRunner, new Date());
+            // ES-615: a voucher with no date of its own is posted on the Day-End working date, never on the PC clock
+            const fallbackDay = new Date(`${(await getWorkingDateText(queryRunner)) ?? systemDateText()}T00:00:00`);
+            await assertPostingDateOpen(queryRunner, fallbackDay);
 
             // ES-630: like receipts, payments and journals, a loan disbursement is dated on its own voucher date (date only),
             // not on the moment it is passed. A voucher date that has been closed since is refused.
-            let loanPostDate = new Date();
+            let loanPostDate = fallbackDay;
             if (/LOAN_CASE:/.test(header.remarks || '') && header.voucherDate && !isNaN(new Date(header.voucherDate).getTime())) {
                 loanPostDate = new Date(header.voucherDate);
                 try {
@@ -1106,7 +1110,7 @@ export class PassTransactionService {
                     // A journal is posted on ITS OWN date (the working date it was entered on), not on the day it happens to
                     // be passed, the same as receipts and payments. If that day has been closed by Day-End since, it is
                     // refused with a clear message (reject the voucher and enter it again on the open date).
-                    let journalPostDate = new Date();
+                    let journalPostDate = fallbackDay;
                     if (header.voucherDate && !isNaN(new Date(header.voucherDate).getTime())) {
                         journalPostDate = new Date(header.voucherDate);
                         try {
@@ -1166,7 +1170,7 @@ export class PassTransactionService {
                 // been closed is refused with a clear message instead of changing the books of a closed day.
                 const voucherKindForPosting = String(header.voucherType || '').toUpperCase();
                 const isReceiptOrPayment = voucherKindForPosting === 'RECEIPT' || voucherKindForPosting === 'PAYMENT';
-                let postDate = new Date();
+                let postDate = fallbackDay;
                 if (isReceiptOrPayment && header.voucherDate && !isNaN(new Date(header.voucherDate).getTime())) {
                     postDate = new Date(header.voucherDate);
                     try {
@@ -1284,10 +1288,70 @@ export class PassTransactionService {
         }
     }
 
+    private static auditTableReady: Promise<void> | null = null;
+
+    /** ES-749: the table that keeps a copy of everything a reversal removes. Created once, idempotent. */
+    private ensureReversalAuditTable(): Promise<void> {
+        if (!PassTransactionService.auditTableReady) {
+            PassTransactionService.auditTableReady = (async () => {
+                await this.dataSource.query(`
+                    CREATE TABLE IF NOT EXISTS voucher_reversal_audit (
+                        id            BIGSERIAL PRIMARY KEY,
+                        voucher_no    VARCHAR(40) NOT NULL,
+                        voucher_type  VARCHAR(20),
+                        voucher_date  DATE,
+                        total_amount  NUMERIC(18,2),
+                        loan_case_no  VARCHAR(30),
+                        reversed_by   VARCHAR(100) NOT NULL,
+                        reversed_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        reason        TEXT,
+                        snapshot      JSONB NOT NULL
+                    )`);
+                await this.dataSource.query(`CREATE INDEX IF NOT EXISTS idx_voucher_reversal_audit_voucher ON voucher_reversal_audit (voucher_no, reversed_at DESC)`);
+            })().catch((e) => { PassTransactionService.auditTableReady = null; throw e; });
+        }
+        return PassTransactionService.auditTableReady;
+    }
+
+    /**
+     * ES-749: a reversal DELETEs the ledger, cash book, loan and demand rows of the voucher so it can be corrected and
+     * passed again. Before anything is removed, a copy of every row (and the member balances about to change) is kept
+     * here, in the same transaction: who reversed which voucher, when, why, and exactly what it contained.
+     * If the copy can not be written the reversal does not happen.
+     */
+    private async archiveBeforeReverse(queryRunner: QueryRunner, voucherNo: string, header: any, reversedBy: string, reason?: string): Promise<void> {
+        const rows = async (sql: string, params: any[]) => (await queryRunner.query(sql, params))[0]?.r ?? [];
+        const loanCaseNo = ((header.remarks || '').match(/LOAN_CASE:([^|]+)/) || [])[1] || null;
+        const snapshot: Record<string, any> = {
+            voucher: header,
+            ledger: await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(l) ORDER BY l.ledgerid), '[]'::jsonb) AS r FROM ledger l WHERE l.receipt_vchr_no = $1`, [voucherNo]),
+            tblcashbook: await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(c)), '[]'::jsonb) AS r FROM tblcashbook c WHERE c.voucher_no = $1`, [voucherNo]),
+            transactions: await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.trans_no), '[]'::jsonb) AS r FROM transactions t WHERE t.receipt_vchr_no = $1`, [voucherNo]),
+            demand_receipt: await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(d)), '[]'::jsonb) AS r FROM demand_receipt d WHERE d.receipt_vchr_no = $1`, [voucherNo]),
+            demand_master: await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(d)), '[]'::jsonb) AS r FROM demand_master d WHERE d.receipt_vchr_no = $1 AND d.sd = 'H'`, [voucherNo]),
+            // the member balances as they were before the reversal changes them
+            member_balances_before: await rows(
+                `SELECT COALESCE(jsonb_agg(to_jsonb(m)), '[]'::jsonb) AS r FROM member_balances m
+                  WHERE m.mbno::text IN (SELECT DISTINCT mbno::text FROM transactions WHERE receipt_vchr_no = $1 AND mbno IS NOT NULL)`, [voucherNo]),
+        };
+        if (loanCaseNo) {
+            snapshot.loan_master = await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(m)), '[]'::jsonb) AS r FROM loan_master m WHERE m.loancaseno::text = $1`, [loanCaseNo]);
+            snapshot.loan_schedule_versions = await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(s)), '[]'::jsonb) AS r FROM loan_schedule_versions s WHERE s.loancaseno::text = $1`, [loanCaseNo]);
+            snapshot.loan_rb_schedule = await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(s)), '[]'::jsonb) AS r FROM loan_rb_schedule s WHERE s.loancaseno::text = $1`, [loanCaseNo]);
+        }
+        await queryRunner.query(
+            `INSERT INTO voucher_reversal_audit (voucher_no, voucher_type, voucher_date, total_amount, loan_case_no, reversed_by, reason, snapshot)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+            [voucherNo, header.voucherType ?? null, header.voucherDate ?? null, header.totalAmount ?? null, loanCaseNo,
+             reversedBy, reason ? String(reason).slice(0, 500) : null, JSON.stringify(snapshot)],
+        );
+    }
+
     /**
      * Reverse Transaction - Rollback Posting
      */
-    async reverseTransaction(voucherNo: string, reversedBy: string = 'admin') {
+    async reverseTransaction(voucherNo: string, reversedBy: string = 'admin', reason?: string) {
+        await this.ensureReversalAuditTable(); // ES-749: outside the transaction, so the DDL is committed on its own
         const queryRunner = this.dataSource.createQueryRunner();
 
         try {
@@ -1316,6 +1380,9 @@ export class PassTransactionService {
                 throw new BadRequestException(
                     `Voucher ${voucherNo} is a posted loan repayment and cannot be reversed here yet. Please contact support.`);
             }
+
+            // ES-749: keep a copy of everything this reversal is about to remove (all paths below, re-agreement included)
+            await this.archiveBeforeReverse(queryRunner, voucherNo, header, reversedBy, reason);
 
             // Re-agreement vouchers are undone by the re-agreement service (new case out, old case back).
             if (header.sourceModule === 'LOAN_REAGREEMENT' || /REAGREEMENT:\d+/.test(header.remarks || '')) {
@@ -1511,9 +1578,9 @@ export class PassTransactionService {
         }
         if (rows.length > 0) {
             await queryRunner.query(
-                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = NOW(), receipt_vchr_no = $4
+                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = $5::date, receipt_vchr_no = $4
                   WHERE mbno = $1 AND demand_for_year = $2 AND demand_for_month = $3`,
-                [mbno, year, monthNo, voucherNo]);
+                [mbno, year, monthNo, voucherNo, header.voucherDate]);
         } else {
             const office = await queryRunner.query(`SELECT officeno FROM member_master WHERE mbno = $1`, [mbno]);
             await queryRunner.query(
@@ -1522,9 +1589,9 @@ export class PassTransactionService {
                         mln_installment_amount, mln_interest, rd_amount, md_amount, md1_amount, cd_amount, shr_amount, bankcharge, sd,
                         balance_for_month, dmnd_gnrt_date, officeno, totaldemand, "OTHERS", receipt_vchr_no, dmnd_post_date, passflag, dmnd_srno)
                  VALUES ($1, $2, $3, 'Y', 0, 0, 0, 0, $4, 0, $5, 0, $6, 0, $7, 0, $8, $9, $10, $11, $12, 0, 'H',
-                         0, NOW(), $13, $14, $15, $16, NOW(), 'Y', $17)`,
+                         0, $18::date, $13, $14, $15, $16, $18::date, 'Y', $17)`,
                 [year, monthNo, mbno, sum(['RLN']), sum(['ELN']), sum(['ALN']), sum(['MLN']), sum(['RD']), sum(['MD']), sum(['MD1']),
-                 sum(["CD"]), sum(["SHR"]), office[0]?.officeno ?? 0, total, others, voucherNo, 0]);
+                 sum(["CD"]), sum(["SHR"]), office[0]?.officeno ?? 0, total, others, voucherNo, 0, header.voucherDate]);
         }
     }
 

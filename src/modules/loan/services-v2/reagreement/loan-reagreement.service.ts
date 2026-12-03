@@ -24,6 +24,7 @@ import {
 import { AgreementData } from './reagreement-agreement.layout';
 import { ReagreementDocumentService } from './reagreement-document.service';
 import { lockLedgerIds, lockNextId } from '../../../shared/utils/ledger-lock';
+import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../../shared/utils/posting-date';
 
 // ------------------------------------------------------------------ constants
 export const OPEN_STATUSES = ['APPLIED', 'SANCTIONED', 'VOUCHERED'] as const;
@@ -297,7 +298,9 @@ export class LoanReagreementService {
         Promise<{ quote: ReagreementQuote; calc: ConstantEmiResult | null; oldLoan: any; closure: any }> {
         const errors: QuoteError[] = [];
         const warnings: string[] = [];
-        const today = opts.asOf ?? new Date();
+        // ES-615: "today" of a quote is the Day-End working date (or today's real date when Day End > Date settings says so
+        // for Loan Re-agreement), not the PC clock
+        const today = opts.asOf ?? postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_REAGREEMENT')).date);
         const todayStr = toYmd(today);
         const empty = (): ReagreementQuote => ({
             valid: false, errors, warnings, loan: null, applicationDate: input.applicationDate || todayStr, asOf: todayStr,
@@ -476,7 +479,10 @@ export class LoanReagreementService {
             let g1 = lp[0]?.g1mbno ?? 0, g2 = lp[0]?.g2mbno ?? 0;
             const g3 = lp[0]?.g3mbno ?? 0;
             if (!lp.length) {
-                const sm = await qr.query(`SELECT g1mbno, g2mbno FROM suretymaster WHERE mbno = $1 LIMIT 1`, [loan.mbno]);
+                // ES-750: this case's own surety row first; the member's old case-less row only as a fallback
+                const sm = await qr.query(
+                    `SELECT g1mbno, g2mbno FROM suretymaster WHERE mbno = $1 AND (loancaseno IS NULL OR loancaseno::text = $2)
+                      ORDER BY (loancaseno IS NULL) LIMIT 1`, [loan.mbno, String(loan.oldCaseNo)]);
                 g1 = sm[0]?.g1mbno ?? 0; g2 = sm[0]?.g2mbno ?? 0;
             }
             const oldLoanRow = await this.loadOldLoan(qr, loan.mbno, loan.oldCaseNo, loan.loantype);
@@ -636,7 +642,8 @@ export class LoanReagreementService {
         }, { excludeReagreementId: ra.id });
         this.assertValid(quote);
         const neu = quote.neu!, pos = quote.position!, old = quote.old!;
-        const sanctionDate = data.sanctionDate ? (parseYmd(String(data.sanctionDate)) ? String(data.sanctionDate).slice(0, 10) : toYmd(new Date())) : toYmd(new Date());
+        const workingDay = toYmd(postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_REAGREEMENT')).date)); // ES-615
+        const sanctionDate = data.sanctionDate ? (parseYmd(String(data.sanctionDate)) ? String(data.sanctionDate).slice(0, 10) : workingDay) : workingDay;
 
         const qr = this.dataSource.createQueryRunner();
         await qr.connect();
@@ -712,17 +719,20 @@ export class LoanReagreementService {
         await qr.startTransaction();
         try {
             await qr.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
+            // ES-615: the voucher and its rows are dated on the quote's day (the Day-End working date); a closed day or year refuses it
+            const postingDay = quote.asOf;
+            await assertPostingDateOpen(qr, postingDay);
             const voucherNumber = await this.sequenceGenerator.getNextVoucherNumber();
             const vid = await this.nextId(qr, 'vouchers', 'id');
             await qr.query(
                 `INSERT INTO vouchers ("id","voucherNumber","voucherDate","voucherType","totalAmount","description","memberId","payeeName",
                                        "status","remarks","chequeNumber","chequeDate","bankName","createdAt","businessEvent","sourceModule","sourceId")
-                 VALUES ($1,$2,NOW()::date,'RECEIPT',$3,$4,$5,'','PENDING',$6,$7,$8::date,$9,NOW(),$10,$11,$12)`,
+                 VALUES ($1,$2,$13::date,'RECEIPT',$3,$4,$5,'','PENDING',$6,$7,$8::date,$9,NOW(),$10,$11,$12)`,
                 [vid, voucherNumber, total,
                     `Loan Re-agreement - case ${ra.old_loancaseno} to ${ra.new_loancaseno}`, ra.mbno,
                     `REAGREEMENT:${ra.id}|OLD_CASE:${ra.old_loancaseno}|NEW_CASE:${ra.new_loancaseno}|PAY_MODE:${mode}`,
                     dto.chequeNo || null, dto.chequeDate || null, dto.bankName || null,
-                    'LOAN_REAGREEMENT', REAGREEMENT_SOURCE_MODULE, String(ra.id)],
+                    'LOAN_REAGREEMENT', REAGREEMENT_SOURCE_MODULE, String(ra.id), postingDay],
             );
             const rows = lines.length ? lines : [{ code: INTEREST_HEAD, name: `Re-agreement of case ${ra.old_loancaseno} - nothing to collect`, amount: 0 }];
             let transNo = await this.nextId(qr, 'transactions', 'trans_no');
@@ -730,8 +740,8 @@ export class LoanReagreementService {
                 await qr.query(
                     `INSERT INTO transactions (trans_no, trans_type, trans_date, mbno, trans_amt, receipt_vchr_no, vchr_type, modeofpay,
                                                pass_flag, cashier_flag, narration, code, cheq_amt)
-                     VALUES ($1,'R',NOW(),$2,$3,$4,$5,$6,'N','N',$7,$8,0)`,
-                    [transNo++, ra.mbno, l.amount, voucherNumber, VOUCHER_TYPE_CODE, mode === 'CASH' ? 'C' : 'B', l.name.slice(0, 250), l.code]);
+                     VALUES ($1,'R',$9::date,$2,$3,$4,$5,$6,'N','N',$7,$8,0)`,
+                    [transNo++, ra.mbno, l.amount, voucherNumber, VOUCHER_TYPE_CODE, mode === 'CASH' ? 'C' : 'B', l.name.slice(0, 250), l.code, postingDay]);
             }
             await qr.query(`UPDATE loan_reagreements SET status = 'VOUCHERED', voucher_no = $2 WHERE id = $1`, [ra.id, voucherNumber]);
             await this.writeLog(qr, ra.id, 'VOUCHER_CREATED', 'SANCTIONED', 'VOUCHERED', ctx, { voucherNo: voucherNumber, collect: quote.collect, mode });
@@ -786,11 +796,22 @@ export class LoanReagreementService {
             throw new Error(`Old loan case ${ra.old_loancaseno} is no longer active; reject this voucher`);
         }
 
-        // recompute everything as of today; refuse if anything moved since the voucher was made
+        // ES-615: posted on the voucher's own date (raised on the Day-End working date); if that day has been closed since,
+        // it is refused with a clear message. The figures are recomputed as of that same day.
+        const voucherDay = header?.voucherDate && !isNaN(new Date(header.voucherDate).getTime())
+            ? new Date(header.voucherDate)
+            : postingDateAsDate((await resolvePostingDate(qr, 'LOAN_REAGREEMENT')).date);
+        try {
+            await assertPostingDateOpen(qr, voucherDay);
+        } catch (e: any) {
+            throw new Error(`Voucher ${voucherNo} is dated ${toYmd(voucherDay)} and that day is closed. Reject (delete) it and create the voucher again on an open date.`);
+        }
+
+        // recompute everything as of the voucher day; refuse if anything moved since the voucher was made
         const { quote, calc } = await this.computeQuote({
             mbno: String(ra.mbno), loancaseno: String(ra.old_loancaseno), loantype: ra.loantype,
             newInstallments: ra.new_installment_count, newRate: num(ra.new_rate), applicationDate: ra.application_date_s,
-        }, { excludeReagreementId: ra.id });
+        }, { excludeReagreementId: ra.id, asOf: voucherDay });
         if (!quote.valid || !calc) throw new Error(quote.errors.map(e => e.message).join('; ') || 'Re-agreement is no longer valid');
         try {
             this.assertSameFigures(ra, quote, 'the voucher was created');
@@ -809,7 +830,7 @@ export class LoanReagreementService {
             throw new Error(`Voucher lines total Rs. ${lineTotal} but Rs. ${quote.collect.total} must be collected (NR interest + penalty)`);
         }
 
-        const today = new Date();
+        const today = voucherDay;
         const todayStr = toYmd(today);
         const mode = (header.bankName || header.chequeNumber) ? 'T' : 'C';
         const newCase = String(ra.new_loancaseno);

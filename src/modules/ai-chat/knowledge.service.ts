@@ -34,7 +34,10 @@ const STOPWORDS = new Set(
 );
 
 export function tokenize(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9ऀ-ॿ]+/g) || [])
+  // typed on purpose: without the annotation the compiler infers `never[]` for the empty fallback in some file orders
+  // ("Property 'length' does not exist on type 'never'") and the build breaks whenever an unrelated file is added
+  const words: string[] = text.toLowerCase().match(/[a-z0-9ऀ-ॿ]+/g) || [];
+  return words
     .filter((w) => w.length > 1 && !STOPWORDS.has(w))
     .map(stem);
 }

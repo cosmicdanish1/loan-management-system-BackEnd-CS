@@ -17,6 +17,7 @@ import { FundsMaster } from '../admin/entities/funds-master.entity';
 import { validateDoubleEntry } from '../shared/utils/ledger-validation';
 import { generateVoucherNo } from '../shared/utils/voucher-utils';
 import { assertSbEnabled } from '../shared/utils/sb-feature';
+import { postingDateAsDate, resolvePostingDate } from '../shared/utils/posting-date';
 
 /**
  * ES-457: the expense head the interest paid on savings is debited to. The legacy has no savings accounts and so no such
@@ -170,6 +171,10 @@ export class InterestService implements OnModuleInit {
       const expenseHead = dto.expenseHeadCode
         || (accountTypeCode === 'SB' ? await this.ensureSavingsInterestExpenseHead(queryRunner.manager) : undefined);
 
+      // ES-615: the "paid on" stamps of the run are the Day-End working date (or today when Day End > Date settings says so),
+      // not the PC clock. (The ledger legs keep the period-end date, ES-457.)
+      const runDay = (await resolvePostingDate(queryRunner.manager, 'INTEREST_CALC_POST')).date;
+
       // Calculate interest for each member
       for (const member of eligibleMembers) {
         try {
@@ -206,7 +211,7 @@ export class InterestService implements OnModuleInit {
               interest: calculation.interestAmount,
               post: 'Y',
               paid: 'N',
-              payDate: new Date(),
+              payDate: postingDateAsDate(runDay),
               voucherNumber: voucherNumber,
               accountNumber: calculation.accountNumber,
             });
@@ -257,9 +262,9 @@ export class InterestService implements OnModuleInit {
                 await queryRunner.manager.query(
                   `UPDATE fdmaster SET interestamount = COALESCE(interestamount, 0) + $1,
                           intpaid = COALESCE(intpaid, 0) + $1,
-                          lastintpaydate = NOW()
+                          lastintpaydate = $4::date
                    WHERE mbno = $2 AND account_number = $3 AND fdrdflag = 'F'`,
-                  [fd.netInterest, member.mbno, fd.accountNumber]
+                  [fd.netInterest, member.mbno, fd.accountNumber, runDay]
                 );
               }
             }

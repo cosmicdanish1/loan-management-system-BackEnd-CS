@@ -14,8 +14,10 @@ jest.mock('child_process', () => {
 import { BackupService } from '../../../src/modules/admin/services/backup.service';
 import { BackupController } from '../../../src/modules/admin/controllers/backup.controller';
 
-const CLEAN = '-- PostgreSQL database dump\nDROP TABLE IF EXISTS public.ledger;\nCREATE TABLE public.ledger (a int);\n';
-const PLAIN = '-- PostgreSQL database dump\nCREATE TABLE public.ledger (a int);\n';
+// a finished pg_dump ends with this line; the integrity check treats a file without it as cut off
+const FOOTER = '-- PostgreSQL database dump complete\n';
+const CLEAN = '-- PostgreSQL database dump\nDROP TABLE IF EXISTS public.ledger;\nCREATE TABLE public.ledger (a int);\n' + FOOTER;
+const PLAIN = '-- PostgreSQL database dump\nCREATE TABLE public.ledger (a int);\n' + FOOTER;
 
 describe('admin BackupService safety (ES-374, ES-426, ES-303)', () => {
   let dir: string; let svc: BackupService;
@@ -34,8 +36,8 @@ describe('admin BackupService safety (ES-374, ES-426, ES-303)', () => {
       for (const n of bad) await expect(svc.deleteBackup(n)).rejects.toBeInstanceOf(BadRequestException);
       expect(fs.existsSync(keep)).toBe(true);
     });
-    it('restore refuses every odd name and never runs psql', async () => {
-      for (const n of bad) expect((await svc.restoreDatabase(n)).success).toBe(false);
+    it('restore refuses every odd name with a 400 and never runs psql', async () => {
+      for (const n of bad) await expect(svc.restoreDatabase(n)).rejects.toBeInstanceOf(BadRequestException);
       expect(mockExecAsync).not.toHaveBeenCalled();
     });
     it('verify by name refuses odd names and works for a good one', async () => {
@@ -89,7 +91,7 @@ describe('admin BackupService safety (ES-374, ES-426, ES-303)', () => {
     it('psql restore stops at the first error and runs in one transaction', async () => {
       file('c.sql'); dbHasData(true);
       await svc.restoreDatabase('c.sql');
-      const restore = mockExecAsync.mock.calls.map((c: any) => c[0]).find((c: string) => /-f "/.test(c));
+      const restore = mockExecAsync.mock.calls.map((c: any) => c[0]).find((c: string) => /psql/.test(c) && /-f "/.test(c));
       expect(restore).toMatch(/-v ON_ERROR_STOP=1/);
       expect(restore).toMatch(/--single-transaction/);
     });
@@ -99,24 +101,22 @@ describe('admin BackupService safety (ES-374, ES-426, ES-303)', () => {
     });
     it('a backup made without --clean is REFUSED over a database that has data (it would double every table), and psql does not restore', async () => {
       file('old.sql', PLAIN); dbHasData(true);
-      const r = await svc.restoreDatabase('old.sql');
-      expect(r.success).toBe(false);
-      expect(r.message).toMatch(/duplicate every record/);
-      expect(mockExecAsync.mock.calls.some((c: any) => /-f "/.test(c[0]))).toBe(false);
+      await expect(svc.restoreDatabase('old.sql')).rejects.toThrow(/duplicate every record/);
+      expect(mockExecAsync.mock.calls.some((c: any) => /psql/.test(c[0]) && /-f "/.test(c[0]))).toBe(false);
     });
     it('...but it can still be restored into an empty database (new machine / disaster recovery)', async () => {
       file('old.sql', PLAIN); dbHasData(false);
       expect((await svc.restoreDatabase('old.sql')).success).toBe(true);
     });
     it('a psql failure (any SQL error) is reported as a failed restore', async () => {
-      file('c.sql'); mockExecAsync.mockImplementation(async (cmd: string) => { if (/-f "/.test(cmd)) throw new Error('ERROR: relation exists'); return { stdout: 't' }; });
+      file('c.sql'); mockExecAsync.mockImplementation(async (cmd: string) => { if (/psql/.test(cmd) && /-f "/.test(cmd)) throw new Error('ERROR: relation exists'); return { stdout: 't' }; });
       const r = await svc.restoreDatabase('c.sql');
       expect(r.success).toBe(false);
       expect(r.message).toMatch(/Restore failed/);
     });
     it('the DROP lines only count at the start of a line (a comment or data row that mentions DROP TABLE does not make a plain dump "clean")', async () => {
       file('old.sql', PLAIN + "COPY x FROM stdin;\n-- DROP TABLE IF EXISTS fake\nINSERT INTO t VALUES ('DROP TABLE IF EXISTS y');\n"); dbHasData(true);
-      expect((await svc.restoreDatabase('old.sql')).success).toBe(false);
+      await expect(svc.restoreDatabase('old.sql')).rejects.toBeInstanceOf(BadRequestException);
     });
     it('the password is passed in the environment for the data check too, never on the command line', async () => {
       file('c.sql', PLAIN); dbHasData(false);
@@ -128,8 +128,8 @@ describe('admin BackupService safety (ES-374, ES-426, ES-303)', () => {
   describe('controller', () => {
     it('verify goes through the service by name (no ./backups/ path built from the request)', async () => {
       const service: any = { verifyBackupByName: jest.fn().mockResolvedValue(true) };
-      const r = await new BackupController(service).verifyBackup('a.sql');
-      expect(service.verifyBackupByName).toHaveBeenCalledWith('a.sql');
+      const r = await new BackupController(service, {} as any).verifyBackup('a.sql');
+      expect(service.verifyBackupByName).toHaveBeenCalledWith('a.sql', false);
       expect(r).toMatchObject({ filename: 'a.sql', isValid: true });
     });
   });

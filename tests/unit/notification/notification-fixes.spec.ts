@@ -57,7 +57,7 @@ describe('notification fixes (ES-430)', () => {
   describe('transaction alerts', () => {
     const member = (ds: any, phone: string | null) => ds.query.mockResolvedValue([{ name: 'A', phone }]);
     it('the same reference sent twice is one alert; a different reference is another', async () => {
-      const { svc, ds, repo } = build(); member(ds, '9');
+      const { svc, ds, repo } = build(); member(ds, '9000000001'); // a number the channel can deliver to (ES-360)
       await svc.queueTransactionAlert({ memberNo: '1', transactionType: 'Deposit', amount: 500, reference: 'R001' });
       await svc.queueTransactionAlert({ memberNo: '1', transactionType: 'Deposit', amount: 500, reference: 'R001' });
       await svc.queueTransactionAlert({ memberNo: '1', transactionType: 'Deposit', amount: 500, reference: 'R002' });

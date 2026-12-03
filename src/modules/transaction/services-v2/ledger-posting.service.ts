@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
-import { assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -120,7 +120,10 @@ export class LedgerPostingService implements OnModuleInit {
             // the amount check, so the month can never be posted twice. The id lock below keeps trans_no/ledgerid unique.
             await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`demand_posting:${monthNum}:${yearNum}`]);
             await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, ['ledger.trans_no']);
-            await assertPostingDateOpen(queryRunner, new Date()); // ES-458
+            // ES-615: dated on the Day-End working date (or today when Day End > Date settings says so for this window);
+            // a closed day or year refuses it.
+            const posting = await resolvePostingDate(queryRunner, 'UPDATION_LEDGER_POSTING');
+            await assertPostingDateOpen(queryRunner, posting.date); // ES-458
             const groups = await this.getSummary({ month: dto.month, year: dto.year, branch: dto.branch || '' }, queryRunner);
             const expectedAmount = groups.reduce((sum: number, g: any) => sum + Number(g.totalSend || 0), 0);
             if (Math.abs(expectedAmount - requestedAmount) > 0.01) {
@@ -133,7 +136,7 @@ export class LedgerPostingService implements OnModuleInit {
             let transNo = parseInt(transResult[0]?.next_no || '1');
             let ledgerId = parseInt(transResult[0]?.next_ledger_id || '1');
 
-            const transDate = new Date();
+            const transDate = postingDateAsDate(posting.date);
             // ES-503: the number came from the last 5 digits of trans_no and repeated every 100,000 ledger numbers. It now
             // comes from its own counter (voucher_master.g_vchr_no, G00001, G00002 ...) that never wraps and skips any G
             // number already used. Old G vouchers are not renumbered.
@@ -184,15 +187,15 @@ export class LedgerPostingService implements OnModuleInit {
             // Posting only the GL rows left loan_master.balance, member_balances and loan_repayment_ledger untouched, so a
             // loan paid through payroll looked unpaid. (This is the "bulk door" of the repayment design; it was dropped by
             // commit 2cfd3e7 and is restored here.) Must run BEFORE the demand rows are marked posted.
-            const recovery = await this.applyDemandRecoveryToLoans(queryRunner, monthNum, yearNum, dto.branch, voucherNo);
+            const recovery = await this.applyDemandRecoveryToLoans(queryRunner, monthNum, yearNum, dto.branch, voucherNo, posting.date);
 
             await queryRunner.query(
                 // ES-624: the month's demand has been recovered and posted, so nothing of it is unpaid any more
-                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = NOW(), balance_for_month = 0
+                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = ${dto.branch ? '$4' : '$3'}::date, balance_for_month = 0
                  WHERE demand_for_month = $1 AND demand_for_year = $2
                    AND COALESCE(demand_posted,'N') <> 'Y'
                    ${dto.branch ? 'AND officeno::text = $3' : ''}`,
-                dto.branch ? [monthNum, yearNum, dto.branch] : [monthNum, yearNum],
+                dto.branch ? [monthNum, yearNum, dto.branch, posting.date] : [monthNum, yearNum, posting.date],
             );
 
             await queryRunner.commitTransaction();
@@ -312,6 +315,7 @@ export class LedgerPostingService implements OnModuleInit {
         yearNum: number,
         branch: string | undefined,
         voucherNo: string,
+        postDay: string,
     ): Promise<{ members: number; loanCases: number; principal: number; interest: number; unappliedPrincipal: number; unappliedInterest: number }> {
         const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
         const rows = await queryRunner.query(
@@ -433,11 +437,11 @@ export class LedgerPostingService implements OnModuleInit {
                         (mbno, loancaseno, loantype, payment_date, payment_month, payment_year, payment_amount,
                          principal_amount, interest_amount, penal_amount, months_overdue,
                          receipt_no, narration, posted_by, payment_source)
-                     VALUES ($1, $2, $3, CURRENT_DATE, $4, $5, $6, $7, $8, 0, 0, $9, $10, 'SYSTEM-BULK', 'DEMAND')`,
+                     VALUES ($1, $2, $3, $11::date, $4, $5, $6, $7, $8, 0, 0, $9, $10, 'SYSTEM-BULK', 'DEMAND')`,
                     [
                         row.mbno, l.loancaseno, l.loantype, monthNum, yearNum,
                         round2(l.principal + l.interest), l.principal, l.interest,
-                        voucherNo, 'Bulk Demand Recovery Posting',
+                        voucherNo, 'Bulk Demand Recovery Posting', postDay,
                     ],
                 );
                 summary.loanCases++;

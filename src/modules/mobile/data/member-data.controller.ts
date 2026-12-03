@@ -4,6 +4,7 @@ import { Response } from 'express';
 import { clientCtx } from '../access/access.types';
 import { StatementPdfService } from './statement-pdf.service';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { Public } from '../../auth/decorators';
 import { MobileAudit, MobileAuditInterceptor } from '../audit/mobile-audit.interceptor';
@@ -26,6 +27,15 @@ class LedgerQuery extends PageQuery {
 class StatementQuery {
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'from must be YYYY-MM-DD' }) from: string;
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to must be YYYY-MM-DD' }) to: string;
+}
+
+class CalendarUpcomingQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(366) days?: number;
+}
+
+class CalendarMonthQuery {
+  @Type(() => Number) @IsInt() @Min(2000) @Max(2100) year: number;
+  @Type(() => Number) @IsInt() @Min(1) @Max(12) month: number;
 }
 
 const ctx = (m: CurrentMemberInfo) => ({ mbno: m.mbno, deviceId: m.deviceId });
@@ -119,5 +129,19 @@ export class MemberDataController {
   @ApiOperation({ summary: 'Notices published for the mobile app and meant for this member' })
   notices(@CurrentMember() m: CurrentMemberInfo) {
     return this.data.notices(ctx(m));
+  }
+
+  @Get('calendar/upcoming')
+  @UseInterceptors(MemberCacheInterceptor)
+  @ApiOperation({ summary: 'Society calendar: upcoming holidays and events for this member (read-only)' })
+  calendarUpcoming(@CurrentMember() m: CurrentMemberInfo, @Query() q: CalendarUpcomingQuery) {
+    return this.data.calendarUpcoming(ctx(m), q.days);
+  }
+
+  @Get('calendar')
+  @UseInterceptors(MemberCacheInterceptor)
+  @ApiOperation({ summary: 'Society calendar: one month of holidays and events for this member (read-only)' })
+  calendarMonth(@CurrentMember() m: CurrentMemberInfo, @Query() q: CalendarMonthQuery) {
+    return this.data.calendarMonth(ctx(m), q.year, q.month);
   }
 }

@@ -2,7 +2,7 @@ import { assertNoPendingVoucher, lockLoanForPendingVoucher } from './loan-pendin
 import { penalPrefixForLoanType } from './loan-rate-defaults.util';
 import { computeApClosureInterest } from './loan-closure.util';
 import { Injectable, BadRequestException } from '@nestjs/common';
-import { assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { DataSource, QueryRunner } from 'typeorm';
 import { LoanEligibilityService } from './loan-eligibility.service';
 import { RdBalanceEventsService } from '../../rd/services/rd-balance-events.service';
@@ -1138,7 +1138,10 @@ export class LoanRepaymentService {
                 throw new BadRequestException(`Receipt number ${receiptText} is already recorded for this loan. If this is a new payment, use a different receipt number.`);
             }
         }
-        const asOf = dto.asOfDate && !isNaN(dto.asOfDate.getTime()) ? dto.asOfDate : new Date();
+        // ES-615: the Day-End working date (or today when Day End > Date settings says so), not the PC clock
+        const asOf = dto.asOfDate && !isNaN(dto.asOfDate.getTime())
+            ? dto.asOfDate
+            : postingDateAsDate((await resolvePostingDate(queryRunner, 'LOAN_REPAYMENT')).date);
         await assertPostingDateOpen(queryRunner, asOf); // ES-458: no repayment on a closed day or in a closed financial year
         const repaymentTotals = await this.getLedgerHistoryTotals(queryRunner, dto.loancaseno, asOf, loan.mbno, loan.loantype);
         const scheduleVersion = await this.getCurrentScheduleVersion(
@@ -1559,7 +1562,10 @@ export class LoanRepaymentService {
             if (loanRows.length === 0) throw new BadRequestException(`Loan case ${a.loancaseno} not found for member ${a.mbno}`);
             if (loanRows.length > 1) throw new BadRequestException(`Loan case ${a.loancaseno} exists under more than one loan type for member ${a.mbno}; the loan type is required.`);
             const loan = loanRows[0];
-            const asOf = a.asOfDate && !isNaN(a.asOfDate.getTime()) ? a.asOfDate : new Date();
+            // ES-615: dues are quoted on the Day-End working date (or today when Day End > Date settings says so), not on the PC clock
+            const asOf = a.asOfDate && !isNaN(a.asOfDate.getTime())
+                ? a.asOfDate
+                : postingDateAsDate((await resolvePostingDate(qr, 'LOAN_REPAYMENT')).date);
 
             const amount = Number(a.amount);
             if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Payment amount must be a number greater than zero');
@@ -1994,7 +2000,10 @@ export class LoanRepaymentService {
             throw new BadRequestException(`Loan case ${loancaseno} not found in loan_master${mbno ? ` for member ${mbno}` : ''}`);
         }
         const loan = loanRows[0];
-        const asOf = closureDate && !isNaN(closureDate.getTime()) ? closureDate : new Date();
+        // ES-615: the Day-End working date (or today when Day End > Date settings says so for Loan Early Closure)
+        const asOf = closureDate && !isNaN(closureDate.getTime())
+            ? closureDate
+            : postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_EARLY_CLOSURE')).date);
 
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
@@ -2341,7 +2350,9 @@ export class LoanRepaymentService {
                 throw new BadRequestException(`Loan case ${loancaseno} not found in loan_master${mbno ? ` for member ${mbno}` : ''}`);
             }
             const loan = loanRows[0];
-            const asOf = closureDate && !isNaN(closureDate.getTime()) ? closureDate : new Date();
+            const asOf = closureDate && !isNaN(closureDate.getTime())
+                ? closureDate
+                : postingDateAsDate((await resolvePostingDate(queryRunner, 'LOAN_EARLY_CLOSURE')).date); // ES-615
             await assertPostingDateOpen(queryRunner, asOf); // ES-458
             const currentBalance = parseFloat(loan.balance) || 0;
             if (currentBalance <= 0) {
@@ -2839,7 +2850,10 @@ export class LoanRepaymentService {
             );
         }
         const loan = loanRows[0];
-        const asOf = asOfDate && !isNaN(asOfDate.getTime()) ? asOfDate : new Date();
+        // ES-615: dues are shown as on the Day-End working date, not the PC clock
+        const asOf = asOfDate && !isNaN(asOfDate.getTime())
+            ? asOfDate
+            : postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_REPAYMENT')).date);
 
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();

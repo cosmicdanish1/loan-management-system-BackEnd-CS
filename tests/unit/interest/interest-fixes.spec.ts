@@ -1,6 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { InterestService } from '../../../src/modules/interest/interest.service';
 
+// Saving Bank is switched off by default (SB_ENABLED, see shared/utils/sb-feature.ts); these tests exercise the SB run, so it is switched on here.
+const sbBefore = process.env.SB_ENABLED;
+beforeAll(() => { process.env.SB_ENABLED = 'true'; });
+afterAll(() => { if (sbBefore === undefined) delete process.env.SB_ENABLED; else process.env.SB_ENABLED = sbBefore; });
+
 function mk(calc?: (m: any) => any) {
   const calls: string[] = [];
   const manager: any = { query: jest.fn(async (sql: string) => { calls.push(sql); if (/FROM headmaster WHERE head_name/.test(sql)) return [{ code: 'E1033' }]; /* the savings-interest expense head exists (ES-457) */ if (/UPDATE sbmaster/.test(sql)) return [{ mbno: 1 }]; return /FROM ledger WHERE receipt_vchr_no/.test(sql) ? [{ trans_type: 'DR', total: '100' }, { trans_type: 'CR', total: '100' }] : []; }), save: jest.fn(async (_e: any, x: any) => x), find: jest.fn().mockResolvedValue([]) };

@@ -4,6 +4,8 @@ import { SequenceGeneratorService } from '../../../shared/services';
 import { SystemConfigService } from '../../../admin/services/system-config.service';
 import { isDebitNormal } from '../../../shared/utils/balance-direction';
 import { lockLedgerIds, lockNextId } from '../../../shared/utils/ledger-lock';
+import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../../shared/utils/posting-date';
+import { formatDateForDB } from '../../../shared/utils/date-utils';
 import { interestHeadForLoanType } from '../../loan-interest-heads';
 import { EarlyClosurePlan, LoanRepaymentService } from '../loan-repayment.service';
 import { round2 } from '../loan-rb-schedule.util';
@@ -181,11 +183,17 @@ export class LoanEarlyClosureHoldService {
             throw new BadRequestException(`Loan ${caseNo} has an open re-agreement (${open[0].reagreement_no}, ${open[0].status}); cancel it or pass it before an early closure.`);
         }
 
+        // ES-615: the voucher, its rows and the quote are dated on the Day-End working date (or today when Day End > Date
+        // settings says so for Loan Early Closure); a closed day or year refuses it.
+        const posting = await resolvePostingDate(this.dataSource, 'LOAN_EARLY_CLOSURE');
+        await assertPostingDateOpen(this.dataSource, posting.date);
+        const postDate = postingDateAsDate(posting.date);
+
         const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();
 
         // Dry run: the full closure is computed and written inside a transaction that is rolled back; we keep the rows.
         const dry = await this.loanRepayment.executeEarlyClosure(
-            caseNo, dto.closureDate, dto.adjustment ?? 0, createdBy, voucherNo, dto.applyRdShare !== false, mbno,
+            caseNo, dto.closureDate ?? postDate, dto.adjustment ?? 0, createdBy, voucherNo, dto.applyRdShare !== false, mbno,
             dto.adjustPayrollLag === true, nextMonth, true,
         );
         const plan = dry.plan as EarlyClosurePlan;
@@ -219,11 +227,11 @@ export class LoanEarlyClosureHoldService {
             await qr.query(
                 `INSERT INTO vouchers ("id","voucherNumber","voucherDate","voucherType","totalAmount","description","memberId","payeeName",
                                        "status","remarks","bankName","createdAt","businessEvent","sourceModule","sourceId")
-                 VALUES ($1,$2,NOW()::date,'RECEIPT',$3,$4,$5,'','PENDING',$6,$7,NOW(),$8,$9,$10)`,
+                 VALUES ($1,$2,$11::date,'RECEIPT',$3,$4,$5,'','PENDING',$6,$7,NOW(),$8,$9,$10)`,
                 [vid, voucherNo, plan.finalClosureAmount,
                     dto.narration || `Loan Early Closure - case ${caseNo}${nextMonth ? " (on next month's outstanding)" : ''}`, mbno,
                     `ECASE:${caseNo}|HOLD:${holdId}|PAY_MODE:${mode}${dto.bankCode ? `|BANK:${dto.bankCode}` : ''}`,
-                    mode === 'BANK' ? 'BANK' : null, EARLY_CLOSURE_SOURCE_MODULE, EARLY_CLOSURE_SOURCE_MODULE, String(holdId)]);
+                    mode === 'BANK' ? 'BANK' : null, EARLY_CLOSURE_SOURCE_MODULE, EARLY_CLOSURE_SOURCE_MODULE, String(holdId), posting.date]);
 
             const lines: Array<{ type: 'R' | 'DR'; code: string; amount: number; name: string; accType: string }> = [
                 { type: 'R', code: this.principalHead(loantype), amount: plan.postedPrincipal, name: `Early closure principal - case ${caseNo}`, accType: loantype },
@@ -236,9 +244,9 @@ export class LoanEarlyClosureHoldService {
                 await qr.query(
                     `INSERT INTO transactions (trans_no, trans_type, trans_date, mbno, trans_amt, receipt_vchr_no, vchr_type, modeofpay,
                                                pass_flag, cashier_flag, narration, code, username, acc_type, cheq_amt)
-                     VALUES ($1,$2,NOW(),$3,$4,$5,$6,$7,'N','N',$8,$9,$10,$11,0)`,
+                     VALUES ($1,$2,$12::date,$3,$4,$5,$6,$7,'N','N',$8,$9,$10,$11,0)`,
                     [transNo++, l.type, mbno, l.amount, voucherNo, VOUCHER_TYPE_CODE, mode === 'CASH' ? 'C' : 'B',
-                        l.name.slice(0, 250), l.code, createdBy, l.accType]);
+                        l.name.slice(0, 250), l.code, createdBy, l.accType, posting.date]);
             }
             await qr.commitTransaction();
             return {
@@ -298,8 +306,18 @@ export class LoanEarlyClosureHoldService {
                 `Loan ${hold.loancaseno} changed since the closure was quoted (balance ₹${round2(balance)}, quoted on ₹${round2(plan.expectedLoanBalance)}). Reject this voucher and raise a new closure.`);
         }
 
-        const today = new Date();
-        const todayLabel = today.toISOString().slice(0, 10);
+        // ES-615: posted on the voucher's own date (set when it was raised from the working date). If that day has been
+        // closed since, it is refused with a clear message.
+        const today = header?.voucherDate && !isNaN(new Date(header.voucherDate).getTime())
+            ? new Date(header.voucherDate)
+            : postingDateAsDate((await resolvePostingDate(qr, 'LOAN_EARLY_CLOSURE')).date);
+        const todayLabel = formatDateForDB(today);
+        try {
+            await assertPostingDateOpen(qr, today);
+        } catch (e: any) {
+            throw new BadRequestException(
+                `Voucher ${voucherNo} is dated ${todayLabel} and that day is closed. Reject (delete) it and raise the closure again on an open date.`);
+        }
 
         // 1. loan sub-ledger: replay the frozen rows (dated on the pass date)
         for (const r of plan.rows) {

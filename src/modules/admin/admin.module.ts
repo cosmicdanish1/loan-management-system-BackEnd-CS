@@ -25,6 +25,7 @@ import { SystemConfigService } from './services/system-config.service';
 import { DayEndService } from './services/day-end.service';
 import { DatePolicyService } from './services/date-policy.service';
 import { BackupService } from './services/backup.service';
+import { BackupScheduleService } from './services/backup-schedule.service';
 import { CertificateTemplateService } from './services/certificate-template.service';
 import { PassbookTemplateService } from './services/passbook-template.service';
 import { RoleManagementService } from './services/role-management.service';
@@ -111,6 +112,7 @@ import { Member } from '../member/entities/member.entity';
     DayEndService,
     DatePolicyService,
     BackupService,
+    BackupScheduleService,
     CertificateTemplateService,
     PassbookTemplateService,
     RoleManagementService,

@@ -51,6 +51,7 @@ import { MemberStatusModule } from './modules/member-status/member-status.module
 import { GroupInsuranceModule } from './modules/group-insurance/group-insurance.module';
 import { NotificationCentreModule } from './modules/notification-centre/notification-centre.module';
 import { AlertsModule } from './modules/alerts/alerts.module';
+import { SocietyCalendarModule } from './modules/society-calendar/society-calendar.module';
 import { EasterEggsModule } from './modules/easter-eggs/easter-eggs.module';
 import { LoggingModule } from './common/logging/logging.module';
 
@@ -189,6 +190,7 @@ import { LoggingModule } from './common/logging/logging.module';
     MemberStatusModule, // ES-100: retired / inactive member flagging
     GroupInsuranceModule, // ES-98: yearly group insurance deducted from RD
     NotificationCentreModule, // ES-101: all system notifications in one place
+    SocietyCalendarModule, // ES-745: read-only calendar of holidays and society events
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: AppThrottlerGuard }], // ES-268: global rate limit

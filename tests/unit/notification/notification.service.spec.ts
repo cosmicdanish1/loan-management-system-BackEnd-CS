@@ -184,12 +184,13 @@ describe('NotificationService', () => {
     });
     it('looks the member up with a bound parameter', async () => {
       const { svc, ds } = build();
+      ds.query.mockResolvedValue([{ name: 'A', phone: '9000000001' }]); // an unknown member is refused (ES-360), so the lookup needs a row
       await svc.queueTransactionAlert({ memberNo: "1'; DROP", transactionType: 'x', amount: 1 });
       expect(ds.query.mock.calls[0][1]).toEqual(["1'; DROP"]);
     });
     it('two different payments of the same amount on the same day each get their own alert', async () => {
       const { svc, ds, repo } = build();
-      ds.query.mockResolvedValue([{ name: 'A', phone: '9' }]);
+      ds.query.mockResolvedValue([{ name: 'A', phone: '9000000001' }]); // a number the channel can deliver to (ES-360)
       await svc.queueTransactionAlert({ memberNo: '1', transactionType: 'Deposit', amount: 500 });
       await svc.queueTransactionAlert({ memberNo: '1', transactionType: 'Deposit', amount: 500 });
       const keys = repo.create.mock.calls.map((c: any) => c[0].dedupeKey);

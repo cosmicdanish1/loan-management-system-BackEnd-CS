@@ -2,8 +2,9 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { DataSource, QueryRunner } from 'typeorm';
 import { SequenceGeneratorService } from '../../../shared/services';
 import { isDebitNormal } from '../../../shared/utils/balance-direction';
+import { formatDateForDB } from '../../../shared/utils/date-utils';
 import { lockLedgerIds, lockNextId } from '../../../shared/utils/ledger-lock';
-import { assertPostingDateOpen } from '../../../shared/utils/posting-date';
+import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../../shared/utils/posting-date';
 import { interestHeadForLoanType } from '../../loan-interest-heads';
 import { LoanRepaymentService, RepaymentPlan } from '../loan-repayment.service';
 import { round2 } from '../loan-rb-schedule.util';
@@ -150,8 +151,11 @@ export class LoanRepaymentHoldService {
         try {
             await lockLoanForPendingVoucher(qr, mbno, caseNo);
             await assertNoPendingVoucher(qr, mbno, caseNo, 'record a repayment'); // one pending voucher per loan
-            const asOf = dto.asOfDate && !isNaN(dto.asOfDate.getTime()) ? dto.asOfDate : new Date();
-            await assertPostingDateOpen(qr, asOf); // ES-458
+            // ES-615: the voucher and its rows are dated on the Day-End working date (or today when Day End > Date settings
+            // says so for NR Repayment); a closed day or year refuses it.
+            const posting = await resolvePostingDate(qr, 'LOAN_REPAYMENT');
+            const postDate = postingDateAsDate(posting.date);
+            await assertPostingDateOpen(qr, posting.date); // ES-458
 
             // ES-451: a receipt number that is already on this loan (posted, or waiting in a pending voucher) is a repeat
             const receiptText = String(dto.receiptNo ?? '').trim();
@@ -165,7 +169,7 @@ export class LoanRepaymentHoldService {
             }
 
             const { plan, flag } = await this.loanRepayment.buildRepaymentPlan(qr, {
-                mbno, loancaseno: caseNo, loantype, amount: dto.amount, asOfDate: dto.asOfDate,
+                mbno, loancaseno: caseNo, loantype, amount: dto.amount, asOfDate: dto.asOfDate ?? postDate,
                 receiptNo: receiptText, narration: dto.narration,
             });
 
@@ -180,11 +184,11 @@ export class LoanRepaymentHoldService {
             await qr.query(
                 `INSERT INTO vouchers ("id","voucherNumber","voucherDate","voucherType","totalAmount","description","memberId","payeeName",
                                        "status","remarks","bankName","createdAt","businessEvent","sourceModule","sourceId")
-                 VALUES ($1,$2,NOW()::date,'RECEIPT',$3,$4,$5,'','PENDING',$6,$7,NOW(),$8,$9,$10)`,
+                 VALUES ($1,$2,$11::date,'RECEIPT',$3,$4,$5,'','PENDING',$6,$7,NOW(),$8,$9,$10)`,
                 [vid, voucherNo, plan.amount,
                     dto.narration || `Loan Repayment - case ${caseNo}`, mbno,
                     `RCASE:${caseNo}|HOLD:${holdId}|PAY_MODE:${mode}${dto.bankCode ? `|BANK:${dto.bankCode}` : ''}`,
-                    mode === 'BANK' ? 'BANK' : null, LOAN_REPAYMENT_SOURCE_MODULE, LOAN_REPAYMENT_SOURCE_MODULE, String(holdId)]);
+                    mode === 'BANK' ? 'BANK' : null, LOAN_REPAYMENT_SOURCE_MODULE, LOAN_REPAYMENT_SOURCE_MODULE, String(holdId), posting.date]);
 
             // What Pass will post, one line each so the approver can read it: principal, interest and penal (same
             // income head as interest, like early closure), and the cash / bank received.
@@ -200,9 +204,9 @@ export class LoanRepaymentHoldService {
                 await qr.query(
                     `INSERT INTO transactions (trans_no, trans_type, trans_date, mbno, trans_amt, receipt_vchr_no, vchr_type, modeofpay,
                                                pass_flag, cashier_flag, narration, code, username, acc_type, cheq_amt)
-                     VALUES ($1,$2,NOW(),$3,$4,$5,$6,$7,'N','N',$8,$9,$10,$11,0)`,
+                     VALUES ($1,$2,$12::date,$3,$4,$5,$6,$7,'N','N',$8,$9,$10,$11,0)`,
                     [transNo++, l.type, mbno, l.amount, voucherNo, VOUCHER_TYPE_CODE, mode === 'CASH' ? 'C' : 'B',
-                        l.name.slice(0, 250), l.code, createdBy, l.accType]);
+                        l.name.slice(0, 250), l.code, createdBy, l.accType, posting.date]);
             }
             await qr.commitTransaction();
             return {
@@ -237,8 +241,18 @@ export class LoanRepaymentHoldService {
                 `Loan ${hold.loancaseno} changed since this repayment was raised (balance ₹${round2(num(loan.balance))}, was ₹${round2(num(plan.expectedLoanBalance))}). Reject this voucher and raise a new repayment.`);
         }
 
-        const today = new Date();
-        await assertPostingDateOpen(qr, today); // ES-458
+        // ES-615: posted on the voucher's own date (set when it was raised from the working date), the same as receipts,
+        // payments and journals; if that day has been closed since, it is refused with a clear message.
+        const voucherDay = header?.voucherDate && !isNaN(new Date(header.voucherDate).getTime())
+            ? new Date(header.voucherDate)
+            : postingDateAsDate((await resolvePostingDate(qr, 'LOAN_REPAYMENT')).date);
+        const today = voucherDay;
+        try {
+            await assertPostingDateOpen(qr, today); // ES-458
+        } catch (e: any) {
+            throw new BadRequestException(
+                `Voucher ${voucherNo} is dated ${formatDateForDB(today)} and that day is closed. Reject (delete) it and raise the repayment again on an open date.`);
+        }
 
         // The dues must still be what they were when the voucher was raised (a new month may have added a penalty).
         let fresh: RepaymentPlan;

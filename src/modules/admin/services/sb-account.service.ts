@@ -5,6 +5,7 @@ import { DataSource, Repository } from 'typeorm';
 import { SbAccount } from '../entities/sb-account.entity';
 import { CreateSbAccountDto, UpdateSbAccountDto } from '../dto/sb-account.dto';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
+import { postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 
 @Injectable()
 export class SbAccountService {
@@ -75,7 +76,10 @@ export class SbAccountService {
                 throw new NotFoundException(`Member ${createDto.memberNo} does not exist`);
             }
 
-            const openingDate = createDto.openingDate ? new Date(createDto.openingDate) : new Date();
+            // ES-615: no date given = opened on the Day-End working date (or today when Day End > Date settings says so)
+            const openingDate = createDto.openingDate
+                ? new Date(createDto.openingDate)
+                : postingDateAsDate((await resolvePostingDate(queryRunner, 'SAVING_AC_OPENING')).date);
             // FIX 5: `Number(x) || 0` treats a negative number as truthy and passes it straight
             // through — confirmed live, an account opened with openingBalance=-5000 was accepted
             // and stored as-is. A savings account cannot open with a negative balance.

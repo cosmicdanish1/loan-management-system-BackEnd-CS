@@ -3,6 +3,7 @@ import { loanHeadOpeningSql } from '../loan-opening-balance';
 import { DataSource } from 'typeorm';
 import { CalculationService } from '../../utility/services/calculation.service';
 import { installmentDueMonth } from './loan-rb-schedule.util';
+import { buildInstalmentPlan } from './emi-chart-rows.util';
 
 /**
  * Loan Query Service - Handles loan searches and detail queries.
@@ -428,7 +429,7 @@ export class LoanQueryService {
             // available. This is the source used by repayment/closure status;
             // older loans without a schedule version retain the legacy chart.
             const scheduleRows = await this.dataSource.query(
-                `SELECT first_due_month
+                `SELECT first_due_month, opening_principal, monthly_principal, installment_count, monthly_installment
                  FROM loan_schedule_versions
                  WHERE mbno = $1 AND loantype = $2 AND loancaseno::text = $3
                    AND effective_date <= CURRENT_DATE
@@ -439,6 +440,7 @@ export class LoanQueryService {
             const savedFirstDueMonth = scheduleRows[0]?.first_due_month
                 ? new Date(scheduleRows[0].first_due_month)
                 : null;
+            const version = scheduleRows[0] ?? null;
 
             // Get payment status from demand_master for this member
             const demandQuery = `
@@ -480,22 +482,32 @@ export class LoanQueryService {
                 paymentStatusMap.set(key, record.status);
             });
 
-            // Calculate EMI schedule
-            const schedule = [];
-            let balance = parseFloat(loanMaster.loan_amt);
-            const monthlyRate = parseFloat(loanMaster.rate) / 100 / 12;
+            // The instalments as the society bills them: equal principal, the loan's own interest (see emi-chart-rows.util).
             const startDate = new Date(loanMaster.payment_date);
-            const installments = parseInt(loanMaster.no_of_instal);
+            const loanAmtNow = version ? parseFloat(String(version.opening_principal)) || parseFloat(loanMaster.loan_amt) : parseFloat(loanMaster.loan_amt);
+            const installments = version ? parseInt(String(version.installment_count), 10) || parseInt(loanMaster.no_of_instal, 10) : parseInt(loanMaster.no_of_instal, 10);
+            const instalAmtNow = version ? parseFloat(String(version.monthly_installment)) || parseFloat(loanMaster.instal_amt) || 0 : parseFloat(loanMaster.instal_amt) || 0;
+            let rbInterestByNo: Map<number, number> | null = null;
+            if (!version) {
+                const rb = await this.dataSource.query(
+                    `SELECT installment_no, rb_interest FROM loan_rb_schedule WHERE mbno = $1 AND loantype = $2 AND loancaseno::text = $3`,
+                    [loanMaster.mbno, loanMaster.loantype, String(loanMaster.loancaseno)],
+                );
+                if (Array.isArray(rb) && rb.length) rbInterestByNo = new Map(rb.map((r: any) => [Number(r.installment_no), parseFloat(r.rb_interest) || 0]));
+            }
+            const plan = buildInstalmentPlan({
+                loanAmt: loanAmtNow, n: installments, instalAmt: instalAmtNow,
+                monthlyPrincipal: version ? parseFloat(String(version.monthly_principal)) : null,
+                hasVersion: !!version, rbInterestByNo,
+            });
+            const schedule = [];
 
-            // Calculate EMI using the installment amount from loan_master or formula
-            const emiAmount = parseFloat(loanMaster.instal_amt) ||
-                (balance * monthlyRate * Math.pow(1 + monthlyRate, installments)) /
-                (Math.pow(1 + monthlyRate, installments) - 1);
-
-            for (let month = 1; month <= installments; month++) {
-                const interestAmount = balance * monthlyRate;
-                const principalAmount = emiAmount - interestAmount;
-                balance -= principalAmount;
+            for (const row of plan) {
+                const month = row.no;
+                const interestAmount = row.interest;
+                const principalAmount = row.principal;
+                const emiAmount = row.emi;
+                const balance = row.closing;
 
                 // Use the frozen first due month when available, matching
                 // repayment and early-closure status. Otherwise keep the legacy
@@ -538,10 +550,10 @@ export class LoanQueryService {
                     // day (e.g. "the 1st" displaying as "the 30th/31st of
                     // the previous month").
                     dueDate: `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, '0')}-${String(dueDate.getDate()).padStart(2, '0')}`,
-                    emiAmount: Math.round(emiAmount * 100) / 100,
-                    principalAmount: Math.round(principalAmount * 100) / 100,
-                    interestAmount: Math.round(interestAmount * 100) / 100,
-                    balance: Math.max(0, Math.round(balance * 100) / 100),
+                    emiAmount,
+                    principalAmount,
+                    interestAmount,
+                    balance: Math.max(0, balance),
                     status,
                 });
             }
@@ -563,7 +575,7 @@ export class LoanQueryService {
                 .filter(item => item.status === 'Paid')
                 .reduce((sum, item) => sum + item.principalAmount, 0);
 
-            const totalLoanAmount = parseFloat(loanMaster.loan_amt);
+            const totalLoanAmount = loanAmtNow;
             const remainingBalance = totalLoanAmount - totalPrincipalPaid;
             const completionPercentage = (paidInstallments / installments) * 100;
 

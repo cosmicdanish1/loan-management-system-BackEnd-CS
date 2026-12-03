@@ -6,13 +6,16 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as os from 'os';
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import * as zlib from 'zlib';
+import { Writable } from 'stream';
+import { LOG_TABLES_DUMP_ARG } from '../../shared/utils/backup-excludes';
+import { compressionOn, fileIsGzip, gunzipFile, gzipFile, gzipHead, gzipIsWhole, looksGzip, pipe } from '../../shared/utils/backup-compress';
 
 const execAsync = promisify(exec);
 
@@ -62,7 +65,7 @@ export class BackupService {
   }
 
   /** Backup files are plain "something.sql" names inside the backup folder: no folders, no "..", no odd characters (ES-426). */
-  private static readonly SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.sql(\.safe)?$/;
+  private static readonly SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.sql(\.gz|\.safe)?$/;
 
   private resolveBackupFile(filename: string): string {
     if (typeof filename !== 'string' || !BackupService.SAFE_FILE.test(filename) || filename.includes('..')) {
@@ -90,26 +93,48 @@ export class BackupService {
       const filename = backupName
         ? `${backupName}_${timestamp}.sql`
         : `backup_${timestamp}.sql`;
-      const backupPath = path.join(this.backupDir, filename);
+      const plainPath = path.join(this.backupDir, filename);
+      const compress = compressionOn();
+      const finalName = compress ? `${filename}.gz` : filename;
+      const backupPath = path.join(this.backupDir, finalName);
 
-      this.logger.log(`Creating database backup: ${filename}`);
+      this.logger.log(`Creating database backup: ${finalName}`);
 
       // Create pg_dump command
-      const dumpCommand = this.buildPgDumpCommand(backupPath);
+      const dumpCommand = this.buildPgDumpCommand(plainPath);
 
       // Execute backup
       await execAsync(dumpCommand, {
         env: { ...process.env, PGPASSWORD: this.dbConfig.password }
       });
 
+      // An empty dump is a failed backup (a gzip of nothing is not empty, so look before compressing)
+      if ((await fs.promises.stat(plainPath)).size === 0) {
+        await fs.promises.unlink(plainPath).catch(() => undefined);
+        throw new Error('pg_dump produced an empty file');
+      }
+
+      // A dump is text: gzip it (about 5 to 10 times smaller), then drop the plain file
+      if (compress) {
+        try {
+          await gzipFile(plainPath, backupPath);
+        } catch (e) {
+          await fs.promises.unlink(backupPath).catch(() => undefined);
+          throw e;
+        } finally {
+          await fs.promises.unlink(plainPath).catch(() => undefined);
+        }
+      }
+
       // Verify backup file exists and get stats
       const stats = await fs.promises.stat(backupPath);
+      if (stats.size === 0) throw new Error('pg_dump produced an empty file');
 
       // Calculate checksum
       const checksum = await this.calculateFileChecksum(backupPath);
 
       const result: BackupResult = {
-        filename,
+        filename: finalName,
         path: backupPath,
         size: stats.size,
         checksum,
@@ -120,7 +145,7 @@ export class BackupService {
       // Save backup metadata
       await this.saveBackupMetadata(result);
 
-      this.logger.log(`Database backup created successfully: ${filename} (${stats.size} bytes)`);
+      this.logger.log(`Database backup created successfully: ${finalName} (${stats.size} bytes)`);
       return result;
     } catch (error) {
       this.logger.error('Database backup failed:', error);
@@ -167,10 +192,21 @@ export class BackupService {
       // 16 bytes). Decrypt to a temporary plain file, restore from it, and always delete it afterwards.
       let restoreFrom = backupPath;
       let tempPlain: string | null = null;
+      let tempUnzipped: string | null = null;
       if (backupFilename.endsWith('.safe')) {
         tempPlain = path.join(os.tmpdir(), `restore_${Date.now()}.sql`);
         await this.decryptBackupFile(backupPath, tempPlain);
         restoreFrom = tempPlain;
+      }
+      // compressed backups (a .sql.gz, or a .safe that holds a gzip stream) are unpacked to a temporary plain file for psql
+      if (await fileIsGzip(restoreFrom).catch(() => false)) {
+        tempUnzipped = path.join(os.tmpdir(), `restore_${Date.now()}_plain.sql`);
+        try { await gunzipFile(restoreFrom, tempUnzipped); } catch (e) {
+          await fs.promises.unlink(tempUnzipped).catch(() => undefined);
+          if (tempPlain) await fs.promises.unlink(tempPlain).catch(() => undefined);
+          throw new BadRequestException('Cannot unpack this backup (damaged file): ' + (e as Error).message);
+        }
+        restoreFrom = tempUnzipped;
       }
 
       try {
@@ -184,6 +220,7 @@ export class BackupService {
         });
       } finally {
         if (tempPlain) await fs.promises.unlink(tempPlain).catch(() => undefined);
+        if (tempUnzipped) await fs.promises.unlink(tempUnzipped).catch(() => undefined);
       }
 
       const result: RestoreResult = {
@@ -210,7 +247,7 @@ export class BackupService {
   async listBackups(): Promise<BackupInfo[]> {
     try {
       const files = await fs.promises.readdir(this.backupDir);
-      const backupFiles = files.filter(file => file.endsWith('.sql') || file.endsWith('.sql.safe'));
+      const backupFiles = files.filter(file => file.endsWith('.sql') || file.endsWith('.sql.gz') || file.endsWith('.sql.safe'));
 
       const backups: BackupInfo[] = [];
 
@@ -299,6 +336,17 @@ export class BackupService {
         return true;
       }
 
+      if (filename.endsWith('.gz')) {
+        // compressed dump: it must start with the gzip magic; the size must be the one recorded; the full check also proves
+        // the checksum and that the whole stream unpacks (a cut-off or damaged file fails its CRC)
+        if (!(await fileIsGzip(backupPath))) return false;
+        const gzMeta = await this.loadBackupMetadata(filename);
+        if (gzMeta?.size !== undefined && gzMeta?.size !== null && Number(gzMeta.size) !== stats.size) return false;
+        if (!deep) return true;
+        if (gzMeta?.checksum && (await this.calculateFileChecksum(backupPath)) !== gzMeta.checksum) return false;
+        return gzipIsWhole(backupPath);
+      }
+
       const metadata = await this.loadBackupMetadata(filename);
       if (metadata?.checksum && deep) {
         // full proof: stream the file through SHA-256 (reads the whole file: about 25 s for 2 GB)
@@ -346,8 +394,10 @@ export class BackupService {
     const headCipher = await this.readRange(file, 16, headLen - (headLen % 16));
     const dHead = crypto.createDecipheriv('aes-256-cbc', key, iv);
     dHead.setAutoPadding(false);
-    const headPlain = Buffer.concat([dHead.update(headCipher), dHead.final()]).toString('utf8');
-    if (!/PostgreSQL database dump/.test(headPlain) && !/CREATE TABLE/.test(headPlain)) return false;
+    const headBytes = Buffer.concat([dHead.update(headCipher), dHead.final()]);
+    const zipped = looksGzip(headBytes);
+    const headPlain = headBytes.toString('utf8');
+    if (!zipped && !/PostgreSQL database dump/.test(headPlain) && !/CREATE TABLE/.test(headPlain)) return false;
 
     // tail: CBC decrypts block i from block i-1, so the last blocks can be decrypted on their own
     const tailBytes = Math.min(65536, size - 16); // a multiple of 16 (the size was checked above)
@@ -361,41 +411,52 @@ export class BackupService {
     } catch {
       return false; // bad padding: truncated, damaged or wrong key
     }
-    if (!/PostgreSQL database dump complete/.test(tailPlain)) return false;
+    // a gzip stream has no readable end: its padding check above and, in the full check, its CRC are the proof
+    if (!zipped && !/PostgreSQL database dump complete/.test(tailPlain)) return false;
 
     if (!deep) return true;
     // deep: every block through the cipher (the final padding check proves the stream is whole)
     return await new Promise<boolean>((resolve) => {
       const dAll = crypto.createDecipheriv('aes-256-cbc', key, iv);
       const input = fs.createReadStream(file, { start: 16 });
+      input.on('error', () => resolve(false));
+      if (zipped) {
+        const gunzip = zlib.createGunzip();
+        pipe(input, dAll, gunzip, new Writable({ write(_c, _e, cb) { cb(); } })).then(() => resolve(true), () => resolve(false));
+        return;
+      }
       dAll.on('data', () => undefined);
       dAll.on('end', () => resolve(true));
       dAll.on('error', () => resolve(false));
-      input.on('error', () => resolve(false));
       input.pipe(dAll);
     });
   }
 
-  // Automated backup (runs daily at 2 AM)
-  @Cron('0 2 * * *')
-  async automaticBackup() {
-    try {
-      this.logger.log('Starting automatic backup');
-      const result = await this.createDatabaseBackup('auto');
-      this.logger.log(`Automatic backup completed: ${result.filename}`);
+  /**
+   * One automatic backup, then the clean-up of automatic backups older than keepDays (default BACKUP_RETENTION_DAYS or 30,
+   * never below 7). Manual and pre-reset dumps are never touched. Throws when the backup fails: the schedule
+   * (backup-schedule.service, controlled from Settings > Backups) records the result and retries. It used to be a fixed
+   * cron at 02:00 right here, which only ran if the backend was up at that minute.
+   */
+  async runAutomaticBackup(keepDays?: number): Promise<BackupResult> {
+    this.logger.log('Starting automatic backup');
+    const result = await this.createDatabaseBackup('auto');
+    this.logger.log(`Automatic backup completed: ${result.filename}`);
 
-      // ES-304: automatic backups older than BACKUP_RETENTION_DAYS (default 30) are removed after each run;
-      // manual and pre-reset dumps are never touched. Log the folder size so growth is visible.
-      const keepDays = Math.max(7, Number(process.env.BACKUP_RETENTION_DAYS) || 30);
-      await this.cleanupOldBackups(keepDays);
-      try {
-        const all = await this.listBackups();
-        const gb = all.reduce((t, b: any) => t + (Number(b.size) || 0), 0) / 1024 ** 3;
-        this.logger.log(`Backups folder: ${all.length} files, ${gb.toFixed(1)} GB (automatic backups kept ${keepDays} days)`);
-      } catch { /* size report is informational */ }
-    } catch (error) {
-      this.logger.error('Automatic backup failed:', error);
-    }
+    // ES-304: automatic backups older than the keep period are removed after each run; manual and pre-reset dumps are never touched.
+    const keep = Math.max(7, Number(keepDays) || Number(process.env.BACKUP_RETENTION_DAYS) || 30);
+    await this.cleanupOldBackups(keep);
+    try {
+      const all = await this.listBackups();
+      const gb = all.reduce((t, b: any) => t + (Number(b.size) || 0), 0) / 1024 ** 3;
+      this.logger.log(`Backups folder: ${all.length} files, ${gb.toFixed(1)} GB (automatic backups kept ${keep} days)`);
+    } catch { /* size report is informational */ }
+    return result;
+  }
+
+  /** Kept for callers that want the old behaviour: runs one automatic backup and never throws. */
+  async automaticBackup() {
+    try { await this.runAutomaticBackup(); } catch (error) { this.logger.error('Automatic backup failed:', error); }
   }
 
   private async cleanupOldBackups(retentionDays: number): Promise<void> {
@@ -447,7 +508,7 @@ export class BackupService {
     const { host, port, username, database } = this.dbConfig;
     // Use configured pg_dump path from env, fallback to system PATH
     const pgDumpPath = process.env.PG_DUMP_PATH || 'pg_dump';
-    return `"${pgDumpPath}" -h ${host} -p ${port} -U ${username} -d ${database} -f "${outputPath}" --clean --if-exists --verbose --no-password`;
+    return `"${pgDumpPath}" -h ${host} -p ${port} -U ${username} -d ${database} -f "${outputPath}" --clean --if-exists ${LOG_TABLES_DUMP_ARG} --verbose --no-password`;
   }
 
   private buildPsqlCommand(inputPath: string): string {
@@ -461,6 +522,10 @@ export class BackupService {
 
   /** True when the dump contains DROP ... IF EXISTS statements (made with --clean), so restoring it replaces the tables. */
   private async isCleanDump(filePath: string): Promise<boolean> {
+    if (await fileIsGzip(filePath).catch(() => false)) {
+      const head = await gzipHead(filePath, 4 * 1024 * 1024);
+      return /^DROP (TABLE|VIEW|SEQUENCE|SCHEMA) IF EXISTS/m.test(head.toString('utf8'));
+    }
     const fh = await fs.promises.open(filePath, 'r');
     try {
       const buf = Buffer.alloc(4 * 1024 * 1024);

@@ -1,6 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { InterestService } from '../../../src/modules/interest/interest.service';
 
+// Saving Bank is switched off by default (SB_ENABLED, see shared/utils/sb-feature.ts); these tests exercise the SB run, so it is switched on here.
+const sbBefore = process.env.SB_ENABLED;
+beforeAll(() => { process.env.SB_ENABLED = 'true'; });
+afterAll(() => { if (sbBefore === undefined) delete process.env.SB_ENABLED; else process.env.SB_ENABLED = sbBefore; });
+
 function mk(o: { overlap?: any[]; members?: any[]; calc?: (m: any) => any; ledgerRows?: any[] } = {}) {
   const calls: any[] = [];
   const manager: any = {
@@ -170,5 +175,14 @@ describe('interest/InterestService.previewInterestCalculation (ES-510)', () => {
     const r = await t.svc.previewInterestCalculation(dto({ accountType: 'FD' }));
     expect(t.anySvc.calculateMemberInterest).toHaveBeenCalledTimes(2);
     expect(r.totalMembers).toBe(2);
+  });
+});
+
+describe('interest/InterestService: Saving Bank switch', () => {
+  it('an SB run is refused with a clear message while SB is switched off', async () => {
+    process.env.SB_ENABLED = 'false';
+    try {
+      await expect(mk().svc.updateSavingInterest(dto())).rejects.toThrow(/Saving Bank accounts are not enabled/);
+    } finally { process.env.SB_ENABLED = 'true'; }
   });
 });

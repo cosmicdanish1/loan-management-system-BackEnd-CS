@@ -6,6 +6,7 @@ import { MemberLedgerService } from '../../member-ledger/member-ledger.service';
 import { MemberBalanceService } from '../../member/services-v2/member-balance.service';
 import { AppCodeService } from '../access/app-code.service';
 import { MOBILE_DS } from '../mobile.constants';
+import { eventColumns, toCalendarEvent, TODAY_SQL } from '../../society-calendar/society-calendar.schema';
 import { FeatureFlagService } from './feature-flag.service';
 import {
   LoanSource, money, page, toAccountsSummary, toLedgerEntry, toLoan, toNotice, toProfile, toRepayment, toScheduleRow,
@@ -207,6 +208,44 @@ export class MemberDataService {
       [ctx.mbno],
     );
     return { notices: rows.map(toNotice) };
+  }
+
+  // ───────────── society calendar (ES-745) ─────────────
+
+  /**
+   * Calendar events this member may see: those for Everyone, plus those for Loan members when the member has a loan with
+   * a balance. Staff-only events and the internal note are never selected. Read-only; nothing here changes any data.
+   */
+  private async calendarRows(ctx: MemberCtx, where: string, params: unknown[]) {
+    const rows: any[] = await this.ds.query(
+      `SELECT ${eventColumns(false)} FROM society_events e
+        WHERE (e.audience = 'EVERYONE'
+               OR (e.audience = 'LOAN_MEMBERS'
+                   AND EXISTS (SELECT 1 FROM loan_master l WHERE l.mbno = $1::numeric AND COALESCE(l.balance, 0) > 0)))
+          AND ${where}
+        ORDER BY e.start_date, e.id`,
+      [ctx.mbno, ...params],
+    );
+    return rows.map((r) => toCalendarEvent(r, false));
+  }
+
+  async calendarUpcoming(ctx: MemberCtx, days = 30) {
+    await this.flags.assertOn('calendar');
+    const n = Math.min(Math.max(Math.trunc(days) || 30, 1), 366);
+    const events = await this.calendarRows(ctx, `e.end_date >= ${TODAY_SQL} AND e.start_date <= ${TODAY_SQL} + $2::int`, [n]);
+    return { events };
+  }
+
+  async calendarMonth(ctx: MemberCtx, year: number, month: number) {
+    await this.flags.assertOn('calendar');
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new BadRequestException('year must be a four-digit year');
+    if (!Number.isInteger(month) || month < 1 || month > 12) throw new BadRequestException('month must be 1 to 12');
+    const events = await this.calendarRows(
+      ctx,
+      `e.start_date <= (make_date($2, $3, 1) + interval '1 month - 1 day')::date AND e.end_date >= make_date($2, $3, 1)`,
+      [year, month],
+    );
+    return { events };
   }
 
   // ───────────── home ─────────────

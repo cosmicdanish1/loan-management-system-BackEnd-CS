@@ -16,7 +16,9 @@ import {
     GoneException,
     ParseFilePipeBuilder,
     HttpStatus,
+    UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { MemberCrudService, MemberLookupService, MemberBalanceService, SignatureService, MemberCompleteDetailService } from './services-v2';
@@ -84,6 +86,16 @@ export class MemberV2Controller {
         @Query('has') has?: string
     ) {
         return this.memberLookupService.lookupMembers(search, limit, offset, has);
+    }
+
+    // ES-738: Quick Search (Ctrl+Space). Logged-in users only, a few rows, never the bulk list.
+    @Get('quick-search')
+    @UseGuards(JwtAuthGuard)
+    @ApiOperation({ summary: 'Quick Search: a few members by number or name (login required)' })
+    async quickSearchMembers(@Query('q') q?: string) {
+        const term = String(q ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (term.length < 2) return [];
+        return this.memberLookupService.lookupMembers(term, 8, 0);
     }
 
     @Get('details/:memberNo')

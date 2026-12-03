@@ -237,9 +237,8 @@ describe('rd/RdBalanceEventsService.withdrawAndPost (ES-579)', () => {
     expect(lost.calls.some((c) => /INSERT INTO ledger/.test(c[0]))).toBe(false);
   });
 
-  it('refuses a future date, a bad date, a bad amount and a missing voucher sequence before touching the database', async () => {
-    const tomorrow = new Date(Date.now() + 2 * 86400000);
-    for (const [amt, d] of [[1000, tomorrow], [1000, new Date('x')], [0, new Date()], [NaN, new Date()], [1e9, new Date()]] as Array<[number, Date]>) {
+  it('refuses a bad amount and a missing voucher sequence before touching the database (ES-615: the date is the working date, so a date sent by the screen is ignored, not validated)', async () => {
+    for (const [amt, d] of [[0, new Date()], [NaN, new Date()], [1e9, new Date()]] as Array<[number, Date]>) {
       const t = mk(); await expect(go(t, amt, d)).rejects.toThrow(BadRequestException); expect(t.qr.startTransaction).not.toHaveBeenCalled();
     }
     await expect(go(mk({ seq: false }), 1000)).rejects.toThrow(/Voucher numbering/);

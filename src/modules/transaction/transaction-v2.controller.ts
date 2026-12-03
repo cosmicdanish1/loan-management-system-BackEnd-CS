@@ -97,6 +97,7 @@ export class TransactionV2Controller {
         @Param('voucherNo') voucherNo: string,
         @Req() req: any,
     ) {
-        return this.passTransactionService.reverseTransaction(voucherNo, req?.user?.username || 'system');
+        const reason = typeof req?.body?.reason === 'string' ? req.body.reason : undefined; // ES-749: optional, kept in the audit row
+        return this.passTransactionService.reverseTransaction(voucherNo, req?.user?.username || 'system', reason);
     }
 }

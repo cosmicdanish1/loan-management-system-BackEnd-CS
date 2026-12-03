@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { toDateOnlyString } from '../rd-date-math';
 import { SequenceGeneratorService } from '../../shared/services';
 import { postRdCdReceipt, RD_CD_HEAD } from '../rd-cd-receipt';
-import { assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -163,6 +163,9 @@ export class RdRepaymentService {
         narration: string | undefined,
         recordedBy: string,
     ): Promise<RdPendingInstallmentRow & { voucherNo: string; newBalance: number }> {
+        // ES-615: the payment is dated on the Day-End working date (or today when Day End > Date settings says so for
+        // RD/CD Repayment); a date sent by the screen is ignored.
+        paidDate = postingDateAsDate((await resolvePostingDate(this.dataSource, 'RD_REPAYMENT')).date);
         // the screen may send the month and year as text ("4"); they are used as numbers from here on
         installmentMonth = Number(installmentMonth);
         installmentYear = Number(installmentYear);
