@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { DemandMaster } from '../entities/demand-master.entity';
@@ -57,17 +57,13 @@ export class DemandGenerationService {
                 `SELECT COUNT(*) as cnt FROM demand_master WHERE demand_for_month = $1 AND demand_for_year = $2`,
                 [monthNum, yearNum]
             );
-            const count = parseInt(countResult[0]?.cnt || '0');
-
-            if (count > 0) {
-                // BUG FIX 2: Original code called queryRunner.release() here without committing or
-                // rolling back the open transaction first, leaving a dangling transaction on the connection.
-                await queryRunner.rollbackTransaction();
-                return {
-                    success: true,
-                    message: `Demand for ${dto.month} ${dto.year} already exists (${count} records). Process skipped.`
-                };
-            }
+            // ES-759: the duplicate check is per member. A run for a few members (memberNos) must not block the full run
+            // of the month, and a run that finds every member already done is a 409, not a silent "success".
+            const existingRows = await queryRunner.query(
+                `SELECT DISTINCT CAST(mbno AS text) AS mbno FROM demand_master WHERE demand_for_month = $1 AND demand_for_year = $2`,
+                [monthNum, yearNum]
+            );
+            const alreadyHave = new Set<string>(existingRows.map((r: any) => String(r.mbno)));
 
             // Fetch Active Members
             const members = await queryRunner.query(
@@ -84,6 +80,7 @@ export class DemandGenerationService {
             this.logger.log(`Generating demand for ${members.length} active members...`);
 
             const demands: any[] = [];
+            let alreadyDone = 0;
 
             // Fetch All Active Loans efficiently
             const activeLoans = await queryRunner.query(`
@@ -99,6 +96,7 @@ export class DemandGenerationService {
 
             for (const member of members) {
                 const mbno = String(member.mbno);
+                if (alreadyHave.has(mbno)) { alreadyDone++; continue; }
                 const loanEmi: number = Number(loanMap.get(mbno)) || 0;
                 const totalDemand = loanEmi; // Add more heads (RD, shares, insurance) as needed
 
@@ -136,14 +134,23 @@ export class DemandGenerationService {
                 }
             }
 
+            if (demands.length === 0 && alreadyDone > 0) {
+                await queryRunner.rollbackTransaction();
+                throw new ConflictException(`Demand for ${dto.month} ${dto.year} already exists for all ${alreadyDone} selected member(s). Nothing was generated.`);
+            }
+
             await queryRunner.commitTransaction();
 
             return {
                 success: true,
+                generated: demands.length,
+                alreadyExisted: alreadyDone,
                 message: `Successfully generated demand for ${demands.length} members for ${dto.month} ${dto.year}.`
+                    + (alreadyDone > 0 ? ` ${alreadyDone} member(s) already had it and were left as they are.` : ''),
             };
 
         } catch (error: any) {
+            if (error instanceof HttpException) { if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction(); throw error; }
             await queryRunner.rollbackTransaction();
             this.logger.error('Demand generation failed', error);
             throw new Error('Failed to generate demand: ' + error.message);

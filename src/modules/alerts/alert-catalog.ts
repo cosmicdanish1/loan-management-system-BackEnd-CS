@@ -31,6 +31,9 @@ export const ALERT_GROUPS: { id: AlertGroup; label: string; description: string 
  */
 export const ALERT_CATALOG: AlertDef[] = [
     { key: 'query.new', group: 'queries', label: 'New query raised', description: 'A user submitted a query in the Support Desk' },
+    { key: 'jira.new', group: 'queries', label: 'New Jira ticket', description: 'A ticket was created directly in Jira (not through the Support Desk)' },
+    { key: 'jira.status', group: 'queries', label: 'Jira ticket status changed', description: 'A ticket moved to another status in Jira' },
+    { key: 'jira.comment', group: 'queries', label: 'New Jira comment', description: 'Someone commented on a ticket in Jira' },
 
     { key: 'error.backend', group: 'errors', label: 'Backend errors', description: 'Server errors (grouped; repeats are summarised every 10 min)' },
     {

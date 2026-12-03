@@ -10,6 +10,7 @@ import { Request, Response } from 'express';
 import { QueryFailedError } from 'typeorm';
 import { ClsServiceManager } from 'nestjs-cls';
 import { AlertBridge } from '../../modules/alerts/alert-bridge';
+import { originOf } from '../../modules/alerts/alert-format';
 import { clientInfoOf } from '../../modules/alerts/client-info';
 import { ServiceLogService } from '../logging/service-log.service';
 import { safeStringify } from '../logging/safe-stringify';
@@ -219,6 +220,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         alerts.reportServerError({
           method: request.method, route, status: 500, user, requestId,
           message: exception.message.replace(/Key \(.*?\)=\(.*?\)/g, 'Key (…)'),
+          code: String((exception as any).driverError?.code ?? (exception as any).code ?? ''), name: 'PostgreSQL',
+          at: originOf(exception),
         });
         return;
       }
@@ -226,6 +229,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         alerts.reportServerError({
           method: request.method, route, status, user, requestId,
           message: exception instanceof Error ? exception.message : String(exception),
+          code: String((exception as any)?.code ?? ''), name: exception instanceof Error ? exception.name : undefined,
+          at: originOf(exception),
         });
       }
     } catch { /* alerting must never break error handling */ }

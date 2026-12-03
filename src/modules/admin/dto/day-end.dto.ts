@@ -21,7 +21,7 @@ export class InitiateDayEndDto {
   processDate: string;
 
   @ApiProperty({
-    description: 'Whether to force day-end even if already completed for the date',
+    description: 'Ignored (ES-753): a day that Day-End has already closed is never processed again',
     example: false,
     default: false,
   })

@@ -117,3 +117,38 @@ jobs:
         run: gh release create "v$VERSION" out/* --repo cosmicdanish1/fibe-backend-releases --draft --title "Backend $VERSION" --notes-file out-notes.md
         env:
           GH_TOKEN: ${{ secrets.BACKEND_RELEASES_TOKEN }}
+
+      # Tell the team on Telegram and Discord what this release contains. Never fails the release.
+      # Optional repository secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_TOPIC_ID, DISCORD_WEBHOOK_URL
+      - name: Announce the release (Telegram + Discord)
+        continue-on-error: true
+        run: node scripts/notify-release.cjs
+        env:
+          KIND: Backend
+          STATUS: ready
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+
+  # If the tests or the build fail, say so (otherwise nobody notices that no update was made).
+  notify-failed:
+    needs: [test, release]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Announce the failure (Telegram + Discord)
+        continue-on-error: true
+        run: VERSION="${GITHUB_REF_NAME#backend-v}" node scripts/notify-release.cjs
+        env:
+          KIND: Backend
+          STATUS: failed
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

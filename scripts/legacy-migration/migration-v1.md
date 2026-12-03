@@ -216,7 +216,7 @@ Status from `migration.md` (do not retell it all here):
 | Q9 | Voucher counters: rule "never lower, max of legacy, ledger and Postgres"? | Yes | OPEN |
 | Q10 | Legacy users (7 not in Postgres): create, or ignore? Passwords must be reset because the app hashes differently. | Create disabled, force reset | CLOSED 2026-11-11: users are created fresh in production, table not migrated |
 | Q11 | Financial years: keep legacy year codes (year 1 = 2019-11-01) and drop the two test years? | Yes | OPEN |
-| Q12 | `getworkingdate`: copy legacy days, drop the 12 test days? | Yes | OPEN |
+| Q12 | `getworkingdate`: copy legacy days, drop the 12 test days? | Yes | DECIDED 2026-11-11 as Q61 (section 34.5). NOT YET LOADED on the working test database: see 34.6 (ES-699, 2026-12-03) |
 | Q13 | `bankopbal`: Postgres rows are test output of the app's Year-End Transfer; the real opening balances (`headmaster.op_bal`) already equal legacy. OK to (a) not copy legacy `bankopbal`, (b) delete the test `bankopbal` / `yearend_head` year-1 rows in the reset, (c) optionally archive the 130 legacy rows? | Yes to (a) and (b); (c) only if you want the history | OPEN (investigated 2026-11-11, see 4.7) |
 | Q14 | `suretymaster`: 6 legacy rows without `loancaseno`: copy or enter by hand? | Hand-check, only 6 rows | OPEN |
 | Q15 | Rights: Postgres wins for roles/menus the app defines? | Yes | CLOSED 2026-11-11: users are created fresh in production, table not migrated |
@@ -2158,7 +2158,9 @@ How to read: *Old* = what the legacy data or the old screens show; *New* = what 
 | B36 | Which rule row is current | Rule versions have a serial number; the old program presumably took the highest | The app takes the latest `APPDATE` only; legacy has 976 dates shared by more than one row, including the latest (19-Nov-2025, two different rows) | 42.2 | Verified (code and data) | Order by date then serial number (app change), or rely on the new go-live row (Q75) |
 | B37 | History of changes (triggers) | A trigger on `loan_master` saves the old row at every update (`loan_masterhistory`) and a trigger on `demand_master` saves every deleted demand row (`demand_masterdelete`) | No such triggers in the new app; neither history table is written | 45 | Verified (legacy trigger text; new code search) | Keep the history behaviour in the new app (triggers or application code): yes or no |
 
-**Next free id: B38.** Rows are added as each remaining table is discussed (loan tables, the tables that need care, the small tables).
+| B38 | Closed-day protection depends on a loaded history | Every closed day has a `getworkingdate` row with flag `Y` (2,367 days, 8 financial years); the old data itself carries the protection | The check treats a date with no row as open, and the closed-day history and the 8 years were never loaded on the working database (12 test days, 2 test years), so every date before 14-Aug-2026 accepts postings (ES-699) | 34.6 | Verified (data compared and code read; not yet exercised with an old date) | Fix the migration (load step 3 with the member run, 34.6); owner decides whether the app should also treat days before the first open date as closed |
+
+**Next free id: B39.** Rows are added as each remaining table is discussed (loan tables, the tables that need care, the small tables).
 
 ### 25.1 Notes on how this register was built
 - It records differences **found while checking migration data**; it is not a full comparison of the two programs and is not exhaustive.
@@ -2795,6 +2797,31 @@ No column differs: **Type A copy.** Postgres has no extra column.
 |---|---|---|---|
 | Q61 | Load the 2,358 legacy rows as they are (open day 04-Nov-2026 and the repeated 24-Sep-2021 row included), leaving out the 12 test days? | Yes | DECIDED 2026-11-11: yes |
 | Q62 | Cut-over rule: freeze legacy, take the final dump, load it and go live the same day, so the open working date equals the go-live date? | Yes | DECIDED 2026-11-11: yes |
+
+### 34.6 Finding ES-699 (2026-12-03): the closed-day history was never loaded on the working test database, so old days are NOT protected
+**The design is right; the load did not happen.** Q61 and Q59 already say "load all legacy `getworkingdate` rows and all 8 `yearend` rows". The runner does this in step 3 (`runner/lib/spec.js`, tables `yearend`, `getworkingdate`, `bankopbal`, `voucher_master`, `busrules`). But the working Postgres database was filled by the **member-migration scripts** (`migrate-all-members.js`, phase 1 and phase 2), and those scripts touch only member, loan, demand and ledger tables. They never run step 3. So the database holds the migrated ledger but not the day-end log or the year list.
+
+**Measured 2026-12-03 (read-only):**
+| | MS SQL legacy (live, today) | Postgres working database |
+|---|---|---|
+| `getworkingdate` rows | 2,368 (2,367 distinct dates; 24-Sep-2021 twice), 01-Nov-2019 to 14-Nov-2026 | 12 (14 to 25-Aug-2026, the test days) |
+| closed (`Y`) | 2,367 | 11 |
+| open day | 14-Nov-2026 | 25-Aug-2026 |
+| `yearend` rows | 8 (codes 1, 3 to 9) | 2 test years (code 1 = 2026-04-01 to 2027-03-31, code 2 = 2027-04-01 to 2028-03-31), neither closed |
+| `ledger` | last date 14-Nov-2026 | 1,598,446 rows from 31-Mar-2019: 1,569,757 dated before 13-Aug-2026 on 2,081 distinct days (all unprotected), 28,628 between 13-Aug and 14-Nov-2026, and 61 test rows on 8 days dated after 14-Nov-2026 (latest 15-Jun-2030) |
+
+(The counts in 34.1 to 34.5 are from the 04-Nov dump and are now out of date by 10 rows: the verification in 34.4 step 5 must use the counts of the dump that is actually loaded.)
+
+**Why it matters (the app side, already in 34.3).** `assertPostingDateOpen` refuses a date only when a `getworkingdate` row for it has flag `Y`, or when the date lies in a `yearend` year with `closed_at` set. A date with no row is open. With 12 rows and no closed year, **every date before 14-Aug-2026 can still receive a posting** (and so can every date between the last test day and the future). The legacy protects all 2,367 closed days. 31-Mar-2019 (the year-start journal) has no row in the legacy either and lies before year 1, so it stays open by design: report it, do not invent a row.
+
+**What to change in the migration (not yet done; for the migration-script fix):**
+1. Make step 3 part of every full or partial run that loads the ledger. The member scripts must not be the only door. Either call the runner's step 3 (`yearend`, `getworkingdate`) before or after the member steps, or add the two tables to `migrate-all-members.js`.
+2. Load the rows exactly as 34.4 says: all legacy rows including the open day and the repeated 24-Sep-2021 row, **delete the 12 test days first**, plus the 8 legacy `yearend` rows with `closed_at` empty (Q59). The runner check `postWorkingDate` already requires exactly one open day later than the last legacy ledger date; keep it.
+3. After the load add a check that fails the run if any ledger date inside the legacy period (01-Nov-2019 onward) has no `getworkingdate` row, other than the reported exceptions. Today the only known exception is 31-Mar-2019 (before the period).
+4. Order matters for the working database: the load replaces the 12 test days, so the open day moves from 25-Aug-2026 back to 14-Nov-2026. Postgres ledger rows dated after the open day (61 test rows, up to 2030) would then lie in the future of the working date. They are test rows (not legacy); remove them with the other test data in the reset, or accept that the next Day-End runs will walk through those dates one by one.
+5. Verification query for the report: `select count(*), count(*) filter (where dayend_flag='Y') from getworkingdate` must equal the legacy dump's counts; no `getworkingdate` row dated 13 to 25 Aug 2026 may carry test voucher counts (compare with legacy).
+
+**Open for the owner (app side, not a migration item):** should the app treat a missing day *before the first open working date* as closed, so protection does not depend on every historic row being loaded? Today the code deliberately treats it as open (so migrated history is not blocked). This is tracked in ES-699 together with ES-458 and ES-625. Register entry B38.
 
 ### Diagram: getworkingdate (decisions up to 2026-11-11)
 ```mermaid

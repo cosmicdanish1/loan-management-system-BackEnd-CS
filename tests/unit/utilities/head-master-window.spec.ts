@@ -35,7 +35,7 @@ const build = (o: Opts = {}) => {
       for (let i = 0; i < 50 && cur && heads[cur]; i++) { if (cur === params?.[1]) return [{ 1: 1 }]; cur = heads[cur]!.parent; }
       return [];
     }
-    if (sql.includes('SELECT code FROM headmaster WHERE code = $1')) return heads[code] ? [{ code }] : [];
+    if (sql.includes('SELECT code FROM headmaster WHERE code = $1') || sql.includes('SELECT * FROM headmaster WHERE code = $1')) return heads[code] ? [{ code }] : []; // ES-755: the row is read whole for the audit
     if (sql.includes('COUNT(*)::int AS cnt FROM headmaster WHERE parent_code')) return [{ cnt: o.children ?? Object.values(heads).filter(h => h.parent === code).length }];
     if (sql.includes('COUNT(*)::int AS cnt FROM ledger')) return [{ cnt: o.ledgerRows ?? 0 }];
     if (sql.includes('COUNT(*)::int AS cnt FROM transactions')) return [{ cnt: o.voucherLines ?? 0 }];
@@ -85,6 +85,21 @@ describe('saveHeadMaster', () => {
     const { svc, calls } = build();
     await svc.saveHeadMaster(good({ code: 'L1006', parentCode: 'L1005', isNew: false, headName: 'RENAMED' }));
     expect(write(calls, 'UPDATE')).toHaveLength(1);
+  });
+
+  it('ES-755: writes a HEAD_ADD / HEAD_UPDATE audit row with who changed it, in the same transaction', async () => {
+    const a = build();
+    await a.svc.saveHeadMaster(good(), 'AdminDanish');
+    const add = a.calls.filter(c => c.sql.includes('INSERT INTO head_change_audit'));
+    expect(add).toHaveLength(1);
+    expect(add[0]!.params![0]).toBe('HEAD_ADD');
+    expect(add[0]!.params![3]).toBe('AdminDanish');
+    const b = build();
+    await b.svc.saveHeadMaster(good({ code: 'L1006', isNew: false, headName: 'RENAMED' }), 'AdminDanish');
+    const upd = b.calls.filter(c => c.sql.includes('INSERT INTO head_change_audit'));
+    expect(upd).toHaveLength(1);
+    expect(upd[0]!.params![0]).toBe('HEAD_UPDATE');
+    expect(upd[0]!.params![4]).not.toBeNull(); // old row kept
   });
 
   it.each([

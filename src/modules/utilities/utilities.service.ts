@@ -10,6 +10,7 @@ import { HEAD_BALANCES_SELECT } from './head-balances.sql';
 import { generateVoucherNo } from '../shared/utils/voucher-utils';
 import { parseBusinessDate } from '../shared/utils/date-utils';
 import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
+import { ensureChangeAuditTable, writeChangeAudit } from '../shared/utils/change-audit';
 import { DIVIDEND_RATE_KEYS, dividendRateRulesFrom, validateDividendRateRuleSettings } from '../dividend/dividend-rate-rules';
 import { MEMBER_RULE_KEYS, MEMBER_RULE_DEFAULTS } from '../member/member-rules';
 
@@ -1781,12 +1782,14 @@ export class UtilitiesService {
    * Balance Sheet no longer depend on it (they compute live); it is kept for anything that still reads
    * the stored table. Restored after commit 2cfd3e7 dropped it while the frontend kept calling it.
    */
-  async rebuildBalancesheet(): Promise<{ success: boolean; message: string; leafCount: number }> {
+  async rebuildBalancesheet(changedBy: string = 'system'): Promise<{ success: boolean; message: string; leafCount: number }> {
+    await ensureChangeAuditTable(this.dataSource); // ES-755
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
     try {
       this.logger.log('[BuildTree] Rebuilding balancesheet from ledger...');
+      const rowsBefore = Number((await queryRunner.query(`SELECT COUNT(*)::int AS n FROM balancesheet`))[0]?.n ?? 0);
       await queryRunner.query(`DELETE FROM balancesheet`);
       // useStructuredResult exposes the inserted row count (.affected); a plain query() result is empty for INSERT.
       const result = await queryRunner.query(`
@@ -1797,8 +1800,9 @@ export class UtilitiesService {
                closingbalance, closingbal_db, closing_cr, maincd
         FROM (${HEAD_BALANCES_SELECT}) live
       `, undefined, true);
-      await queryRunner.commitTransaction();
       const leafCount = result.affected ?? 0;
+      await writeChangeAudit(queryRunner, { action: 'TREE_REBUILD', changedBy, oldValue: { rows: rowsBefore }, newValue: { rows: leafCount }, note: 'Build Tree: balancesheet rebuilt from the ledger' }); // ES-755
+      await queryRunner.commitTransaction();
       this.logger.log(`[BuildTree] Rebuilt ${leafCount} head balances from ledger`);
       return { success: true, message: `Balance sheet rebuilt from ledger. ${leafCount} accounts updated.`, leafCount };
     } catch (error) {
@@ -1810,7 +1814,8 @@ export class UtilitiesService {
     }
   }
 
-  async saveHeadMaster(data: any): Promise<{ success: boolean; message: string }> {
+  async saveHeadMaster(data: any, changedBy: string = 'system'): Promise<{ success: boolean; message: string }> {
+    await ensureChangeAuditTable(this.dataSource); // ES-755
     // Input checks (ES-358): headmaster.code is varchar(5), name varchar(100). Bad input is a 400, not a 500 from the INSERT,
     // and an empty code must never be stored.
     const text = (v: any) => (v === undefined || v === null ? '' : String(v).trim());
@@ -1877,9 +1882,9 @@ export class UtilitiesService {
     await queryRunner.startTransaction();
 
     try {
-      // Check if code already exists
+      // Check if code already exists (ES-755: the whole row, to keep the old values in the audit)
       const existing = await queryRunner.query(
-        `SELECT code FROM headmaster WHERE code = $1`, [data.code]
+        `SELECT * FROM headmaster WHERE code = $1 FOR UPDATE`, [data.code]
       );
 
       if (existing && existing.length > 0) {
@@ -1892,6 +1897,8 @@ export class UtilitiesService {
            data.interest || 'N', data.hposition || null, data.pflag || 'L',
            data.opBal || 0, data.code]
         );
+        const after = (await queryRunner.query(`SELECT * FROM headmaster WHERE code = $1`, [data.code]))[0];
+        await writeChangeAudit(queryRunner, { action: 'HEAD_UPDATE', changedBy, headCode: data.code, oldValue: existing[0], newValue: after }); // ES-755
       } else {
         // Insert
         await queryRunner.query(
@@ -1901,6 +1908,8 @@ export class UtilitiesService {
            data.interest || 'N', data.hposition || null, data.pflag || 'L',
            data.opBal || 0]
         );
+        const created = (await queryRunner.query(`SELECT * FROM headmaster WHERE code = $1`, [data.code]))[0];
+        await writeChangeAudit(queryRunner, { action: 'HEAD_ADD', changedBy, headCode: data.code, newValue: created }); // ES-755
       }
 
       await queryRunner.commitTransaction();
@@ -2627,7 +2636,8 @@ export class UtilitiesService {
     return Number(res[0]?.balance || 0);
   }
 
-  async deleteHeadMaster(code: string): Promise<{ success: boolean; message: string }> {
+  async deleteHeadMaster(code: string, changedBy: string = 'system'): Promise<{ success: boolean; message: string }> {
+    await ensureChangeAuditTable(this.dataSource); // ES-755
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -2661,8 +2671,10 @@ export class UtilitiesService {
       if (['CINH', 'RLN', 'ALN', 'SHR', 'CD', 'MD', 'MD1'].includes(String(kind[0]?.headtype || '').trim())) {
         throw new ConflictException(`${code} is a system head (${String(kind[0].headtype).trim()}) that the application uses, so it cannot be deleted.`);
       }
+      const deletedHead = (await queryRunner.query(`SELECT * FROM headmaster WHERE code = $1`, [code]))[0];
       await queryRunner.query(`DELETE FROM headmaster   WHERE code      = $1`, [code]);
       await queryRunner.query(`DELETE FROM balancesheet WHERE head_code = $1`, [code]);
+      await writeChangeAudit(queryRunner, { action: 'HEAD_DELETE', changedBy, headCode: code, oldValue: deletedHead }); // ES-755
       await queryRunner.commitTransaction();
       this.logger.log(`[DeleteHead] Deleted head ${code}`);
       return { success: true, message: `${code} deleted successfully.` };
@@ -2723,7 +2735,9 @@ export class UtilitiesService {
   async saveHeadOpeningBalances(
     yearcode: number,
     balances: Array<{ headCode: string; closingBal: number }>,
+    changedBy: string = 'system',
   ): Promise<{ success: boolean; message: string }> {
+    await ensureChangeAuditTable(this.dataSource); // ES-755
     // ES-640: input checks first (400), before anything is touched. An empty list would wipe the year, so it is refused.
     if (!Array.isArray(balances) || balances.length === 0) throw new BadRequestException('Send at least one head balance.');
     if (balances.length > 2000) throw new BadRequestException('Too many head balances in one save (the most is 2000).');
@@ -2759,6 +2773,12 @@ export class UtilitiesService {
         throw new BadRequestException(`Unknown head code${unknown.length > 1 ? 's' : ''}: ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ' ...' : ''}.`);
       }
 
+      // ES-755: keep what changes (old and new balance per head), not the whole year
+      const oldRows = await queryRunner.query(`SELECT TRIM(head_code) AS code, closing_bal::float AS bal FROM yearend_head WHERE yearcode = $1`, [year.yearcode]);
+      const oldByCode = new Map<string, number>(oldRows.map((r: any) => [String(r.code), Number(r.bal)]));
+      const changedHeads = codes
+        .map((code, i) => ({ code, old: oldByCode.has(code) ? oldByCode.get(code)! : null, new: amounts[i] }))
+        .filter((x) => x.old === null || Math.abs(x.old - x.new) > 0.004);
       await queryRunner.query(
         `DELETE FROM yearend_head WHERE yearcode = $1 AND head_code IN (SELECT code FROM headmaster)`,
         [year.yearcode],
@@ -2770,6 +2790,7 @@ export class UtilitiesService {
            JOIN headmaster hm ON hm.code = v.code`,
         [year.yearcode, codes, amounts],
       );
+      await writeChangeAudit(queryRunner, { action: 'OPENING_SAVE', changedBy, yearcode: year.yearcode, oldValue: { heads: oldRows.length }, newValue: { heads: codes.length, changed: changedHeads.length, changes: changedHeads.slice(0, 500) }, note: changedHeads.length > 500 ? `only the first 500 of ${changedHeads.length} changes are listed` : undefined }); // ES-755
       await queryRunner.commitTransaction();
       this.logger.log(`[HeadOpenBal] Saved ${codes.length} balances for year ${year.yearcode}`);
       return { success: true, message: `Saved ${codes.length} head balances for year ${year.yearcode}.` };
@@ -2782,7 +2803,8 @@ export class UtilitiesService {
     }
   }
 
-  async applyYearOpeningBalances(yearcode: number): Promise<{ success: boolean; message: string; updated: number }> {
+  async applyYearOpeningBalances(yearcode: number, changedBy: string = 'system'): Promise<{ success: boolean; message: string; updated: number }> {
+    await ensureChangeAuditTable(this.dataSource); // ES-755
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -2794,6 +2816,12 @@ export class UtilitiesService {
       if (year.closed) throw new ConflictException(`Financial year ${year.yearcode} is closed, so its balances cannot be applied.`);
       const saved = await queryRunner.query(`SELECT COUNT(*)::int AS n FROM yearend_head WHERE yearcode = $1`, [year.yearcode]);
       if (!saved[0] || saved[0].n === 0) throw new BadRequestException(`No opening balances are saved for financial year ${year.yearcode}. Save them first.`);
+      // ES-755: the heads whose opening balance is about to change, with the old and the new value
+      const willChange = await queryRunner.query(`
+        SELECT hm.code, hm.op_bal::float AS old, yh.closing_bal::float AS new
+          FROM headmaster hm
+          JOIN (SELECT DISTINCT ON (head_code) head_code, closing_bal FROM yearend_head WHERE yearcode = $1 AND head_code IN (SELECT code FROM headmaster) ORDER BY head_code) yh ON yh.head_code = hm.code
+         WHERE hm.op_bal IS DISTINCT FROM yh.closing_bal ORDER BY hm.code`, [yearcode]);
       // queryRunner.query() only returns raw.rows by default, which is empty for an UPDATE with no
       // RETURNING clause; pass useStructuredResult:true to read the affected row count instead.
       const result = await queryRunner.query(`
@@ -2807,8 +2835,9 @@ export class UtilitiesService {
         ) yh
         WHERE hm.code = yh.head_code
       `, [yearcode], true);
-      await queryRunner.commitTransaction();
       const updated = result.affected ?? 0;
+      await writeChangeAudit(queryRunner, { action: 'OPENING_APPLY', changedBy, yearcode: year.yearcode, newValue: { applied: updated, changed: willChange.length, changes: willChange.slice(0, 500) }, note: willChange.length > 500 ? `only the first 500 of ${willChange.length} changes are listed` : undefined }); // ES-755
+      await queryRunner.commitTransaction();
       this.logger.log(`[HeadOpenBal] Applied year ${yearcode} → ${updated} accounts updated`);
       return { success: true, message: `Applied year ${yearcode} balances to ${updated} account heads.`, updated };
     } catch (error) {

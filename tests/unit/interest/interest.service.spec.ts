@@ -178,6 +178,31 @@ describe('interest/InterestService.previewInterestCalculation (ES-510)', () => {
   });
 });
 
+describe('interest/InterestService ES-754', () => {
+  it('a member whose preview calculation fails is listed in failedMembers, not silently dropped', async () => {
+    const t = mk({ calc: (m: any) => { if (m.mbno === '2') throw new Error('no balance row'); return { memberNumber: m.mbno, memberName: m.fullName, accountNumber: m.mbno, openingBalance: 1000, totalDebit: 0, totalCredit: 0, averageBalance: 1000, interestAmount: 50, closingBalance: 1050, days: 30 }; } });
+    const r: any = await t.svc.previewInterestCalculation(dto({ accountType: 'FD' }));
+    expect(r.totalMembers).toBe(1);
+    expect(r.failedMembers).toEqual([{ memberNumber: '2', memberName: 'B', error: 'no balance row' }]);
+  });
+  it('a preview with no failures has no failedMembers field', async () => {
+    const t = mk();
+    const r: any = await t.svc.previewInterestCalculation(dto({ accountType: 'FD' }));
+    expect(r.failedMembers).toBeUndefined();
+  });
+  it('start-up creates the two unique indexes on interestmaster, and only warns when old duplicates block one', async () => {
+    const t = mk();
+    const q = jest.fn(async (sql: string) => { if (/ux_interestmaster_type_period/.test(sql)) throw new Error('could not create unique index'); return []; });
+    (t.anySvc as any).dataSource.query = q;
+    const warn = jest.spyOn((t.anySvc as any).logger, 'warn').mockImplementation(() => undefined);
+    await t.anySvc.onModuleInit();
+    const sqls = q.mock.calls.map((c: any) => String(c[0]));
+    expect(sqls.some((x) => x.includes('CREATE UNIQUE INDEX IF NOT EXISTS ux_interestmaster_id ON interestmaster (id)'))).toBe(true);
+    expect(sqls.some((x) => x.includes('ux_interestmaster_type_period ON interestmaster (inttype, frdt, todt)'))).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('ux_interestmaster_type_period skipped'));
+  });
+});
+
 describe('interest/InterestService: Saving Bank switch', () => {
   it('an SB run is refused with a clear message while SB is switched off', async () => {
     process.env.SB_ENABLED = 'false';

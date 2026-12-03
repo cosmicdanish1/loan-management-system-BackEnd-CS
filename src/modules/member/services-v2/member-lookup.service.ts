@@ -84,6 +84,41 @@ export class MemberLookupService {
     }
 
     /**
+     * Quick Search (ES-741): find loan cases, savings and recurring-deposit accounts by their number.
+     * Read-only. Digits only; fixed-deposit accounts are left out on purpose (Fixed Deposit is on hold).
+     * A loan case is matched by number prefix, a member number matches only exactly.
+     */
+    async quickAccounts(q: string): Promise<Array<{ kind: 'loan' | 'sb' | 'rd'; accountNo: string; memberNo: string; memberName: string; balance: number; status: string; extra: string }>> {
+        const digits = String(q ?? '').replace(/\D/g, '').slice(0, 18);
+        if (digits.length < 3) return [];
+        const name = `REGEXP_REPLACE(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g')`;
+        const prefix = `${digits}%`;
+
+        const [loans, sbs, rds] = await Promise.all([
+            this.dataSource.query(
+                `SELECT l.loancaseno::text AS no, l.mbno::text AS mbno, ${name} AS name, COALESCE(l.balance, 0) AS balance,
+                        l.loantype::text AS loantype, COALESCE(l.loan_amt, 0) AS amt
+                   FROM loan_master l LEFT JOIN member_master m ON m.mbno = l.mbno
+                  WHERE l.loancaseno::text LIKE $1 OR l.mbno::text = $2
+                  ORDER BY (COALESCE(l.balance, 0) <> 0) DESC, l.loancaseno DESC LIMIT 5`, [prefix, digits]),
+            this.dataSource.query(
+                `SELECT s.acc_no::text AS no, s.mbno::text AS mbno, ${name} AS name, COALESCE(s.balance, 0) AS balance, COALESCE(s.status, '') AS status
+                   FROM sbmaster s LEFT JOIN member_master m ON m.mbno::text = s.mbno::text
+                  WHERE s.acc_no::text LIKE $1 OR s.mbno::text = $2 ORDER BY s.acc_no LIMIT 5`, [prefix, digits]),
+            this.dataSource.query(
+                `SELECT f.account_number::text AS no, f.mbno::text AS mbno, ${name} AS name, COALESCE(f.fdamount, 0) AS balance, COALESCE(f.status, '') AS status
+                   FROM fdmaster f LEFT JOIN member_master m ON m.mbno = f.mbno
+                  WHERE f.fdrdflag = 'R' AND (f.account_number::text LIKE $1 OR f.mbno::text = $2) ORDER BY f.account_number LIMIT 5`, [prefix, digits]),
+        ]);
+
+        const out: Array<{ kind: 'loan' | 'sb' | 'rd'; accountNo: string; memberNo: string; memberName: string; balance: number; status: string; extra: string }> = [];
+        for (const r of loans) out.push({ kind: 'loan', accountNo: r.no, memberNo: r.mbno, memberName: r.name ?? '', balance: Number(r.balance), status: Number(r.balance) === 0 ? 'Closed' : 'Running', extra: `Type ${r.loantype} · Sanctioned ${Number(r.amt)}` });
+        for (const r of sbs) out.push({ kind: 'sb', accountNo: r.no, memberNo: r.mbno, memberName: r.name ?? '', balance: Number(r.balance), status: r.status, extra: '' });
+        for (const r of rds) out.push({ kind: 'rd', accountNo: r.no, memberNo: r.mbno, memberName: r.name ?? '', balance: Number(r.balance), status: r.status, extra: '' });
+        return out;
+    }
+
+    /**
      * Get member details by member number
      */
     async getMemberDetailsByNumber(memberNo: string) {

@@ -149,6 +149,9 @@ export class InterestRunSummaryDto {
 
   @ApiProperty({ description: 'Individual member calculations', type: [InterestCalculationResultDto] })
   memberCalculations: InterestCalculationResultDto[];
+
+  @ApiProperty({ description: 'Preview only (ES-754): members whose calculation failed, left out of the totals. Absent when none failed.', required: false })
+  failedMembers?: Array<{ memberNumber: string; memberName: string; error: string }>;
 }
 
 export class InterestHistoryDto {

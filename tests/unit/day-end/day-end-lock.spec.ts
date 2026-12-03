@@ -83,7 +83,7 @@ describe('DayEndService.initiateDayEnd under a lock (ES-429)', () => {
   });
 
   it('even with forceReprocess, a second simultaneous request cannot start a second run', async () => {
-    const { svc, table } = world({ completedFor: '2024-01-15' });
+    const { svc, table } = world();
     const results = await Promise.allSettled([
       svc.initiateDayEnd({ processDate: '2024-01-15', forceReprocess: true } as any, 1),
       svc.initiateDayEnd({ processDate: '2024-01-15', forceReprocess: true } as any, 2),
@@ -103,8 +103,10 @@ describe('DayEndService.initiateDayEnd under a lock (ES-429)', () => {
     const { svc, log, ds } = world({ completedFor: '2024-01-15' });
     await expect(svc.initiateDayEnd({ processDate: '2024-01-15' } as any, 1)).rejects.toThrow(/already completed/);
     expect(log).toEqual(['begin', 'lock', 'rollback']);
-    // forcing it works right after: the lock was not left behind
-    await expect(svc.initiateDayEnd({ processDate: '2024-01-15', forceReprocess: true } as any, 1)).resolves.toBeDefined();
+    // ES-753: forceReprocess no longer gets past a completed day. The next request is refused the same way (it would hang
+    // if the lock had been left behind) and its own transaction is rolled back too.
+    await expect(svc.initiateDayEnd({ processDate: '2024-01-15', forceReprocess: true } as any, 1)).rejects.toThrow(/already completed/);
+    expect(log).toEqual(['begin', 'lock', 'rollback', 'begin', 'lock', 'rollback']);
     expect(ds.createQueryRunner).toHaveBeenCalledTimes(2);
   });
 

@@ -89,6 +89,13 @@ export class MemberV2Controller {
     }
 
     // ES-738: Quick Search (Ctrl+Space). Logged-in users only, a few rows, never the bulk list.
+    /** Quick Search: loan cases, savings and RD accounts by number (read-only, login required). */
+    @Get('quick-accounts')
+    @UseGuards(JwtAuthGuard)
+    async quickAccounts(@Query('q') q?: string) {
+        return this.memberLookupService.quickAccounts(String(q ?? ''));
+    }
+
     @Get('quick-search')
     @UseGuards(JwtAuthGuard)
     @ApiOperation({ summary: 'Quick Search: a few members by number or name (login required)' })

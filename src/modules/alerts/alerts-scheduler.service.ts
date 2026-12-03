@@ -4,6 +4,9 @@ import { DataSource } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AlertService, DigestStats, esc } from './alert.service';
+import { card, explainError } from './alert-format';
+
+const hhmm = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 import { AlertSettingsService } from './alert-settings.service';
 
 interface AlertState {
@@ -114,7 +117,12 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
             this.dbFailures++;
             if (this.dbFailures === 2 && !this.dbDownSince) {
                 this.dbDownSince = new Date();
-                if (this.settings.isEnabled('system.db')) this.alerts.send('system.db', 'errors', `🚨 <b>Database not reachable</b>\nThe backend cannot talk to PostgreSQL. Users will see errors until it is back.\n<i>${esc(String(e.message).slice(0, 150))}</i>`);
+                if (this.settings.isEnabled('system.db')) this.alerts.send('system.db', 'errors', card({
+                    icon: '🚨', title: 'Database not reachable', context: hhmm(),
+                    fields: [{ label: 'Error code', value: (e as any)?.code || (e as any)?.name, code: true }],
+                    technical: String(e.message),
+                    plain: explainError({ code: (e as any)?.code, message: String(e.message) }) + ' Until it is back, users will see errors on every screen.',
+                }));
             }
         }
     }

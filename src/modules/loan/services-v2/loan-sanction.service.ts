@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, Optional } from '@nestjs/common';
 import { SystemConfigService } from '../../admin/services/system-config.service';
 import { MAX_OVERRIDE_PERCENT, RateDefaults, resolveLoanRateDefaults } from './loan-rate-defaults.util';
 import { DataSource } from 'typeorm';
@@ -302,6 +302,15 @@ export class LoanSanctionService {
             if (!pending || pending.length === 0) throw new Error('Loan case not found');
             if (pending[0].flg_paid === 'Y' || pending[0].disbursed === true) {
                 throw new BadRequestException(`Loan case ${caseNo} is already paid out (loan created) and cannot be sanctioned again.`);
+            }
+            // ES-757: once a disbursement voucher is waiting for this case, the sanction is fixed; changing it would make the
+            // loan differ from the money on the voucher. Reject (delete) the voucher first.
+            const pendingVoucher = await this.dataSource.query(
+                `SELECT "voucherNumber" FROM vouchers WHERE remarks LIKE $1 AND status = 'PENDING' LIMIT 1`,
+                [`LOAN_CASE:${String(pending[0].loancaseno)}|%`],
+            );
+            if (pendingVoucher.length > 0) {
+                throw new ConflictException(`Loan case ${caseNo} already has a pending voucher (${pendingVoucher[0].voucherNumber}). Reject it before changing the sanction.`);
             }
             const applied = Number(pending[0].applied_amt);
             if (Number.isFinite(applied) && sanctioned > applied) {

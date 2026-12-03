@@ -184,32 +184,28 @@ describe('DayEndService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should allow reprocessing when forceReprocess is true', async () => {
-      const initiateDayEndDto = {
-        processDate: '2024-01-15',
-        forceReprocess: true,
-      };
+    it('ES-753: forceReprocess no longer lets a COMPLETED day run again', async () => {
+      mockRepository.findOne.mockResolvedValue({ id: 1, status: DayEndStatus.COMPLETED });
 
-      const mockProcess = {
-        id: 1,
-        processDate: new Date('2024-01-15'),
-        status: DayEndStatus.IN_PROGRESS,
-        startedAt: new Date(),
-        processSteps: [],
-        getDuration: () => 0,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
+      await expect(
+        service.initiateDayEnd({ processDate: '2024-01-15', forceReprocess: true }, 1),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockRepository.create).not.toHaveBeenCalled();
+    });
 
-      mockRepository.findOne.mockResolvedValue(null); // No ongoing process
-      mockRepository.create.mockReturnValue(mockProcess);
-      mockRepository.save.mockResolvedValue(mockProcess);
+    it('ES-753: with no pending working date, a client date that is already closed is refused', async () => {
+      mockDataSource.query.mockReset();
+      mockDataSource.query.mockResolvedValueOnce([]); // no pending working date
+      mockQueryRunner.query.mockReset();
+      mockQueryRunner.query
+        .mockResolvedValueOnce([]) // advisory lock
+        .mockResolvedValueOnce([{ '?column?': 1 }]); // the date is already flagged Y in getworkingdate
+      mockRepository.findOne.mockResolvedValue(null);
 
-      jest.spyOn(service as any, 'executeDayEndProcess').mockResolvedValue(undefined);
-
-      const result = await service.initiateDayEnd(initiateDayEndDto, 1);
-
-      expect(result.status).toBe(DayEndStatus.IN_PROGRESS);
+      await expect(
+        service.initiateDayEnd({ processDate: '2024-01-15', forceReprocess: true }, 1),
+      ).rejects.toThrow(/already closed/);
+      expect(mockRepository.create).not.toHaveBeenCalled();
     });
   });
 
@@ -412,26 +408,34 @@ describe('DayEndService', () => {
     });
 
     describe('validateData', () => {
-      it('should validate loan data (deposit/FD validation removed — no member-facing FD product exists)', async () => {
+      it('ES-753: reads the real tables (loan_master and the ledger), not the empty loan_accounts table', async () => {
         const processDate = new Date('2024-01-15');
+        mockQueryRunner.query.mockReset();
+        mockQueryRunner.query
+          .mockResolvedValueOnce([{ case_no: '101', mbno: '610000001', balance: -1000 }]) // negative loans (sample)
+          .mockResolvedValueOnce([{ n: 1 }]) // negative loans (count)
+          .mockResolvedValueOnce([{ n: 3 }]) // all loans
+          .mockResolvedValueOnce([{ voucher: 'J1', dr: 100, cr: 90 }]) // unbalanced vouchers of the day
+          .mockResolvedValueOnce([{ n: 4 }]); // vouchers on the day
 
-        const mockLoans = [
-          { accountNumber: 'LOAN001', outstandingBalance: 100000 },
-          { accountNumber: 'LOAN002', outstandingBalance: -1000 }, // Invalid
-        ];
+        const result = await (service as any).validateData(processDate, mockQueryRunner);
 
-        mockQueryRunner.manager.find.mockResolvedValueOnce(mockLoans);
+        expect(mockQueryRunner.manager.find).not.toHaveBeenCalled();
+        expect(result.totalChecks).toBe(7); // 3 loans + 4 vouchers
+        expect(result.passedChecks).toBe(5);
+        expect(result.failedChecks).toBe(2);
+        expect(result.warnings).toHaveLength(2);
+        expect(result.warnings[0]).toContain('negative balance');
+        expect(result.warnings[1]).toContain('Voucher J1 does not balance');
+      });
 
-        const result = await (service as any).validateData(
-          processDate,
-          mockQueryRunner,
-        );
-
-        expect(result.totalChecks).toBe(2);
-        expect(result.passedChecks).toBe(1);
-        expect(result.failedChecks).toBe(1);
-        expect(result.warnings).toHaveLength(1);
-        expect(result.warnings[0]).toContain('negative outstanding balance');
+      it('ES-753: nothing to check means zero checks and no warnings', async () => {
+        mockQueryRunner.query.mockReset();
+        mockQueryRunner.query
+          .mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 0 }]).mockResolvedValueOnce([{ n: 0 }])
+          .mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 0 }]);
+        const result = await (service as any).validateData(new Date('2024-01-15'), mockQueryRunner);
+        expect(result).toEqual({ totalChecks: 0, passedChecks: 0, failedChecks: 0, warnings: [] });
       });
     });
   });

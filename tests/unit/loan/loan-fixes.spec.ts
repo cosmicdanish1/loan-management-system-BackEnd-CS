@@ -27,7 +27,7 @@ describe('loan month-end snapshot input (ES-370)', () => {
 });
 
 describe('loan sanction rules (ES-318)', () => {
-  const mk = (pending: any) => { const ds: any = { query: jest.fn(async (sql: string) => (/UPDATE loan_pending/.test(sql) ? [pending] : [pending])) }; return { svc: new LoanSanctionService(ds, { isReagreementCase: jest.fn().mockResolvedValue(false) } as any), ds }; };
+  const mk = (pending: any) => { const ds: any = { query: jest.fn(async (sql: string) => (/FROM vouchers/.test(sql) ? [] : /UPDATE loan_pending/.test(sql) ? [pending] : [pending])) }; return { svc: new LoanSanctionService(ds, { isReagreementCase: jest.fn().mockResolvedValue(false) } as any), ds }; };
   const ok = { loancaseno: 7, mbno: '5', applied_amt: 100000, flg_paid: 'N', disbursed: false };
   const sd = (o: any = {}) => ({ sanctionedAmount: 100000, sanctionDate: '2026-03-15', noOfInstallments: 60, ...o });
   it('sanctioning exactly the applied amount, or less, works', async () => {
@@ -73,9 +73,18 @@ describe('month-end report endpoints refuse invalid months and years (ES-370)', 
   });
 });
 
+describe('sanction with a pending voucher (ES-757)', () => {
+  it('is refused with 409 and nothing is written', async () => {
+    const ds: any = { query: jest.fn(async (sql: string) => (/FROM vouchers/.test(sql) ? [{ voucherNumber: 'VCH9' }] : [{ loancaseno: 7, mbno: '5', applied_amt: 100000, flg_paid: 'N', disbursed: false }])) };
+    const svc = new LoanSanctionService(ds, { isReagreementCase: jest.fn().mockResolvedValue(false) } as any);
+    await expect(svc.updateLoanSanction('7', { sanctionedAmount: 5000, sanctionDate: '2026-03-15', noOfInstallments: 12 })).rejects.toThrow("pending voucher (VCH9)");
+    expect(ds.query.mock.calls.some((c: any[]) => /UPDATE loan_pending/.test(c[0]))).toBe(false);
+  });
+});
+
 describe('sanction against the Business Rules card limits (ES-318)', () => {
   const mk = (card: any, type = 'RLN') => {
-    const ds: any = { query: jest.fn(async (sql: string) => (/FROM busrules/.test(sql) ? (card instanceof Error ? (() => { throw card; })() : card ? [card] : []) : [{ loancaseno: 7, mbno: '5', loantype: type, applied_amt: 1_000_000, flg_paid: 'N', disbursed: false }])) };
+    const ds: any = { query: jest.fn(async (sql: string) => (/FROM vouchers/.test(sql) ? [] : /FROM busrules/.test(sql) ? (card instanceof Error ? (() => { throw card; })() : card ? [card] : []) : [{ loancaseno: 7, mbno: '5', loantype: type, applied_amt: 1_000_000, flg_paid: 'N', disbursed: false }])) };
     return { svc: new LoanSanctionService(ds, { isReagreementCase: jest.fn().mockResolvedValue(false) } as any), ds };
   };
   const sd = (o: any = {}) => ({ sanctionedAmount: 400000, sanctionDate: '2026-03-15', noOfInstallments: 60, ...o });

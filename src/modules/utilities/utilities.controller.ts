@@ -428,8 +428,8 @@ export class UtilitiesController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Add or update an account head in headmaster' })
-  async saveHeadMaster(@Body() body: any) {
-    const result = await this.utilitiesService.saveHeadMaster(body);
+  async saveHeadMaster(@Body() body: any, @Req() req: any) {
+    const result = await this.utilitiesService.saveHeadMaster(body, req?.user?.susername || req?.user?.username || 'system'); // ES-755: who changed it
     return result;
   }
 
@@ -438,8 +438,8 @@ export class UtilitiesController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Build Tree: refresh the stored head balances (balancesheet) from the ledger' })
-  async rebuildBalancesheet() {
-    return this.utilitiesService.rebuildBalancesheet();
+  async rebuildBalancesheet(@Req() req: any) {
+    return this.utilitiesService.rebuildBalancesheet(req?.user?.susername || req?.user?.username || 'system'); // ES-755
   }
 
   // ── ES-54: routes removed by commit 2cfd3e7 but still called by the app; restored from 2cfd3e7^ ──
@@ -476,8 +476,8 @@ export class UtilitiesController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Delete an account head (blocked if it has children or ledger postings)' })
-  async deleteHeadMaster(@Param('code') code: string) {
-    return await this.utilitiesService.deleteHeadMaster(code);
+  async deleteHeadMaster(@Param('code') code: string, @Req() req: any) {
+    return await this.utilitiesService.deleteHeadMaster(code, req?.user?.susername || req?.user?.username || 'system'); // ES-755
   }
 
   @Get('financial-years')
@@ -501,8 +501,8 @@ export class UtilitiesController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Apply year opening balances to headmaster.op_bal' })
-  async applyYearOpeningBalances(@Param('yearcode') yearcode: string) {
-    return await this.utilitiesService.applyYearOpeningBalances(parseInt(yearcode, 10));
+  async applyYearOpeningBalances(@Param('yearcode') yearcode: string, @Req() req: any) {
+    return await this.utilitiesService.applyYearOpeningBalances(parseInt(yearcode, 10), req?.user?.susername || req?.user?.username || 'system'); // ES-755
   }
 
   @RequireMenuAction('HEAD_OPEN_BAL') // ES-464
@@ -510,12 +510,12 @@ export class UtilitiesController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Save head opening balances for a financial year' })
-  async saveHeadOpeningBalances(@Body() body: { yearcode: number; balances: Array<{ headCode: string; closingBal: number }> }) {
+  async saveHeadOpeningBalances(@Body() body: { yearcode: number; balances: Array<{ headCode: string; closingBal: number }> }, @Req() req: any) {
     // A missing balances array crashed with 500 "balances is not iterable".
     if (!body?.yearcode || !Array.isArray(body?.balances)) {
       throw new BadRequestException('yearcode and a balances array are required');
     }
-    return await this.utilitiesService.saveHeadOpeningBalances(Number(body.yearcode), body.balances);
+    return await this.utilitiesService.saveHeadOpeningBalances(Number(body.yearcode), body.balances, req?.user?.susername || req?.user?.username || 'system'); // ES-755
   }
 
   @Get('deposit-loan-slabs')  @UseGuards(JwtAuthGuard)

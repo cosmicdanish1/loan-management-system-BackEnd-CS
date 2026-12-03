@@ -856,6 +856,24 @@ export class PassTransactionService {
                         + `(oldClosureInterest ₹${oldClosureInterestTotal} + RD/Share shortfall ₹${shareRdDeductionTotal})`);
                 }
 
+                // ES-757 / ES-758: the loan created here takes its principal from the sanction, so the voucher's loan lines must
+                // add up to that same amount. A voucher with no loan line posted a loan with no ledger rows, and a sanction
+                // changed after the voucher was staged made the loan differ from the money posted. Refuse both; nothing is written.
+                {
+                    const skipCodes = new Set(deductions.map((d: any) => String(d.code ?? '').trim()).filter(Boolean));
+                    const loanLines = details.filter((d: any) => !skipCodes.has(String(d.code ?? '').trim())
+                        && String(d.trans_type ?? '').toUpperCase() !== 'R');
+                    if (loanLines.length === 0) {
+                        throw new BadRequestException(`Voucher ${voucherNo} has no loan line, so nothing would be posted for case ${loan.loancaseno}. Reject (delete) it and create it again.`);
+                    }
+                    const loanLinesTotal = round2(loanLines.reduce((s: number, d: any) => s + parseMoney(d.trans_amt), 0));
+                    if (Math.abs(loanLinesTotal - sanctionedAmt) > 0.005) {
+                        throw new BadRequestException(
+                            `Voucher ${voucherNo} pays ₹${loanLinesTotal} for loan case ${loan.loancaseno}, but the sanctioned amount is ₹${sanctionedAmt} `
+                            + `(the sanction was probably changed after the voucher was made). Reject (delete) the voucher and create it again.`);
+                    }
+                }
+
                 let netPaidOut = 0; // ES-630: cash / bank actually handed over, credited to the cash or bank head below
                 // Post Breakdown for Loan
                 // ES-513: the staged voucher also carries the Receipt lines of the share / RD shortfall (the Loan Payment

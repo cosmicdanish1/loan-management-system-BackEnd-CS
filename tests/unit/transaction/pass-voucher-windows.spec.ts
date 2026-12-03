@@ -40,7 +40,7 @@ const build = (opts: {
       return [];
     }),
   };
-  const dataSource: any = { createQueryRunner: jest.fn().mockReturnValue(qr) };
+  const dataSource: any = { createQueryRunner: jest.fn().mockReturnValue(qr), query: jest.fn().mockResolvedValue([]) };
   const service = new PassTransactionService(
     dataSource, { getConfigValue: jest.fn() } as any, {} as any, {} as any, {} as any, {} as any, {} as any,
   );

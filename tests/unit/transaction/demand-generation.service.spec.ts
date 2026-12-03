@@ -1,8 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { DemandGenerationService } from '../../../src/modules/transaction/services-v2/demand-generation.service';
 
 const build = (opts: {
-  count?: number;
+  existing?: string[]; // members that already have demand for the month (ES-759)
   members?: any[];
   loans?: any[];
   failOn?: string;
@@ -18,7 +18,7 @@ const build = (opts: {
       calls.push({ sql, params });
       if (opts.failOn && sql.includes(opts.failOn)) throw new Error('db down');
       if (sql.includes('LOCK TABLE')) return [];
-      if (sql.includes('COUNT(*)')) return [{ cnt: String(opts.count ?? 0) }];
+      if (sql.includes('DISTINCT CAST(mbno')) return (opts.existing ?? []).map((m) => ({ mbno: m }));
       if (sql.includes('FROM member_master')) return opts.members ?? [];
       if (sql.includes('FROM loan_master')) return opts.loans ?? [];
       if (sql.includes('MAX(dmnd_srno)')) return [{ next_serial: '5' }];
@@ -53,13 +53,24 @@ describe('DemandGenerationService validation', () => {
 });
 
 describe('DemandGenerationService generation', () => {
-  it('skips a period that already has demand, inside the transaction', async () => {
-    const { service, qr } = build({ count: 3 });
-
-    const result = await service.generateDemand(dto());
-
-    expect(result).toEqual({ success: true, message: 'Demand for APR 2026 already exists (3 records). Process skipped.' });
+  it('ES-759: refuses with 409 when every selected member already has the month, and writes nothing', async () => {
+    const { service, qr, calls } = build({ existing: ['1001'], members: [{ mbno: 1001, officeno: '1' }], loans: [{ mbno: '1001', total_emi: '450' }] });
+    await expect(service.generateDemand(dto())).rejects.toBeInstanceOf(ConflictException);
     expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(calls.filter((c) => c.sql.includes('INSERT INTO demand_master'))).toHaveLength(0);
+  });
+
+  it('ES-759: a month with one earlier (scoped) row still generates the other members', async () => {
+    const { service, calls } = build({
+      existing: ['1001'],
+      members: [{ mbno: 1001, officeno: '1' }, { mbno: 1002, officeno: '1' }],
+      loans: [{ mbno: '1001', total_emi: '450' }, { mbno: '1002', total_emi: '300' }],
+    });
+    const r: any = await service.generateDemand(dto());
+    const inserts = calls.filter((c) => c.sql.includes('INSERT INTO demand_master'));
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].params![2]).toBe('1002');
+    expect(r).toMatchObject({ success: true, generated: 1, alreadyExisted: 1 });
   });
 
   it('creates one demand per member with an active loan and skips members without one', async () => {

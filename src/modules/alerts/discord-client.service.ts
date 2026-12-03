@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { TelegramChannel } from './telegram-client.service';
+import { severityOf } from './alert-format';
 
 /** Same five channels as the Telegram topics; each can have its own Discord webhook. */
 const WEBHOOK_ENV: Record<TelegramChannel, string> = {
@@ -26,6 +27,7 @@ const WEBHOOK_URL = /^https:\/\/(?:discord|discordapp)\.com\/api\/webhooks\/\d+\
 /** The alert messages are written in Telegram's HTML subset; convert that to Discord markdown. */
 export function htmlToDiscord(html: string): string {
     return html
+        .replace(/<pre>([\s\S]*?)<\/pre>/g, (_m, body) => `\`\`\`\n${String(body).replace(/`/g, "'")}\n\`\`\``)
         .replace(/<\/?b>/g, '**')
         .replace(/<\/?i>/g, '*')
         .replace(/<\/?code>/g, '`')
@@ -89,7 +91,7 @@ export class DiscordClientService {
             embeds: [{
                 ...(title ? { title } : {}),
                 ...(description ? { description } : {}),
-                color: COLOUR[channel],
+                color: { red: 0xef4444, amber: 0xf59e0b, green: 0x22c55e }[severityOf(html) ?? 'none'] ?? COLOUR[channel],
                 footer: { text: `Espat Society · #${channel}` },
                 timestamp: new Date().toISOString(),
             }],

@@ -80,19 +80,28 @@ export class DayEndService {
       await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('day_end_processes'))`);
       const processRepo = queryRunner.manager.getRepository(DayEndProcess);
 
-      // Check if day-end already completed for this date
-      if (!initiateDayEndDto.forceReprocess) {
-        const existingProcess = await processRepo.findOne({
-          where: {
-            processDate,
-            status: DayEndStatus.COMPLETED,
-          },
-        });
+      // ES-753: a closed day is never processed again. forceReprocess used to skip this check, so a day that was
+      // already COMPLETED could be run a second time (and the date came from the client when no working date was
+      // pending). The flag is still accepted by the API but no longer changes anything.
+      const existingProcess = await processRepo.findOne({
+        where: {
+          processDate,
+          status: DayEndStatus.COMPLETED,
+        },
+      });
 
-        if (existingProcess) {
-          throw new BadRequestException(
-            `Day-end processing already completed for ${processDate.toDateString()}`,
-          );
+      if (existingProcess) {
+        throw new BadRequestException(
+          `Day-end processing already completed for ${processDate.toDateString()}`,
+        );
+      }
+      if (pendingDateResult.length === 0) {
+        // no pending working date: the date came from the client, so it must not be a day that is already closed
+        const closed = await queryRunner.query(
+          `SELECT 1 FROM getworkingdate WHERE working_date::date = $1::date AND dayend_flag = 'Y' LIMIT 1`, [processDate],
+        );
+        if (closed.length > 0) {
+          throw new BadRequestException(`${processDate.toDateString()} is already closed by Day-End.`);
         }
       }
 
@@ -644,20 +653,46 @@ export class DayEndService {
       warnings: [] as string[],
     };
 
-    const loans = await queryRunner.manager.find(LoanAccount, {
-      where: { status: 'ACTIVE' },
-    });
+    // ES-753: this step used to read the loan_accounts ORM table, which holds no rows in this system, so it ran zero
+    // checks and always "passed". It now reads the real tables. It only reports (it never stops Day-End).
+    // 1. loans whose stored balance is below zero
+    const negativeLoans = await queryRunner.query(
+      `SELECT loancaseno::text AS case_no, mbno::text AS mbno, balance::float AS balance
+         FROM loan_master WHERE balance < 0 ORDER BY balance LIMIT 20`,
+    );
+    const negativeCount = Number((await queryRunner.query(`SELECT COUNT(*)::int AS n FROM loan_master WHERE balance < 0`))[0]?.n ?? 0);
+    const totalLoans = Number((await queryRunner.query(`SELECT COUNT(*)::int AS n FROM loan_master`))[0]?.n ?? 0);
+    validationResults.totalChecks += totalLoans;
+    validationResults.passedChecks += totalLoans - negativeCount;
+    validationResults.failedChecks += negativeCount;
+    for (const loan of negativeLoans) {
+      validationResults.warnings.push(`Loan ${loan.case_no} (member ${loan.mbno}) has a negative balance of ${loan.balance}`);
+    }
+    if (negativeCount > negativeLoans.length) {
+      validationResults.warnings.push(`...and ${negativeCount - negativeLoans.length} more loans with a negative balance`);
+    }
 
-    for (const loan of loans) {
-      validationResults.totalChecks++;
-      if (loan.outstandingBalance < 0) {
-        validationResults.failedChecks++;
-        validationResults.warnings.push(
-          `Loan ${loan.accountNumber} has negative outstanding balance`,
-        );
-      } else {
-        validationResults.passedChecks++;
-      }
+    // 2. every voucher posted on the day being closed must balance (debits = credits)
+    const unbalanced = await queryRunner.query(
+      `SELECT receipt_vchr_no AS voucher,
+              ROUND(SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('DR','P') THEN trans_amt ELSE 0 END)::numeric, 2)::float AS dr,
+              ROUND(SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('CR','R') THEN trans_amt ELSE 0 END)::numeric, 2)::float AS cr
+         FROM ledger
+        WHERE trans_date::date = $1::date AND COALESCE(TRIM(receipt_vchr_no), '') <> ''
+        GROUP BY receipt_vchr_no
+       HAVING ROUND(SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('DR','P') THEN trans_amt ELSE -trans_amt END)::numeric, 2) <> 0
+        ORDER BY receipt_vchr_no LIMIT 20`,
+      [processDate],
+    );
+    const vouchersOnDay = Number((await queryRunner.query(
+      `SELECT COUNT(DISTINCT receipt_vchr_no)::int AS n FROM ledger WHERE trans_date::date = $1::date AND COALESCE(TRIM(receipt_vchr_no), '') <> ''`,
+      [processDate],
+    ))[0]?.n ?? 0);
+    validationResults.totalChecks += vouchersOnDay;
+    validationResults.failedChecks += unbalanced.length;
+    validationResults.passedChecks += Math.max(0, vouchersOnDay - unbalanced.length);
+    for (const v of unbalanced) {
+      validationResults.warnings.push(`Voucher ${v.voucher} does not balance: debit ${v.dr}, credit ${v.cr}`);
     }
 
     // Deposit (FD) validation removed along with the rest of the FD feature

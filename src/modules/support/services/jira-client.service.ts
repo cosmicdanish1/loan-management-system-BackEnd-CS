@@ -17,6 +17,34 @@ const PRIORITY_MAP: Record<string, string> = {
     CRITICAL: 'Highest',
 };
 
+export interface JiraIssueSnapshot {
+    key: string;
+    summary: string;
+    statusName: string;
+    statusCategory: string;
+    issueType: string;
+    priority: string;
+    creator: string;
+    createdMs: number;
+    lastComment: { id: string; author: string; text: string } | null;
+}
+
+/** Jira writes times like 2026-10-11T22:21:01.765+0530 (no colon in the offset); Date.parse wants one. */
+export function parseJiraTime(v: unknown): number {
+    const t = Date.parse(String(v || '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+    return Number.isNaN(t) ? 0 : t;
+}
+
+/** The plain text of a Jira rich-text (ADF) body. */
+export function adfToText(node: any): string {
+    if (!node) return '';
+    if (typeof node === 'string') return node;
+    if (node.type === 'text') return String(node.text || '');
+    if (node.type === 'hardBreak') return '\n';
+    const inner = Array.isArray(node.content) ? node.content.map(adfToText).join('') : '';
+    return ['paragraph', 'heading', 'listItem', 'codeBlock'].includes(node.type) ? inner + '\n' : inner;
+}
+
 /** Thin wrapper over the Jira Cloud REST API (v3). Credentials come only from .env. */
 @Injectable()
 export class JiraClientService {
@@ -129,6 +157,49 @@ export class JiraClientService {
         const s: any = (await res.json() as any)?.fields?.status;
         if (!s?.name) return null;
         return { name: String(s.name), category: String(s.statusCategory?.key || '') };
+    }
+
+    /**
+     * Tickets of the configured project that changed in the last `minutes` minutes (relative, so Jira's own time zone
+     * does not matter). Oldest change first; at most 5 pages of 100.
+     */
+    async searchRecentlyUpdated(minutes: number): Promise<JiraIssueSnapshot[]> {
+        const out: JiraIssueSnapshot[] = [];
+        let token: string | undefined;
+        for (let page = 0; page < 5; page++) {
+            const res = await fetch(`${this.baseUrl}/rest/api/3/search/jql`, {
+                method: 'POST',
+                headers: { Authorization: this.authHeader, 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({
+                    jql: `project = "${this.projectKey}" AND updated >= -${Math.max(1, Math.ceil(minutes))}m ORDER BY updated ASC`,
+                    fields: ['summary', 'status', 'issuetype', 'priority', 'creator', 'created', 'comment'],
+                    maxResults: 100,
+                    ...(token ? { nextPageToken: token } : {}),
+                }),
+                signal: AbortSignal.timeout(20000),
+            });
+            if (!res.ok) throw new Error(`Jira ${res.status}: ${(await res.text()).slice(0, 300)}`);
+            const body: any = await res.json();
+            for (const i of body.issues || []) {
+                const f = i.fields || {};
+                const comments: any[] = f.comment?.comments || [];
+                const last = comments.length ? comments[comments.length - 1] : null;
+                out.push({
+                    key: String(i.key),
+                    summary: String(f.summary || ''),
+                    statusName: f.status?.name ? String(f.status.name) : '',
+                    statusCategory: String(f.status?.statusCategory?.key || ''),
+                    issueType: String(f.issuetype?.name || ''),
+                    priority: String(f.priority?.name || ''),
+                    creator: String(f.creator?.displayName || ''),
+                    createdMs: parseJiraTime(f.created),
+                    lastComment: last ? { id: String(last.id), author: String(last.author?.displayName || ''), text: adfToText(last.body).slice(0, 500) } : null,
+                });
+            }
+            token = body.nextPageToken;
+            if (!token || body.isLast) break;
+        }
+        return out;
     }
 
     private post(path: string, body: unknown) {

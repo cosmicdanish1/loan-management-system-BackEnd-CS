@@ -83,6 +83,16 @@ export class InterestService implements OnModuleInit {
     } catch (e: any) {
       this.logger.warn(`interestpaid.account_number widening skipped: ${e?.message ?? e}`);
     }
+    // ES-754: interestmaster had no key at all (id nullable, no index), so the same interest period could be stored
+    // twice if the overlap check in updateSavingInterest were ever bypassed. The database now refuses it too.
+    // Idempotent; if old duplicate rows exist the index is skipped and a warning says so (nothing is deleted).
+    for (const [name, columns] of [['ux_interestmaster_id', 'id'], ['ux_interestmaster_type_period', 'inttype, frdt, todt']] as const) {
+      try {
+        await this.dataSource.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${name} ON interestmaster (${columns})`);
+      } catch (e: any) {
+        this.logger.warn(`interestmaster unique index ${name} skipped (duplicate rows?): ${e?.message ?? e}`);
+      }
+    }
   }
 
   constructor(
@@ -883,6 +893,9 @@ export class InterestService implements OnModuleInit {
       eligibleMembers = eligibleMembers.filter(m => holderSet.has(String(m.mbno)));
     }
     const memberCalculations: InterestCalculationResultDto[] = [];
+    // ES-754: a member whose calculation fails used to vanish from the preview (the error went only to the log), so the
+    // preview total looked complete while the real run, which stops on the first failure, would fail. They are listed now.
+    const failedMembers: Array<{ memberNumber: string; memberName: string; error: string }> = [];
     let totalInterestAmount = 0;
 
     // Calculate interest for each member
@@ -903,6 +916,11 @@ export class InterestService implements OnModuleInit {
         }
       } catch (error) {
         this.logger.error(`Error in preview calculation for member ${member.mbno}:`, error);
+        failedMembers.push({
+          memberNumber: String(member.mbno),
+          memberName: String((member as any).fullName ?? (member as any).full_name ?? ''),
+          error: String((error as any)?.message ?? error).slice(0, 200),
+        });
       }
     }
 
@@ -915,6 +933,7 @@ export class InterestService implements OnModuleInit {
       voucherNumber: dto.voucherNumber || 'PREVIEW',
       calculationDate: new Date().toISOString(),
       memberCalculations,
+      ...(failedMembers.length > 0 ? { failedMembers } : {}),
     };
   }
 

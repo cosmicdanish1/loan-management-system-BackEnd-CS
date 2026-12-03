@@ -11,9 +11,8 @@ const SEND_SPACING_MS = 3200; // Telegram allows ~20 messages/minute per group
 const MAX_QUEUE = 200;
 const FAILED_LOGIN_WINDOW_MS = 10 * 60 * 1000;
 
-/** HTML-escape anything that came from a user, a URL or an error message. */
-export const esc = (s: unknown): string =>
-    String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+import { card, esc, explainClient, explainError } from './alert-format';
+export { esc };
 
 const hhmm = (d = new Date()) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -200,20 +199,41 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
     // ───────────────────────── errors / slow / crashes ─────────────────────────
 
     /** A 5xx (or unexpected) backend error. First occurrence is sent at once; repeats are summarised. */
-    reportServerError(e: { method: string; route: string; status: number; message: string; user?: string; requestId?: string }): void {
+    reportServerError(e: { method: string; route: string; status: number; message: string; user?: string; requestId?: string; code?: string; name?: string; at?: string }): void {
         this.stats.errors++;
         const topKey = `${e.method} ${e.route}`;
         this.stats.topErrors[topKey] = (this.stats.topErrors[topKey] || 0) + 1;
         if (!this.on('error.backend')) return;
-        const message = e.message.replace(/\s+/g, ' ').slice(0, 160);
-        const key = `${e.method} ${e.route} ${e.status} ${message}`;
-        const agg = this.touch(this.errors, key, e.user, 0, { requestId: e.requestId || '' });
+        const message = e.message.replace(/\s+/g, ' ').slice(0, 300);
+        const key = `${e.method} ${e.route} ${e.status} ${message.slice(0, 160)}`;
+        const meta = { method: e.method, route: e.route, status: String(e.status), code: e.code || '', name: e.name || '', message, at: e.at || '', requestId: e.requestId || '' };
+        const agg = this.touch(this.errors, key, e.user, 0, meta);
         if (agg.count === 1) {
             agg.sentCount = 1;
-            this.send('error.backend', 'errors',
-                `🔴 <b>Backend error</b>\n<code>${esc(e.method)} ${esc(e.route)} → ${e.status}</code>\n<i>${esc(message)}</i>\n` +
-                `${e.user ? `👤 ${esc(e.user)}   ` : ''}🕐 ${hhmm()}${e.requestId ? `\n🔎 request id <code>${esc(e.requestId)}</code>` : ''}`);
+            this.send('error.backend', 'errors', this.serverErrorCard(meta, e.user));
         }
+    }
+
+    /** One backend-error card: where, who, error code, technical text and a plain-English reading. */
+    private serverErrorCard(m: Record<string, string>, user?: string, repeat?: { count: number; more: number; users: number; first: Date; last: Date }): string {
+        const status = Number(m.status);
+        return card({
+            icon: '🔴',
+            title: repeat ? `Backend error ×${repeat.count}` : 'Backend error',
+            context: `HTTP ${m.status}`,
+            fields: [
+                { label: 'Where', value: `${m.method} ${m.route}`, code: true },
+                { label: 'Error code', value: [m.code, m.name].filter(Boolean).join(' · ') || `HTTP ${m.status}`, code: true },
+                { label: 'In code', value: m.at, code: true },
+                repeat
+                    ? { label: 'Repeats', value: `+${repeat.more} in the last 10 min · ${repeat.users || 'unknown'} user(s) · first ${hhmm(repeat.first)}, last ${hhmm(repeat.last)}` }
+                    : { label: 'User', value: `${user || 'not signed in'}  ·  ${hhmm()}` },
+                { label: 'Trace id', value: m.requestId, code: true },
+            ],
+            technical: m.message,
+            plain: explainError({ status, code: m.code, name: m.name, message: m.message }),
+            note: repeat ? undefined : 'Repeats of this same error are summarised every 10 minutes, not sent one by one.',
+        });
     }
 
     reportSlowCall(e: { method: string; route: string; ms: number; user?: string }): void {
@@ -224,8 +244,15 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
         const agg = this.touch(this.slow, key, e.user, e.ms);
         if (agg.count === 1) {
             agg.sentCount = 1;
-            this.send('error.slow', 'errors',
-                `🐢 <b>Slow API</b>  <code>${esc(e.method)} ${esc(e.route)}</code>\n${(e.ms / 1000).toFixed(1)} s${e.user ? `   ·   👤 ${esc(e.user)}` : ''}`);
+            this.send('error.slow', 'errors', card({
+                icon: '🐢', title: 'Slow API call', context: `${(e.ms / 1000).toFixed(1)} s`,
+                fields: [
+                    { label: 'Where', value: `${e.method} ${e.route}`, code: true },
+                    { label: 'Limit', value: `${(this.slowThresholdMs() / 1000).toFixed(0)} s (Settings → Notifications)` },
+                    { label: 'User', value: e.user },
+                ],
+                plain: 'The server answered correctly, but slowly. Users on this screen felt a delay. Usually a heavy query or a busy database; repeats are summarised every 10 minutes.',
+            }));
         }
     }
 
@@ -238,9 +265,23 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
         const agg = this.touch(this.crashes, key, e.user, 0, { host: e.host, version: e.version || '', route: e.route, message });
         if (agg.count === 1) {
             agg.sentCount = 1;
-            this.send('error.client', 'errors',
-                `💥 <b>App error</b> in <b>${esc(e.route || 'unknown screen')}</b>\n🖥 ${esc(e.host || 'unknown PC')}${e.version ? `   v${esc(e.version)}` : ''}\n<code>${esc(message)}</code>`);
+            this.send('error.client', 'errors', this.clientCrashCard(e.route, e.host, e.version, message));
         }
+    }
+
+    private clientCrashCard(route: string, host: string, version: string | undefined, message: string, repeat?: { count: number; more: number; users: number }): string {
+        return card({
+            icon: '💥',
+            title: repeat ? `App error ×${repeat.count}` : 'App error',
+            context: route || 'unknown screen',
+            fields: [
+                { label: 'Screen', value: route || 'unknown screen', code: true },
+                { label: 'PC', value: `${host || 'unknown PC'}${version ? `  ·  app v${version}` : ''}` },
+                repeat ? { label: 'Repeats', value: `+${repeat.more} in the last 10 min · ${repeat.users || 'unknown'} user(s)` } : { label: 'Time', value: hhmm() },
+            ],
+            technical: message,
+            plain: explainClient(message),
+        });
     }
 
     private touch(map: Map<string, Agg>, key: string, user: string | undefined, max: number, meta: Record<string, string> = {}): Agg {
@@ -271,12 +312,14 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
                 }
             }
         };
-        sweep(this.errors, (k, a, more) =>
-            `🔴 <b>Backend error ×${a.count}</b> (+${more} in the last 10 min)\n<code>${esc(k.split(' ').slice(0, 3).join(' '))}</code>\n<i>${esc(k.split(' ').slice(3).join(' '))}</i>\n👥 ${a.users.size || 'unknown'} user(s)   🕐 first ${hhmm(a.first)} · last ${hhmm(a.last)}`, 'errors', 'error.backend');
-        sweep(this.slow, (k, a, more) =>
-            `🐢 <b>Slow API ×${a.count}</b> (+${more} in the last 10 min)\n<code>${esc(k)}</code>\nslowest ${(a.max / 1000).toFixed(1)} s`, 'errors', 'error.slow');
+        sweep(this.errors, (_k, a, more) =>
+            this.serverErrorCard(a.meta, undefined, { count: a.count, more, users: a.users.size, first: a.first, last: a.last }), 'errors', 'error.backend');
+        sweep(this.slow, (k, a, more) => card({
+            icon: '🐢', title: `Slow API call ×${a.count}`, context: `slowest ${(a.max / 1000).toFixed(1)} s`,
+            fields: [{ label: 'Where', value: k, code: true }, { label: 'Repeats', value: `+${more} in the last 10 min` }],
+        }), 'errors', 'error.slow');
         sweep(this.crashes, (_k, a, more) =>
-            `💥 <b>App error ×${a.count}</b> (+${more} in the last 10 min)\n<b>${esc(a.meta.route || 'unknown screen')}</b>\n<code>${esc(a.meta.message)}</code>\n👥 ${a.users.size || 'unknown'} user(s)`, 'errors', 'error.client');
+            this.clientCrashCard(a.meta.route, a.meta.host, a.meta.version, a.meta.message, { count: a.count, more, users: a.users.size }), 'errors', 'error.client');
     }
 
     // ───────────────────────── login / logout ─────────────────────────
@@ -459,23 +502,44 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
 
     dayEndFailed(e: { date: string; error: string }): void {
         if (!this.on('dayend.failed')) return;
-        this.send('dayend.failed', 'business',
-            `❌ <b>Day-end FAILED</b>  ·  ${esc(e.date)}\n<i>${esc(e.error.replace(/\s+/g, ' ').slice(0, 200))}</i>\nEverything was rolled back — nothing was closed, safe to retry.`);
+        this.send('dayend.failed', 'business', card({
+            icon: '❌', title: 'Day-end failed', context: e.date,
+            fields: [{ label: 'Time', value: hhmm() }],
+            technical: e.error,
+            plain: 'The day-end process stopped part-way. Everything it had done was rolled back, so no day was closed and no balance changed. It is safe to fix the cause and run day-end again.',
+        }));
     }
 
     backupResult(e: { ok: boolean; fileName?: string; sizeBytes?: number; error?: string; type?: string }): void {
         if (!this.on(e.ok ? 'backup.ok' : 'backup.failed')) return;
         if (e.ok) {
             const mb = e.sizeBytes ? `📦 ${Math.round(e.sizeBytes / 1024 / 1024)} MB` : '';
-            this.send('backup.ok', 'business', `💾 <b>Backup OK</b>  ·  ${hhmm()}\n${mb}${e.type ? `   ${esc(e.type)}` : ''}`);
+            this.send('backup.ok', 'business', card({
+                icon: '💾', title: 'Backup completed', context: hhmm(),
+                fields: [{ label: 'Size', value: e.sizeBytes ? `${Math.round(e.sizeBytes / 1024 / 1024)} MB` : '' }, { label: 'Type', value: e.type }, { label: 'File', value: e.fileName, code: true }],
+            }));
         } else {
-            this.send('backup.failed', 'business', `🚨 <b>Backup FAILED</b>  ·  ${hhmm()}\n<i>${esc((e.error || 'unknown error').slice(0, 200))}</i>`);
+            this.send('backup.failed', 'business', card({
+                icon: '🚨', title: 'Backup failed', context: hhmm(),
+                fields: [{ label: 'Type', value: e.type }, { label: 'File', value: e.fileName, code: true }],
+                technical: e.error || 'unknown error',
+                plain: /ENOSPC|no space/i.test(e.error || '')
+                    ? 'The disk is full, so the backup could not be written. Free some space and run the backup again.'
+                    : /password|authentication|28P01/i.test(e.error || '')
+                        ? 'The backup tool could not log in to the database. The database password in the server settings is wrong.'
+                        : /pg_dump|ENOENT|not found/i.test(e.error || '')
+                            ? 'The backup tool (pg_dump) could not be found or started on this server.'
+                            : 'The database backup did not finish. Until one succeeds, the newest safe copy is the previous backup. Check Utility → Database BackUp.',
+            }));
         }
     }
 
     noRecentBackup(hours: number): void {
         if (!this.on('backup.missing')) return;
-        this.send('backup.missing', 'business', `🚨 <b>No successful backup for ${hours} h</b>\nCheck Utility → Database BackUp.`);
+        this.send('backup.missing', 'business', card({
+            icon: '🚨', title: 'No recent backup', context: `${hours} h`,
+            plain: `The last successful database backup is more than ${hours} hours old. If the server disk fails now, work since then would be lost. Check Utility → Database BackUp and run a backup.`,
+        }));
     }
 
     licenceExpiring(days: number, until: string): void {
