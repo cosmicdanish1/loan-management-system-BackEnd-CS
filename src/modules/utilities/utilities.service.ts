@@ -471,8 +471,6 @@ export class UtilitiesService {
       if (!knownSet.has(to)) throw new BadRequestException(`To account ${to} is not a member.`);
 
       // two transfers (or a transfer and another posting) must not take the same numbers
-      await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
-      await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger.trans_no_ledgerid'))`);
       await lockLedgerIds(queryRunner); // ES-445: the one shared ledger id lock
 
       // Get next trans_no and ledgerid (both plain NUMERIC/INTEGER, no sequence)
@@ -574,8 +572,6 @@ export class UtilitiesService {
         throw new BadRequestException(`Withdrawal of ${data.amount} is more than the balance of ${currentBalance.toFixed(2)}.`);
       }
       // two postings must not take the same numbers
-      await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
-      await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger.trans_no_ledgerid'))`);
       await lockLedgerIds(queryRunner); // ES-445: the one shared ledger id lock
       const memberNo = account.mbno;
 

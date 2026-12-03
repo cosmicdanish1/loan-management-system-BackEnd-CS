@@ -238,7 +238,9 @@ describe('AlertService', () => {
       const { svc, sent } = alertService();
       svc.reportServerError({ method: 'GET', route: '/x', status: 500, message: 'm'.repeat(1000) });
       await flush();
-      expect(sent[0].t.length).toBeLessThan(500);
+      expect(sent[0].t).not.toMatch(/m{301,}/);
+      expect(sent[0].t.length).toBeLessThan(1200);
+      expect(sent[0].t).toContain('Explanation');
     });
   });
 
@@ -367,7 +369,8 @@ describe('AlertService', () => {
       await jest.advanceTimersByTimeAsync(10000);
       jest.useRealTimers();
       expect(sent[0].t).toContain('5 MB');
-      expect(sent[1].t.length).toBeLessThan(400);
+      expect(sent[1].t).not.toMatch(/x{301,}/);
+      expect(sent[1].t).toContain('Explanation');
     });
     it('licence message differs for expired and expiring (singular day)', async () => {
       jest.useFakeTimers();

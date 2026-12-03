@@ -718,7 +718,6 @@ export class LoanReagreementService {
         await qr.connect();
         await qr.startTransaction();
         try {
-            await qr.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
             // ES-615: the voucher and its rows are dated on the quote's day (the Day-End working date); a closed day or year refuses it
             const postingDay = quote.asOf;
             await assertPostingDateOpen(qr, postingDay);
@@ -838,7 +837,6 @@ export class LoanReagreementService {
         const mbno = String(ra.mbno);
 
         // ---------- 1. post the money received (NR interest, penalty) ----------
-        await qr.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
         await lockLedgerIds(qr); // ES-445: the one shared ledger id lock
         let nextLedgerId = await this.nextId(qr, 'ledger', 'ledgerid');
         let nextTransNo = await this.nextId(qr, 'ledger', 'trans_no');

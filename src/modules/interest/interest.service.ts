@@ -795,9 +795,25 @@ export class InterestService implements OnModuleInit {
   // information_schema). Same transaction-scoped advisory-lock MAX()+1 pattern used
   // throughout the rest of this codebase (e.g. compulsory-deposit.service.ts's
   // getNextId) to serialize concurrent callers without needing new sequence objects.
+  // ES-497: a run (one transaction = one queryRunner.manager) used to repeat the same advisory lock queries for every
+  // member (two getNextId calls per posted leg). A transaction-level advisory lock is held until commit, so after the
+  // first call on a transaction manager the later calls skip it. Only managers that belong to a transaction are
+  // remembered; a manager outside a transaction keeps taking the lock on every call (it would be released at once).
+  private readonly lockedKeysByManager = new WeakMap<object, Set<string>>();
+
   private async getNextId(manager: any, table: string, col: string): Promise<number> {
-    await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${table}.${col}`]);
-    if (table === 'ledger') await lockLedgerIds(manager); // ES-445: the one shared ledger id lock
+    const inTransaction = !!manager?.queryRunner?.isTransactionActive;
+    let held = inTransaction ? this.lockedKeysByManager.get(manager) : undefined;
+    if (inTransaction && !held) { held = new Set<string>(); this.lockedKeysByManager.set(manager, held); }
+    const key = `${table}.${col}`;
+    if (!held?.has(key)) {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [key]);
+      held?.add(key);
+    }
+    if (table === 'ledger' && !held?.has('@shared-ledger-ids')) {
+      await lockLedgerIds(manager); // ES-445: the one shared ledger id lock
+      held?.add('@shared-ledger-ids');
+    }
     const res = await manager.query(`SELECT COALESCE(MAX(${col}), 0) + 1 as next_id FROM ${table}`);
     return parseInt(res[0].next_id);
   }

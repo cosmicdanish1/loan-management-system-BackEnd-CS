@@ -6,7 +6,7 @@
  *   <b>Label</b>  value          ← fields, one per line
  *   <b>Technical</b>
  *   <pre>error code / message</pre>
- *   <b>In plain English</b>
+ *   <b>Explanation</b>
  *   One or two sentences anyone can read.
  */
 
@@ -44,7 +44,7 @@ export function card(o: CardOptions): string {
         for (const f of fields) lines.push(`<b>${esc(f.label)}</b>  ${f.code ? `<code>${esc(f.value)}</code>` : esc(f.value)}`);
     }
     if (o.technical) lines.push('', '<b>Technical</b>', `<pre>${esc(o.technical.replace(/\s+/g, ' ').trim().slice(0, 500))}</pre>`);
-    if (o.plain) lines.push('', '<b>In plain English</b>', esc(o.plain));
+    if (o.plain) lines.push('', '<b>Explanation</b>', esc(o.plain));
     if (o.note) lines.push('', `<i>${esc(o.note)}</i>`);
     return lines.join('\n');
 }

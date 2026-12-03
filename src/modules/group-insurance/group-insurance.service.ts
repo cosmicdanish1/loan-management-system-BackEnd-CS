@@ -204,7 +204,6 @@ export class GroupInsuranceService {
     try {
       // serialise: one run per year, and the ledger id/trans_no allocation below
       await qr.query(`SELECT pg_advisory_xact_lock(hashtext('group_insurance'))`);
-      await qr.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
 
       const fy = await this.loadYear(o.yearcode, qr);
       const postingDate = this.resolvePostingDate(o, fy.fyStart, fy.fyEnd);

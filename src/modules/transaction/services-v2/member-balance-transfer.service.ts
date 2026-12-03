@@ -184,8 +184,7 @@ export class MemberBalanceTransferService {
 
             // One transfer at a time: the balances below are read AFTER the lock, so two requests for the same members
             // cannot both read the same balance and both post it.
-            await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger'))`);
-            await lockLedgerIds(queryRunner); // ES-445
+            await lockLedgerIds(queryRunner); // ES-445 (ES-497: the old 'ledger' key is gone, every writer uses this one)
 
             // BUG FIX: this used to post whatever amounts the client sent back. Only the member numbers are trusted;
             // everything else is recomputed here from the ledger.

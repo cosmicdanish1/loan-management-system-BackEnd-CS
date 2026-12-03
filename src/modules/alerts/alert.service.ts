@@ -14,6 +14,14 @@ const FAILED_LOGIN_WINDOW_MS = 10 * 60 * 1000;
 import { card, esc, explainClient, explainError } from './alert-format';
 export { esc };
 
+/**
+ * Desktop-app log lines that are not crashes: React/antd dev warnings, Vite hot-reload messages, browser resize
+ * warnings, and failed API calls (the backend already raises its own alert for a 5xx; 4xx are user/rights errors).
+ */
+export const isClientNoise = (message: string): boolean =>
+    /^\s*Warning:|Encountered two children with the same key|\[vite\]|\[HMR\]|ResizeObserver loop|deprecated/i.test(message) ||
+    /^\s*API\s+[A-Z]+\s+\S+\s*→\s*\d{3}/.test(message);
+
 const hhmm = (d = new Date()) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 const duration = (ms: number): string => {
@@ -67,7 +75,7 @@ interface Agg {
 @Injectable()
 export class AlertService implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(AlertService.name);
-    private readonly queue: { channel: TelegramChannel; text: string; tg: boolean; dc: boolean }[] = [];
+    private readonly queue: { channel: TelegramChannel; text: string; tg: boolean; dc: boolean; tries?: number }[] = [];
     private draining = false;
     private flushTimer?: NodeJS.Timeout;
 
@@ -179,6 +187,11 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
                         await this.telegram.send(item.text, item.channel, 'HTML');
                     } catch (e: any) {
                         this.logger.warn(`Telegram alert not sent: ${e.message}`);
+                        // A network drop (not a rejected message) is retried once more, later, so the alert is not lost.
+                        if (/network error|Telegram 429|Telegram 5/.test(String(e.message)) && !item.tries) {
+                            this.queue.push({ ...item, dc: false, tries: 1 }); // copy: Discord still sends this item below, once
+                            item.tries = 1;
+                        }
                     }
                 }
                 if (item.dc) {
@@ -205,7 +218,7 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
         this.stats.topErrors[topKey] = (this.stats.topErrors[topKey] || 0) + 1;
         if (!this.on('error.backend')) return;
         const message = e.message.replace(/\s+/g, ' ').slice(0, 300);
-        const key = `${e.method} ${e.route} ${e.status} ${message.slice(0, 160)}`;
+        const key = `${e.method} ${e.route} ${e.status} ${message.slice(0, 160).replace(/\d+/g, '#')}`;
         const meta = { method: e.method, route: e.route, status: String(e.status), code: e.code || '', name: e.name || '', message, at: e.at || '', requestId: e.requestId || '' };
         const agg = this.touch(this.errors, key, e.user, 0, meta);
         if (agg.count === 1) {
@@ -258,10 +271,11 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
 
     /** A crash/error reported by the desktop app through the client-log endpoint. */
     reportClientCrash(e: { host: string; route: string; message: string; user?: string; version?: string }): void {
+        if (isClientNoise(e.message)) return; // dev warnings and failed API calls are not app crashes
         this.stats.crashes++;
         if (!this.on('error.client')) return;
         const message = e.message.replace(/\s+/g, ' ').slice(0, 200);
-        const key = `${e.route} ${message}`;
+        const key = `${e.route} ${message.replace(/\d+/g, '#')}`; // "(31ms)" vs "(47ms)" is the same problem
         const agg = this.touch(this.crashes, key, e.user, 0, { host: e.host, version: e.version || '', route: e.route, message });
         if (agg.count === 1) {
             agg.sentCount = 1;
@@ -522,7 +536,7 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
             this.send('backup.failed', 'business', card({
                 icon: '🚨', title: 'Backup failed', context: hhmm(),
                 fields: [{ label: 'Type', value: e.type }, { label: 'File', value: e.fileName, code: true }],
-                technical: e.error || 'unknown error',
+                technical: (e.error || 'unknown error').slice(0, 300),
                 plain: /ENOSPC|no space/i.test(e.error || '')
                     ? 'The disk is full, so the backup could not be written. Free some space and run the backup again.'
                     : /password|authentication|28P01/i.test(e.error || '')

@@ -382,7 +382,7 @@ export class FinancialYearService {
             // same MAX(id)+1 race already tracked as a systemic issue elsewhere
             // (loan/utilities/interest services) — fixed here since this function
             // was being rewritten anyway to fix the ledgerid crash below.
-            await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('ledger.trans_no_ledgerid'))`);
+            await lockLedgerIds(queryRunner); // ES-445 / ES-497: the one shared ledger id lock, taken BEFORE the first MAX() read
 
             const maxResult = await queryRunner.query(`SELECT COALESCE(MAX(trans_no::bigint), 0) + 1 as next FROM ledger`);
             let nextNo = parseInt(maxResult[0]?.next || '1');
@@ -391,7 +391,6 @@ export class FinancialYearService {
             // raw INSERT never included it, so every balance transfer crashed
             // ("null value in column ledgerid violates not-null constraint").
             // Confirmed live before this fix.
-            await lockLedgerIds(queryRunner); // ES-445
             const ledgerIdResult = await queryRunner.query(`SELECT COALESCE(MAX(ledgerid), 0) + 1 as next FROM ledger`);
             let nextLedgerId = parseInt(ledgerIdResult[0]?.next || '1');
 

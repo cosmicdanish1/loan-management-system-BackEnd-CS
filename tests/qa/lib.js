@@ -5,8 +5,8 @@ const path = require('path');
 
 const BASE = process.env.QA_BASE || 'http://localhost:3001/api/v1';
 const ROOT = BASE.replace(/\/api\/v1$/, '');
-const USER = process.env.QA_USER || 'admin';
-const PASS = process.env.QA_PASS || 'SuperAdmin@2025';
+const USER = process.env.QA_USER || 'AdminDanish';
+const PASS = process.env.QA_PASS || 'SuperAdmin@2026';
 
 async function http(method, url, { token, body, headers = {}, raw = false, timeout = 60000 } = {}) {
   const h = { ...headers };
