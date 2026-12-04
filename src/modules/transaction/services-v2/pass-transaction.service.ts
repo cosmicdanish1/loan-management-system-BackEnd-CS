@@ -147,13 +147,21 @@ export class PassTransactionService {
             const details = await queryRunner.query(detailsQuery, [voucherNo]);
             console.log(`[PassTransaction] Found ${details.length} transaction details for voucher ${voucherNo}`);
 
-            // 4. Get Next IDs for Ledger (ES-445: shared lock first, so no other writer can read the same MAX)
-            await lockLedgerIds(queryRunner);
-            const maxLedgerIdResult = await queryRunner.query("SELECT COALESCE(MAX(ledgerid), 0) as max_id FROM ledger");
-            let nextLedgerId = parseInt(maxLedgerIdResult[0].max_id) + 1;
-
-            const maxTransNoResult = await queryRunner.query("SELECT COALESCE(MAX(trans_no), 0) as max_no FROM ledger");
-            let nextTransNo = parseInt(maxTransNoResult[0].max_no) + 1;
+            // 4. Next IDs for Ledger. ES-445: the shared ledger id lock must be taken BEFORE MAX() is read. ES-497: it is taken as
+            // late as possible, right before the first ledger row is written, so a Pass does not block every other ledger
+            // posting in the system while loan consolidation, schedule work and validation run. It is released at COMMIT / ROLLBACK.
+            let nextLedgerId = 0;
+            let nextTransNo = 0;
+            let ledgerIdsTaken = false;
+            const takeLedgerIds = async () => {
+                if (ledgerIdsTaken) return;
+                await lockLedgerIds(queryRunner);
+                const maxLedgerIdResult = await queryRunner.query("SELECT COALESCE(MAX(ledgerid), 0) as max_id FROM ledger");
+                nextLedgerId = parseInt(maxLedgerIdResult[0].max_id) + 1;
+                const maxTransNoResult = await queryRunner.query("SELECT COALESCE(MAX(trans_no), 0) as max_no FROM ledger");
+                nextTransNo = parseInt(maxTransNoResult[0].max_no) + 1;
+                ledgerIdsTaken = true;
+            };
 
             // ES-630: a loan disbursement paid by bank carries PAY_MODE:BANK|BANK:<head> in its remarks (no bank name / cheque on the header)
             const bankHeadFromRemarks = ((header.remarks || '').match(/\|BANK:([A-Za-z0-9]+)/) || [])[1] || null;
@@ -874,6 +882,7 @@ export class PassTransactionService {
                     }
                 }
 
+                await takeLedgerIds(); // ES-497: all checks above passed; from here ledger rows are written
                 let netPaidOut = 0; // ES-630: cash / bank actually handed over, credited to the cash or bank head below
                 // Post Breakdown for Loan
                 // ES-513: the staged voucher also carries the Receipt lines of the share / RD shortfall (the Loan Payment
@@ -1138,6 +1147,7 @@ export class PassTransactionService {
                                 `Voucher ${voucherNo} is dated ${journalPostDate.toISOString().slice(0, 10)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
                         }
                     }
+                    await takeLedgerIds(); // ES-497
                     for (const detail of details) {
                         const amt = parseMoney(detail.trans_amt);
                         const headCode = detail.code; // checked above: never empty (ES-415)
@@ -1201,6 +1211,7 @@ export class PassTransactionService {
                 const isDemandReceipt = voucherKindForPosting === 'RECEIPT' && /RECEIPT_TYPE:DEMAND/.test(header.remarks || '');
                 const ledgerVchrType = isDemandReceipt ? 'D' : voucherKindForPosting === 'RECEIPT' ? 'R' : voucherKindForPosting === 'PAYMENT' ? 'P' : 'JV';
 
+                await takeLedgerIds(); // ES-497
                 for (const detail of (isJournalVoucher ? [] : details)) {
                     const amt = parseMoney(detail.trans_amt);
                     const headCode = detail.code; // checked above: never empty (ES-415)

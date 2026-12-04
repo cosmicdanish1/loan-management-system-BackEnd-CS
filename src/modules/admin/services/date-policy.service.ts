@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { DatePolicyMode } from '../../shared/utils/posting-date';
+import { TwoFaService } from '../../auth/twofa/twofa.service';
 import {
     DATE_POLICY_FILE_FORMAT,
     DATE_POLICY_FILE_VERSION,
@@ -11,8 +12,14 @@ import {
 export interface DatePolicyChange { windowKey: string; mode: DatePolicyMode }
 export interface DatePolicyRow {
     key: string; label: string; area: string; kind: 'posts' | 'stores'; wired: boolean;
+    fixedReason?: string;
     mode: DatePolicyMode; changedBy: string | null; changedAt: string | null;
 }
+
+/** Date settings are LOCKED unless someone unlocked them with the password and an approver code, for this many minutes. */
+export const DATE_POLICY_UNLOCK_MINUTES = 15;
+const UNLOCK_KEY = 'datepolicy.unlocked_until';
+export interface DatePolicyLock { locked: boolean; unlockedUntil: string | null; unlockMinutes: number }
 
 /**
  * Day End > Date settings: for every window, does it date its entries on the Day-End WORKING date (the default) or on
@@ -23,7 +30,7 @@ export interface DatePolicyRow {
 export class DatePolicyService implements OnModuleInit {
     private readonly logger = new Logger(DatePolicyService.name);
 
-    constructor(private readonly dataSource: DataSource) { }
+    constructor(private readonly dataSource: DataSource, private readonly twofa: TwoFaService) { }
 
     /** Creates the two small tables on first start (idempotent). A window with no row is WORKING. */
     async onModuleInit(): Promise<void> {
@@ -49,6 +56,45 @@ export class DatePolicyService implements OnModuleInit {
             // never block start-up: with no table every window simply stays on the working date
             this.logger.warn(`window_date_policy tables could not be created: ${e.message}`);
         }
+    }
+
+    /** Locked unless an unlock is still running. Nothing stored = locked (the safe default). */
+    async getLockState(): Promise<DatePolicyLock> {
+        const r: Array<{ value: string }> = await this.dataSource.query(`SELECT "value" FROM system_settings WHERE "key" = $1`, [UNLOCK_KEY]);
+        const until = r?.[0]?.value ? new Date(r[0].value) : null;
+        const open = !!until && !Number.isNaN(until.getTime()) && until.getTime() > Date.now();
+        return { locked: !open, unlockedUntil: open ? until!.toISOString() : null, unlockMinutes: DATE_POLICY_UNLOCK_MINUTES };
+    }
+
+    /** Every change (screen or file import) goes through here first: a locked setting refuses it. */
+    async assertUnlocked(): Promise<void> {
+        if ((await this.getLockState()).locked) {
+            throw new ForbiddenException({ statusCode: 403, code: 'DATE_POLICY_LOCKED', message: 'The date settings are locked. Unlock them with your password and an approver code first.' });
+        }
+    }
+
+    private async logLock(from: string, to: string, user: string): Promise<void> {
+        await this.dataSource.query(
+            `INSERT INTO window_date_policy_log (window_key, old_mode, new_mode, changed_by, source) VALUES ('(lock)', $1, $2, $3, 'screen')`, [from, to, user]);
+    }
+
+    /** Unlocks for DATE_POLICY_UNLOCK_MINUTES minutes: the admin's password plus an approver's authenticator code. */
+    async unlock(actor: { id: number; username: string }, password: string, code: string): Promise<DatePolicyLock> {
+        await this.twofa.confirmAdminOperation({ id: actor.id }, password, code);
+        const until = new Date(Date.now() + DATE_POLICY_UNLOCK_MINUTES * 60_000).toISOString();
+        await this.dataSource.query(
+            `INSERT INTO system_settings ("key", "value") VALUES ($1, $2)
+             ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value", "updatedAt" = now()`, [UNLOCK_KEY, until]);
+        await this.logLock('LOCKED', 'UNLOCKED', actor.username);
+        return this.getLockState();
+    }
+
+    /** Locks again at once (no code needed: locking can only make things safer). */
+    async lock(user: string): Promise<DatePolicyLock> {
+        const was = await this.getLockState();
+        await this.dataSource.query(`DELETE FROM system_settings WHERE "key" = $1`, [UNLOCK_KEY]);
+        if (!was.locked) await this.logLock('UNLOCKED', 'LOCKED', user);
+        return this.getLockState();
     }
 
     /** Every configurable window with its current mode. */
@@ -80,6 +126,8 @@ export class DatePolicyService implements OnModuleInit {
             if (mode !== 'WORKING' && mode !== 'SYSTEM') { problems.push(`${key}: the mode must be WORKING or SYSTEM.`); continue; }
             if (seen.has(key)) { problems.push(`${key} appears more than once.`); continue; }
             seen.add(key);
+            const win = DATE_POLICY_WINDOWS.find((w) => w.key === key)!;
+            if (!win.wired && mode !== 'WORKING') { problems.push(`${win.label} is dated by a fixed rule and cannot be switched to System date.`); continue; }
             clean.push({ windowKey: key, mode });
         }
         if (problems.length > 0) throw new BadRequestException(problems.join(' '));
@@ -89,6 +137,7 @@ export class DatePolicyService implements OnModuleInit {
     /** Saves the changes (only the ones that really change a window) in one transaction and writes the log. */
     async save(changes: unknown, user: string, source: 'screen' | 'import' = 'screen') {
         const clean = this.validate(changes);
+        await this.assertUnlocked();
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
         await queryRunner.startTransaction();

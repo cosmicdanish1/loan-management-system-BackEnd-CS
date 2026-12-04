@@ -1,7 +1,7 @@
 {
  "suite": "04-user-lifecycle",
- "ranAt": "2026-11-03T09:44:05.708Z",
- "seconds": 2.053,
+ "ranAt": "2026-12-04T11:10:26.167Z",
+ "seconds": 1.572,
  "total": 25,
  "failed": 0,
  "results": [
@@ -9,43 +9,43 @@
    "id": "US-01",
    "title": "Create user - Missing username -> 400",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:44:04.131Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:24.854Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
   },
   {
    "id": "US-02",
    "title": "Create user - Password under 6 chars -> 400",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:44:04.192Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:24.884Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
   },
   {
    "id": "US-03",
    "title": "Create user - Invalid email -> 400",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:44:04.234Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:24.910Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
   },
   {
    "id": "US-04",
    "title": "Create user - Invalid role value -> 400",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:44:04.269Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:24.933Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
   },
   {
    "id": "US-05",
    "title": "Create user - Unknown extra field (forbidNonWhitelisted) -> 400",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:44:04.312Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:24.954Z\",\"path\":\"/api/v1/admin/users\",\"method\":\"POST"
   },
   {
    "id": "US-06",
    "title": "Create temp user succeeds",
    "ok": true,
-   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"id\":71,\"username\":\"QA_TMP_1793699044088\",\"email\":\"qa_tmp_1793699044088@ba"
+   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"id\":74,\"username\":\"QA_TMP_1796382624832\",\"email\":\"qa_tmp_1796382624832@ba"
   },
   {
    "id": "US-07",
    "title": "Create response does not echo password/hash",
    "ok": true,
-   "detail": "{\"id\":71,\"username\":\"QA_TMP_1793699044088\",\"email\":\"qa_tmp_1793699044088@bank.local\",\"firstName\":\"QA\",\"lastName\":\"Temp\",\"fullName\":\"QA Temp\",\"role\":\"data_operator\",\"permissions\":[\"read_member\",\"read_l"
+   "detail": "{\"id\":74,\"username\":\"QA_TMP_1796382624832\",\"email\":\"qa_tmp_1796382624832@bank.local\",\"firstName\":\"QA\",\"lastName\":\"Temp\",\"fullName\":\"QA Temp\",\"role\":\"data_operator\",\"permissions\":[\"read_member\",\"read_l"
   },
   {
    "id": "US-08",

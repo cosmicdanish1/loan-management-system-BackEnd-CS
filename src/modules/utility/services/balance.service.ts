@@ -30,8 +30,8 @@ export class BalanceService {
               COALESCE(b.compulsory_deposit, 0) AS compulsory_deposit,
               COALESCE(b.rd_amt, 0) AS rd_amt
          FROM member_master m
-         LEFT JOIN member_balances b ON b.mbno::text = m.mbno::text
-        WHERE m.mbno::text = $1
+         LEFT JOIN member_balances b ON b.mbno = m.mbno
+        WHERE m.mbno = $1::numeric
         LIMIT 1`,
       [String(memberId)],
     );
@@ -49,18 +49,21 @@ export class BalanceService {
     // RD and CD are one deposit (head L1004): the CD balance is the whole of it. rd_amt is the MONTHLY amount, not a balance.
     const totalDepositBalance = round2(Number(member.compulsory_deposit) || 0);
 
-    const loan = await this.dataSource.query(
-      `SELECT COALESCE(SUM(CAST(balance AS numeric)), 0) AS total
-         FROM loan_master
-        WHERE mbno::text = $1 AND CAST(balance AS numeric) > 0`,
-      [member.mbno],
-    );
+    // mbno is numeric in loan_master and ledger: compare it as a number so idx_loan_master_mbno / idx_ledger_mbno_date
+    // are used (a ::text cast on the column forced a scan of the whole 1.6M-row ledger). The two lookups are independent.
+    const [loan, last] = await Promise.all([
+      this.dataSource.query(
+        `SELECT COALESCE(SUM(balance), 0) AS total
+           FROM loan_master
+          WHERE mbno = $1::numeric AND balance > 0`,
+        [member.mbno],
+      ),
+      this.dataSource.query(
+        `SELECT MAX(trans_date) AS last_date FROM ledger WHERE mbno = $1::numeric AND trans_date <= $2`,
+        [member.mbno, cutoffDate],
+      ),
+    ]);
     const totalLoanBalance = round2(Number(loan[0]?.total) || 0);
-
-    const last = await this.dataSource.query(
-      `SELECT MAX(trans_date) AS last_date FROM ledger WHERE mbno::text = $1 AND trans_date <= $2`,
-      [member.mbno, cutoffDate],
-    );
 
     return {
       memberId: Number(member.mbno),

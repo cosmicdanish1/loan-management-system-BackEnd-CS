@@ -13,7 +13,7 @@ const GOLDEN: Array<[string, string]> = [
   ['how to open a new RD account', 'rd-account'],
   ['what is the maximum regular loan limit', 'loan-application-documentation'],
   ['regular loan eligibility rules share value', 'loan-application-documentation'],
-  ['how to change the loan surety', 'change-loan-surety-documentation'],
+  ['how to change the loan surety', 'change-loan-surety'],
   ['member lost phone cannot sign in 2FA', 'lost_phone_recovery'],
   ['how to reset two factor for a user', 'two-factor-and-approvals-documentation'],
   ['how do I print the cash book', 'daily-reports-documentation'],
@@ -28,7 +28,7 @@ const GOLDEN: Array<[string, string]> = [
   ['print vouchers', 'print-vouchers-documentation'],
   ['general ledger report', 'general-ledger-documentation'],
   ['member ledger report', 'member-ledger-report-documentation'],
-  ['journal transfer entry', 'journal-transfer-entry-documentation'],
+  ['journal transfer entry', 'journal-transfer-entry'],
   ['compulsory deposit transaction', 'compulsory-deposit-transaction-documentation'],
   ['pass transactions approval', 'pass-transactions-documentation'],
   ['share certificate printing', 'share-certificate-printing-documentation'],
@@ -40,7 +40,7 @@ const GOLDEN: Array<[string, string]> = [
   ['communication hub send message', 'communication-hub-documentation'],
   ['modify FD account', 'modify-fd-account-documentation'],
   ['modify member balance', 'modify-member-balance-documentation'],
-  ['create a new user and rights', 'create-modify-users-documentation'],
+  ['create a new user and rights', 'create-modify-users'],
   ['role governance default rights', 'role-governance-documentation'],
   ['session timeout logout', 'session-logout-documentation'],
   ['where is the menu for Utility', 'fibe-menu-guide'],
@@ -53,6 +53,12 @@ const GOLDEN: Array<[string, string]> = [
   ['cash disbursement refused', 'guide-loan-lifecycle'],
   ['how to reject a pending voucher', 'guide-pass-transactions'],
   ['how to edit an existing rd account', 'guide-rd-account-opening'],
+  ['unbalanced journal entry total debit must equal total credit', 'guide-journal-transfer-entry'],
+  ['how do I move money from one head to another head', 'guide-journal-transfer-entry'],
+  ['member cannot stand surety for his own loan', 'guide-change-loan-surety'],
+  ['loan is already disbursed so sureties cannot be changed', 'guide-change-loan-surety'],
+  ['username already exists when creating a user', 'guide-create-modify-users'],
+  ['cannot delete the last admin user', 'guide-create-modify-users'],
 ];
 
 const OFF_TOPIC = ['what is the weather in Mumbai', 'who won the cricket match', 'write me a poem about the moon', 'bitcoin price today'];
@@ -85,6 +91,9 @@ describe('staff guides rank first', () => {
     ['how do I pass a voucher', 'guide-pass-transactions'],
     ['how do I open an RD account', 'guide-rd-account-opening'],
     ['how do I add a new member in member master', 'guide-member-master'],
+    ['how do I make a journal entry', 'guide-journal-transfer-entry'],
+    ['how do I change the surety of a loan', 'guide-change-loan-surety'],
+    ['how do I create a new user', 'guide-create-modify-users'],
   ])('"%s" is answered first by %s', (q, expected) => {
     expect(kb.search(q, 3)[0].source).toContain(expected);
   });

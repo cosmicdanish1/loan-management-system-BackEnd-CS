@@ -1,15 +1,15 @@
 {
  "suite": "25-roles",
- "ranAt": "2026-11-13T18:06:36.067Z",
- "seconds": 7.151,
+ "ranAt": "2026-12-04T11:10:59.800Z",
+ "seconds": 0.203,
  "total": 7,
- "failed": 0,
+ "failed": 1,
  "results": [
   {
    "id": "RL-00",
-   "title": "Created 11 of 11 role users",
-   "ok": true,
-   "detail": "manager,branch_manager,officer,passing_officer,clerk,auditor,cashier,accountant,loan_officer,data_operator,user"
+   "title": "Created 0 of 11 role users",
+   "ok": false,
+   "detail": ""
   },
   {
    "id": "RL-01",

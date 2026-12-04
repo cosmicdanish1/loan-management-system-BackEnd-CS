@@ -1,0 +1,165 @@
+{
+ "suite": "16-demand-fresh2033",
+ "ranAt": "2026-12-04T11:16:26.057Z",
+ "seconds": 3.076,
+ "total": 26,
+ "failed": 3,
+ "results": [
+  {
+   "id": "DM-00",
+   "title": "Found a real member with a running loan to generate against",
+   "ok": true,
+   "detail": "{\"mbno\":\"610019018\",\"emi\":\"145605.0000\"}"
+  },
+  {
+   "id": "DM-01",
+   "title": "Generate with an invalid month -> 400 (not 500)",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:23.299Z\",\"path\":\"/api/v1/transactions/demand-generat"
+  },
+  {
+   "id": "DM-02",
+   "title": "Generate with a non-numeric year -> 400",
+   "ok": true,
+   "detail": "400"
+  },
+  {
+   "id": "DM-03",
+   "title": "Generate for year 1800 is refused (no silly periods)",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:23.374Z\",\"path\":\"/api/v1/transactions/demand-generat"
+  },
+  {
+   "id": "DM-04",
+   "title": "Generate with a non-numeric member list does not 5xx",
+   "ok": true,
+   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true"
+  },
+  {
+   "id": "DM-05",
+   "title": "Refused requests created no rows",
+   "ok": true,
+   "detail": "0"
+  },
+  {
+   "id": "DM-06",
+   "title": "Generate JAN 2033 for the chosen member succeeds",
+   "ok": true,
+   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"generated\":1,\"alreadyExisted\":0,\"message\":\"Successfully ge"
+  },
+  {
+   "id": "DM-07",
+   "title": "Exactly one demand row, equal to the sum of the member EMIs",
+   "ok": true,
+   "detail": "rows 1; {\"mbno\":\"610019018\",\"totaldemand\":\"145605.00\",\"rln_installment_amount\":\"145605.00\",\"passflag\":\"N\"} vs EMI sum 145605.0000"
+  },
+  {
+   "id": "DM-08",
+   "title": "Repeating the same month does not create more rows (skipped message)",
+   "ok": false,
+   "detail": "409 rows 1 {\"statusCode\":409,\"timestamp\":\"2026-12-04T11:16:23.656Z\",\"path\":\"/api/v1/transactions/demand-generation/generate\",\"metho"
+  },
+  {
+   "id": "DM-09",
+   "title": "3 simultaneous generate requests for the same month give one set of rows",
+   "ok": true,
+   "detail": "rows 1; 201,409,409"
+  },
+  {
+   "id": "DM-10",
+   "title": "Preview of a valid file: 2 valid rows",
+   "ok": true,
+   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"rows\":[{\"key\":\"2-9999962696\",\"rowNo\":2,\"memberId\":\"9999962696\",\"memberName\":\"QATEST JB126268\",\"department\":\"QA\",\""
+  },
+  {
+   "id": "DM-11",
+   "title": "Mixed file: 1 valid; duplicate, unknown member, negative, text, total mismatch and blank member are errors",
+   "ok": true,
+   "detail": "201 {\"sheetName\":\"Sheet1\",\"availableSheets\":[\"Sheet1\"],\"total\":7,\"valid\":1,\"errors\":6,\"flagged\":0,\"columns\":[\"S.NO\",\"YYMM\",\"CODE\",\"MS.NO\",\"PS.NO\",\"NAME\",\"TOTAL\",\"R/D\",\"R/LOAN\",\"E/LOAN\",\"INTT\"],\"matchedBy\":{\"MEMBER_NO\":5,\"HONO\":0},\"fileName\":\"mixed.xlsx\",\"strictness\":\"STRICT\"}"
+  },
+  {
+   "id": "DM-12",
+   "title": "File without the member column -> 400 with a clear message",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:24.054Z\",\"path\":\"/api/v1/transactions/demand-generation/import-preview\","
+  },
+  {
+   "id": "DM-13",
+   "title": "File with only a header -> 400",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:24.075Z\",\"path\":\"/api/v1/transactions/demand-generation/import-preview\","
+  },
+  {
+   "id": "DM-14",
+   "title": "Text renamed to .xlsx -> 400, no fake preview",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:24.097Z\",\"path\":\"/api/v1/transactions/demand-generation/import-preview\",\"method\":\"POST\",\"err"
+  },
+  {
+   "id": "DM-15",
+   "title": "Executable file is refused",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:24.117Z\",\"path\":\"/api/v1/transactions/demand-generat"
+  },
+  {
+   "id": "DM-16",
+   "title": "Preview with no file -> 400",
+   "ok": true,
+   "detail": "400"
+  },
+  {
+   "id": "DM-17",
+   "title": "5,000-row file previews in under 20 s without 5xx",
+   "ok": true,
+   "detail": "201 374ms"
+  },
+  {
+   "id": "DM-18",
+   "title": "Process with invalid month / year -> 400",
+   "ok": true,
+   "detail": "400,400"
+  },
+  {
+   "id": "DM-19",
+   "title": "Process with a forged row for a member that does not exist saves nothing (no 5xx)",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:24.849Z\",\"path\":\"/api/v1/transactions/demand-generation/import-process\",\"method\":\"POST\",\"err rows 0"
+  },
+  {
+   "id": "DM-20",
+   "title": "Process with a negative amount row skips it",
+   "ok": false,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:16:24.975Z\",\"path\":\"/api/v1/transactions/demand-generation/import-process\",\"method\":\"POST\",\"err"
+  },
+  {
+   "id": "DM-21",
+   "title": "Process the valid preview: 2 rows saved",
+   "ok": true,
+   "detail": "201 rows 2 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"recordCount\":2,\"sk"
+  },
+  {
+   "id": "DM-22",
+   "title": "Importing the same file twice for the same month does not create duplicate demand rows",
+   "ok": true,
+   "detail": "rows 2 -> 2; 201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"recordCount\":2,\"sk"
+  },
+  {
+   "id": "DM-23",
+   "title": "Two simultaneous imports do not duplicate rows",
+   "ok": true,
+   "detail": "rows 2; 201,201"
+  },
+  {
+   "id": "DM-24",
+   "title": "Demand serial numbers are unique across the table",
+   "ok": false,
+   "detail": "[{\"dmnd_srno\":0,\"c\":\"334078\"}]"
+  },
+  {
+   "id": "DM-25",
+   "title": "Demand list report for JAN 2033 loads and shows the member",
+   "ok": true,
+   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":[{\"id\":1611,\"memberNo\":\"610019018\",\"month\":1,\"year\":203"
+  }
+ ]
+}

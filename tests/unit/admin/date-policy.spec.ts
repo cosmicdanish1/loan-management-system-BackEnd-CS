@@ -1,7 +1,7 @@
 // Date settings (Day End > Date settings): per window, the Day-End WORKING date (default) or the real SYSTEM date (India time).
 import * as fs from 'fs';
 import * as path from 'path';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { DatePolicyService } from '../../../src/modules/admin/services/date-policy.service';
 import { DATE_POLICY_WINDOWS, DATE_POLICY_KEYS, DATE_POLICY_FILE_FORMAT } from '../../../src/modules/admin/date-policy-windows';
 import { getDatePolicyMode, resolvePostingDate, systemDateText, postingDateAsDate } from '../../../src/modules/shared/utils/posting-date';
@@ -63,16 +63,21 @@ describe('resolvePostingDate', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-const svcWith = (state: { rows?: any[]; current?: any[] } = {}) => {
+const FUTURE = () => new Date(Date.now() + 10 * 60_000).toISOString();
+const svcWith = (state: { rows?: any[]; current?: any[]; unlockedUntil?: string | null; confirm?: jest.Mock } = {}) => {
   const qr: any = {
     connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(),
     query: jest.fn(async (sql: string) => (/SELECT window_key, mode FROM window_date_policy/.test(sql) ? state.current ?? [] : [])),
   };
   const ds: any = {
-    query: jest.fn(async (sql: string) => (/SELECT window_key, mode, updated_by/.test(sql) ? state.rows ?? [] : [])),
+    query: jest.fn(async (sql: string) => {
+      if (/FROM system_settings/.test(sql)) { const u = state.unlockedUntil === undefined ? FUTURE() : state.unlockedUntil; return u ? [{ value: u }] : []; }
+      return /SELECT window_key, mode, updated_by/.test(sql) ? state.rows ?? [] : [];
+    }),
     createQueryRunner: jest.fn(() => qr),
   };
-  return { svc: new DatePolicyService(ds), ds, qr };
+  const twofa: any = { confirmAdminOperation: state.confirm ?? jest.fn(async () => undefined) };
+  return { svc: new DatePolicyService(ds, twofa), ds, qr, twofa };
 };
 
 describe('DatePolicyService.list', () => {
@@ -136,6 +141,54 @@ describe('DatePolicyService.save', () => {
     const { svc, qr } = svcWith();
     await svc.save([{ windowKey: 'LOAN_APP', mode: 'SYSTEM' }], 'admin', 'import');
     expect(qr.query.mock.calls.find((c: any[]) => /window_date_policy_log/.test(c[0]))[1][4]).toBe('import');
+  });
+});
+
+describe('DatePolicyService lock (ES-625)', () => {
+  it('is locked when nothing is stored, when the unlock ran out, or when the stored value is bad', async () => {
+    expect((await svcWith({ unlockedUntil: null }).svc.getLockState()).locked).toBe(true);
+    expect((await svcWith({ unlockedUntil: new Date(Date.now() - 1000).toISOString() }).svc.getLockState()).locked).toBe(true);
+    expect((await svcWith({ unlockedUntil: 'garbage' }).svc.getLockState()).locked).toBe(true);
+  });
+  it('is open while an unlock is still running, and says until when', async () => {
+    const until = FUTURE();
+    expect(await svcWith({ unlockedUntil: until }).svc.getLockState()).toMatchObject({ locked: false, unlockedUntil: until });
+  });
+  it('a locked setting refuses a save and writes nothing', async () => {
+    const { svc, ds } = svcWith({ unlockedUntil: null });
+    await expect(svc.save([{ windowKey: 'LOAN_APP', mode: 'SYSTEM' }], 'admin')).rejects.toMatchObject({ response: { code: 'DATE_POLICY_LOCKED' } });
+    expect(ds.createQueryRunner).not.toHaveBeenCalled();
+  });
+  it('a locked setting refuses a file import too (it saves through the same door)', async () => {
+    const { svc } = svcWith({ unlockedUntil: null });
+    await expect(svc.save([{ windowKey: 'LOAN_APP', mode: 'SYSTEM' }], 'admin', 'import')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+  it('unlock needs the password and approver code check to pass, then stores the end time and logs it', async () => {
+    const { svc, ds, twofa } = svcWith({ unlockedUntil: null });
+    await svc.unlock({ id: 7, username: 'admin' }, 'pw', '123456');
+    expect(twofa.confirmAdminOperation).toHaveBeenCalledWith({ id: 7 }, 'pw', '123456');
+    const sql = ds.query.mock.calls.map((c: any[]) => c[0]).join(' | ');
+    expect(sql).toMatch(/INSERT INTO system_settings/); expect(sql).toMatch(/window_date_policy_log/);
+  });
+  it('a wrong code does not unlock: nothing is stored', async () => {
+    const { svc, ds } = svcWith({ unlockedUntil: null, confirm: jest.fn(async () => { throw new ForbiddenException('Approval code is not correct'); }) });
+    await expect(svc.unlock({ id: 7, username: 'admin' }, 'pw', '000000')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(ds.query.mock.calls.some((c: any[]) => /INSERT INTO system_settings/.test(c[0]))).toBe(false);
+  });
+  it('lock removes the stored end time and logs only when it was open', async () => {
+    const open = svcWith(); await open.svc.lock('admin');
+    expect(open.ds.query.mock.calls.some((c: any[]) => /DELETE FROM system_settings/.test(c[0]))).toBe(true);
+    expect(open.ds.query.mock.calls.some((c: any[]) => /window_date_policy_log/.test(c[0]))).toBe(true);
+    const shut = svcWith({ unlockedUntil: null }); await shut.svc.lock('admin');
+    expect(shut.ds.query.mock.calls.some((c: any[]) => /window_date_policy_log/.test(c[0]))).toBe(false);
+  });
+  it('a window dated by a fixed rule cannot be switched to System date (but WORKING is accepted, so an exported file still imports)', () => {
+    const { svc } = svcWith();
+    expect(() => svc.validate([{ windowKey: 'FIN_YEAR_CLOSING', mode: 'SYSTEM' }])).toThrow(/fixed rule/);
+    expect(svc.validate([{ windowKey: 'FIN_YEAR_CLOSING', mode: 'WORKING' }])).toHaveLength(1);
+  });
+  it('every window that is not wired says why it is fixed', () => {
+    for (const w of DATE_POLICY_WINDOWS.filter((x) => !x.wired)) expect((w.fixedReason ?? '').length).toBeGreaterThan(10);
   });
 });
 

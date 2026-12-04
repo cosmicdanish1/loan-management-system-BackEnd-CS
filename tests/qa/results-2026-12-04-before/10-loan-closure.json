@@ -1,0 +1,69 @@
+{
+ "suite": "10-loan-closure",
+ "ranAt": "2026-11-03T09:49:01.411Z",
+ "seconds": 3.877,
+ "total": 10,
+ "failed": 1,
+ "results": [
+  {
+   "id": "CL-01",
+   "title": "Second disbursement voucher for same case refused",
+   "ok": true,
+   "detail": "400 "
+  },
+  {
+   "id": "CL-02",
+   "title": "Passing both vouchers must pay out the loan only ONCE (1 loan row; cash leg once)",
+   "ok": false,
+   "detail": "pass1 201, pass2 0; loan rows 1; cash legs {\"cr\":\"0\",\"n\":\"0\"}"
+  },
+  {
+   "id": "CL-03",
+   "title": "3 simultaneous EMI payments: each success lowers the balance by one principal part (ok=3)",
+   "ok": true,
+   "detail": "balance 60000 -> 52500; ledger principal 7500.00; ok=3; statuses 201,201,201"
+  },
+  {
+   "id": "CL-04",
+   "title": "No duplicate installment is applied twice in the repayment ledger",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "CL-05",
+   "title": "Quote works",
+   "ok": true,
+   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"loanCaseNo\":\"889262\",\"closureDate\":\"2026-11-03\",\"outstandingPrincipal\":52500,\"payrollLagPrincipalOffset\":0,\"nrPri"
+  },
+  {
+   "id": "CL-06",
+   "title": "Quote with a huge NEGATIVE adjustment (waiver) must not produce a negative payable",
+   "ok": true,
+   "detail": "201 total=undefined {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"loanCaseNo\":\"889262\",\"closureDate\":\"2026-11-03\",\"outstandingPrincipal\":52"
+  },
+  {
+   "id": "CL-07",
+   "title": "Quote with a closure date before disbursement is refused or handled (no negative interest)",
+   "ok": true,
+   "detail": "201 total=undefined"
+  },
+  {
+   "id": "CL-08",
+   "title": "Execute early closure with a -999,999,999 adjustment (free waiver) is refused",
+   "ok": true,
+   "detail": "400; balance 52500 -> 52500; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:49:00.132Z\",\"path\":\"/api/v1/loans/early-closure/execute/889262\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message\":\"Th"
+  },
+  {
+   "id": "CL-09",
+   "title": "Normal early closure executes and zeroes the balance (or reports approval-code gate)",
+   "ok": true,
+   "detail": "201; balance 52500 -> 0; {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"message\":\"Loan 889262 closed early as of 2026-11-03. Final"
+  },
+  {
+   "id": "CL-10",
+   "title": "Executing early closure twice is refused",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:49:00.422Z\",\"path\":\"/api/v1/loans/early-closure/execute/889262\",\"method\":\"P; closure ledger rows 0"
+  }
+ ]
+}

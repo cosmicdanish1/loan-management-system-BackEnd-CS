@@ -19,6 +19,7 @@ import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { AppModule } from '../app.module';
 import { buildSwaggerConfig } from '../config/swagger.config';
+import { enrichOpenApiDocument } from '../config/swagger-enricher';
 
 // The runtime global prefix (see main.ts: API_PREFIX, default 'api/v1'). The
 // OpenAPI paths are prefix-less (e.g. /auth/login); Postman/markdown prepend
@@ -36,6 +37,8 @@ async function buildDocument(): Promise<OpenAPIObject> {
     logger: false,
   });
   const document = SwaggerModule.createDocument(app, buildSwaggerConfig());
+  const added = enrichOpenApiDocument(app, document);
+  console.log(`Enricher: documented query params on ${added.queryAdded} and request bodies on ${added.bodyAdded} operations that had none.`);
   await app.close();
   return document;
 }

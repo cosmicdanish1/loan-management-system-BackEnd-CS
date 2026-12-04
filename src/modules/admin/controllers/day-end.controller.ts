@@ -119,7 +119,24 @@ export class DayEndController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Date settings: every configurable window with its mode (WORKING or SYSTEM)' })
   async getDatePolicy() {
-    return { windows: await this.datePolicy.list() };
+    return { windows: await this.datePolicy.list(), lock: await this.datePolicy.getLockState() };
+  }
+
+  // ES-625: the settings are locked; changing them needs the admin's password and an approver's authenticator code.
+  @RequireMenuAction('DAY_END')
+  @Post('date-policy/unlock')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Unlock the date settings for a short time (password + approver code)' })
+  async unlockDatePolicy(@Body() body: { password?: string; code?: string }, @CurrentUser() user: any) {
+    return { lock: await this.datePolicy.unlock({ id: user?.id, username: user?.username || 'admin' }, String(body?.password ?? ''), String(body?.code ?? '')) };
+  }
+
+  @RequireMenuAction('DAY_END')
+  @Post('date-policy/lock')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Lock the date settings again at once' })
+  async lockDatePolicy(@CurrentUser() user: any) {
+    return { lock: await this.datePolicy.lock(user?.username || 'admin') };
   }
 
   @RequireMenuAction('DAY_END')

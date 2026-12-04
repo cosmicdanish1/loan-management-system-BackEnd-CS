@@ -1,0 +1,537 @@
+[
+ {
+  "m": "post",
+  "p": "/auth/login",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/refresh",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/logout",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/login/verify",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/login/enroll/begin",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/login/enroll/confirm",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/forgot/verify",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/forgot/reset",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/enroll/begin",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/enroll/confirm",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "put",
+  "p": "/auth/2fa/prefs",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/devices/forget",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/loan/enroll/begin",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/loan/enroll/confirm",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/loan/disable",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/admin/reset-loan/{userid}",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/disable",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/recovery/regenerate",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "put",
+  "p": "/auth/2fa/settings",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "put",
+  "p": "/auth/2fa/guards",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "put",
+  "p": "/auth/2fa/approvers",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "put",
+  "p": "/auth/2fa/users/{userid}/require",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/admin/reset/{userid}",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/auth/2fa/admin/unlock/{userid}",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/admin/day-end/initiate",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "post",
+  "p": "/admin/day-end/initialize",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "delete",
+  "p": "/admin/day-end/working-date",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "put",
+  "p": "/admin/day-end/date-policy",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 18,
+  "cMsg": "\\"
+ },
+ {
+  "m": "post",
+  "p": "/admin/day-end/date-policy/unlock",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 403,
+  "cMs": 18,
+  "cMsg": "Enter your password and a current approver code."
+ },
+ {
+  "m": "post",
+  "p": "/admin/day-end/date-policy/lock",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 201,
+  "cMs": 28,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/admin/day-end/date-policy/import/preview",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 19,
+  "cMsg": "This is not a Date settings file (it was not exported from this window)."
+ },
+ {
+  "m": "post",
+  "p": "/admin/day-end/date-policy/import",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 17,
+  "cMsg": "This is not a Date settings file (it was not exported from this window)."
+ },
+ {
+  "m": "post",
+  "p": "/admin/backup/create",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 201,
+  "cMs": 22476,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/admin/backup/restore",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "put",
+  "p": "/admin/backup/schedule",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 200,
+  "cMs": 47,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/admin/backup/schedule/run-now",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 201,
+  "cMs": 43,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "delete",
+  "p": "/admin/backup/{filename}",
+  "hold": true,
+  "A": 401
+ },
+ {
+  "m": "post",
+  "p": "/admin/financial-year/create",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 24,
+  "cMsg": "Start date and end date must be valid dates."
+ },
+ {
+  "m": "delete",
+  "p": "/admin/financial-year/{yearCode}",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "post",
+  "p": "/admin/financial-year/transfer-entries",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 201,
+  "cMs": 11656,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/admin/financial-year/balance-transfer",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 22,
+  "cMsg": "Balance transfer failed: amount must be a number greater than zero"
+ },
+ {
+  "m": "post",
+  "p": "/admin/financial-year/pl-year-end-process",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 201,
+  "cMs": 32,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/admin/financial-year/close-year",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "post",
+  "p": "/rd/closing/{mbno}/{yearcode}/close",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 22,
+  "cMsg": "RD financial year 1 is already closed for member 1 (closed at Fri Nov 13 2026 23:50:56 GMT+0530 (Ind"
+ },
+ {
+  "m": "post",
+  "p": "/rd/closing/{yearcode}/close-all",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "post",
+  "p": "/loans/reagreement/apply",
+  "hold": false,
+  "A": 401,
+  "B": 400,
+  "C": 400,
+  "cMs": 37,
+  "cMsg": "Number of installments must be a whole number of at least 1; Interest rate must be a number, zero or"
+ },
+ {
+  "m": "post",
+  "p": "/utilities/data-correction/auto-fix",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 22,
+  "cMsg": "data-correction/auto-fix changes data in bulk. Review GET /utilities/data-consistency/check first, t"
+ },
+ {
+  "m": "post",
+  "p": "/utilities/data-correction/orphaned-records",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 21,
+  "cMsg": "data-correction/orphaned-records changes data in bulk. Review GET /utilities/data-consistency/check "
+ },
+ {
+  "m": "post",
+  "p": "/utilities/data-correction/balance-discrepancies",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 19,
+  "cMsg": "data-correction/balance-discrepancies changes data in bulk. Review GET /utilities/data-consistency/c"
+ },
+ {
+  "m": "post",
+  "p": "/utilities/data-correction/remove-duplicates",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 17,
+  "cMsg": "Record type must be text."
+ },
+ {
+  "m": "post",
+  "p": "/utilities/data-correction/fix-integrity",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 19,
+  "cMsg": "data-correction/fix-integrity changes data in bulk. Review GET /utilities/data-consistency/check fir"
+ },
+ {
+  "m": "post",
+  "p": "/utilities/data-correction/recalculate-balances",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 21,
+  "cMsg": "data-correction/recalculate-balances changes data in bulk. Review GET /utilities/data-consistency/ch"
+ },
+ {
+  "m": "patch",
+  "p": "/deposits/fixed-deposits/{id}/close",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 16,
+  "cMsg": "Closure date must be a valid date."
+ },
+ {
+  "m": "patch",
+  "p": "/deposits/recurring-deposits/{id}/close",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 20,
+  "cMsg": "Closure date must be a valid date."
+ },
+ {
+  "m": "post",
+  "p": "/transactions/demand-generation/import-preview",
+  "hold": false,
+  "A": 401,
+  "B": 400,
+  "C": 400,
+  "cMs": 19,
+  "cMsg": "No file was uploaded."
+ },
+ {
+  "m": "post",
+  "p": "/transactions/demand-generation/import-process",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 400,
+  "cMs": 19,
+  "cMsg": "Invalid month/year: undefined undefined"
+ },
+ {
+  "m": "post",
+  "p": "/reports/passbook-reset",
+  "hold": false,
+  "A": 401,
+  "B": 400,
+  "C": 400,
+  "cMs": 14,
+  "cMsg": "memberNo is required"
+ },
+ {
+  "m": "post",
+  "p": "/utilities/head-opening-balance/apply/{yearcode}",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 409,
+  "cMs": 21,
+  "cMsg": "Financial year 1 is closed, so its balances cannot be applied."
+ },
+ {
+  "m": "post",
+  "p": "/utilities/financial-year/transfer-entries",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 500,
+  "cMs": 24,
+  "cMsg": "Financial Year Code undefined not found. Please verify the code and try again."
+ },
+ {
+  "m": "post",
+  "p": "/backup/create",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 200,
+  "cMs": 35903,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/backup/validate-destination",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 200,
+  "cMs": 32,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/backup/cleanup",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 200,
+  "cMs": 23,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/report-head-order/reset",
+  "hold": false,
+  "A": 401,
+  "B": 403,
+  "C": 201,
+  "cMs": 50,
+  "cMsg": "Operation completed successfully"
+ },
+ {
+  "m": "post",
+  "p": "/mobile/auth/login",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/mobile/auth/refresh",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/mobile/auth/logout",
+  "note": "covered elsewhere"
+ },
+ {
+  "m": "post",
+  "p": "/admin/mobile/members/{mbno}/reset-mpin",
+  "hold": true,
+  "A": 401,
+  "B": 404
+ },
+ {
+  "m": "post",
+  "p": "/system-update/upload",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "post",
+  "p": "/system-update/remote/download",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "post",
+  "p": "/system-update/apply",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ },
+ {
+  "m": "delete",
+  "p": "/system-update/pending",
+  "hold": true,
+  "A": 401,
+  "B": 403
+ }
+]

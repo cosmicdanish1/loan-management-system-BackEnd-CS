@@ -958,6 +958,18 @@ export class TwoFaService implements OnModuleInit {
     catch (e: any) { throw bad(e?.message || 'Approval code is not correct'); }
   }
 
+  /**
+   * For another module's administrator-only step (e.g. unlocking Date settings, ES-625): the logged-in admin's
+   * password AND an approver's code. Same rules and safety valve as switching a protection off: when no approver other
+   * than the admin could give a code, the password alone is enough, so the step can never lock everybody out.
+   */
+  async confirmAdminOperation(actor: { id: number }, password: string, code: string): Promise<void> {
+    if (!password) {
+      throw new ForbiddenException({ statusCode: 403, code: 'GUARD_OFF_CONFIRM_REQUIRED', message: 'Enter your password and a current approver code.' });
+    }
+    await this.confirmAdminAction(actor.id, password, code);
+  }
+
   async saveGuards(
     patch: Record<string, Partial<GuardConfig>>,
     actor: { id: number; username: string },

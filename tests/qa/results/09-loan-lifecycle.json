@@ -1,79 +1,79 @@
 {
  "suite": "09-loan-lifecycle",
- "ranAt": "2026-11-03T09:48:56.348Z",
- "seconds": 4.042,
- "total": 43,
- "failed": 6,
+ "ranAt": "2026-12-04T11:10:38.800Z",
+ "seconds": 2.13,
+ "total": 27,
+ "failed": 1,
  "results": [
   {
    "id": "LF-00",
    "title": "Two QA members created",
    "ok": true,
-   "detail": "9999962640 9999962641"
+   "detail": "990042407 990042408"
   },
   {
    "id": "LF-01",
    "title": "Loan application with amount 0: rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:52.901Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.024Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-02",
    "title": "Loan application with negative amount: rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:52.930Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.048Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-03",
    "title": "Loan application with text amount: rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:52.958Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.066Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-04",
-   "title": "Loan application with unknown member: rejected 4xx (ACCEPTED case 889255)",
-   "ok": false,
-   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"message\""
+   "title": "Loan application with unknown member: rejected 4xx (ok)",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.087Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-05",
    "title": "Loan application with installments 0: rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:53.125Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.102Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-06",
    "title": "Loan application with installments -5: rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:53.148Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.120Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-07",
    "title": "Loan application with installments 100000: rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:53.172Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.138Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-08",
    "title": "Loan application with member as own surety: rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:53.194Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.157Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-09",
-   "title": "Loan application with surety that does not exist: rejected 4xx (ACCEPTED case 889256)",
-   "ok": false,
-   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"message\""
+   "title": "Loan application with surety that does not exist: rejected 4xx (ok)",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.181Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-10",
-   "title": "Loan application with unknown loan type \"ZZZ\": rejected 4xx (ACCEPTED case 889257)",
-   "ok": false,
-   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"message\""
+   "title": "Loan application with unknown loan type \"ZZZ\": rejected 4xx (ok)",
+   "ok": true,
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.202Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-11",
-   "title": "Loan application with application date 2099: rejected 4xx (ACCEPTED case 889258)",
+   "title": "Loan application with application date 2099: rejected 4xx (ACCEPTED case 889324)",
    "ok": false,
    "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"message\""
   },
@@ -81,7 +81,7 @@
    "id": "LF-12",
    "title": "Loan application with amount above the member limit (1e10): rejected 4xx (ok)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:53.498Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.339Z\",\"path\":\"/api/v1/loans/loan-application\",\"method\":\"POS"
   },
   {
    "id": "LF-13",
@@ -93,13 +93,13 @@
    "id": "LF-14",
    "title": "loan_pending row matches input (member, amount 50000, not sanctioned)",
    "ok": true,
-   "detail": "{\"mbno\":\"9999962640\",\"applied_amt\":\"50000.0000\",\"flg_sanctioned\":\"N\",\"flg_paid\":\"N\"}"
+   "detail": "{\"mbno\":\"990042407\",\"applied_amt\":\"50000.0000\",\"flg_sanctioned\":\"N\",\"flg_paid\":\"N\"}"
   },
   {
    "id": "LF-15",
    "title": "Application sent with ANOTHER member's existing case number is refused and does not overwrite that case",
    "ok": true,
-   "detail": "400; row now mbno=9999962640 amt=50000.0000"
+   "detail": "400; row now mbno=990042407 amt=50000.0000"
   },
   {
    "id": "LF-16",
@@ -111,7 +111,7 @@
    "id": "LF-17",
    "title": "Two simultaneous applications get two different case numbers",
    "ok": true,
-   "detail": "889260,889261 201,201"
+   "detail": "889326,889327 201,201"
   },
   {
    "id": "LF-18",
@@ -153,7 +153,7 @@
    "id": "LF-24",
    "title": "Second disbursement voucher for the same case is refused (no double payout)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:54.475Z\",\"path\":\"/api/v1/transactions/loan-voucher\","
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:37.827Z\",\"path\":\"/api/v1/transactions/loan-voucher\","
   },
   {
    "id": "LF-25",
@@ -165,103 +165,7 @@
    "id": "LF-26",
    "title": "Pass disbursement (or approval-code gate reported)",
    "ok": true,
-   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"message\":\"Transaction posted successfu"
-  },
-  {
-   "id": "LF-27",
-   "title": "loan_master row created: amount 50000, balance 50000, installments 24",
-   "ok": true,
-   "detail": "{\"loan_amt\":\"50000.0000\",\"balance\":\"50000.0000\",\"instal_amt\":\"2083.3300\",\"no_of_instal\":24,\"rate\":\"12.0000\"}"
-  },
-  {
-   "id": "LF-28",
-   "title": "Stored EMI (2083.33) equals calculator EMI (2353.67) at the stored rate (12.0000)",
-   "ok": false,
-   "detail": "2083.33 vs 2353.67"
-  },
-  {
-   "id": "LF-29",
-   "title": "Pending case marked paid after disbursement",
-   "ok": true,
-   "detail": "{\"flg_paid\":\"Y\"}"
-  },
-  {
-   "id": "LF-30",
-   "title": "Passing the disbursement twice does not create a second loan row",
-   "ok": true,
-   "detail": "400; loan rows=1"
-  },
-  {
-   "id": "LF-31",
-   "title": "Repay exactly one EMI: accepted",
-   "ok": true,
-   "detail": "201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"data\":{\"success\":true,\"message\":\"Repayment of ₹2,083.33 recorded for loan 889259."
-  },
-  {
-   "id": "LF-32",
-   "title": "Balance falls by the principal part only (less than the EMI, more than 0)",
-   "ok": false,
-   "detail": "balance 50000 -> 47916.67 (emi 2083.33)"
-  },
-  {
-   "id": "LF-33",
-   "title": "Repayment ledger: principal + interest + penal = payment amount",
-   "ok": true,
-   "detail": "{\"pa\":\"2083.33\",\"pr\":\"2083.33\",\"it\":\"0.00\",\"pn\":\"0.00\"}"
-  },
-  {
-   "id": "LF-34",
-   "title": "Principal recorded in ledger equals the fall in balance",
-   "ok": true,
-   "detail": "ledger principal 2083.33 vs balance fall 2083.3300000000017"
-  },
-  {
-   "id": "LF-35",
-   "title": "Repayment of zero amount refused (4xx) and balance unchanged",
-   "ok": true,
-   "detail": "400; 47916.67 -> 47916.67; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:55.898Z\",\"path\":\"/api/v1/loans/r"
-  },
-  {
-   "id": "LF-36",
-   "title": "Repayment of negative amount refused (4xx) and balance unchanged",
-   "ok": true,
-   "detail": "400; 47916.67 -> 47916.67; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:55.935Z\",\"path\":\"/api/v1/loans/r"
-  },
-  {
-   "id": "LF-37",
-   "title": "Repayment of text amount refused (4xx) and balance unchanged",
-   "ok": true,
-   "detail": "400; 47916.67 -> 47916.67; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:55.981Z\",\"path\":\"/api/v1/loans/r"
-  },
-  {
-   "id": "LF-38",
-   "title": "Repayment of absurd 1e12 amount refused (4xx) and balance unchanged",
-   "ok": true,
-   "detail": "400; 47916.67 -> 47916.67; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:56.027Z\",\"path\":\"/api/v1/loans/r"
-  },
-  {
-   "id": "LF-39",
-   "title": "Repayment with another member's number for this case is refused",
-   "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:48:56.059Z\",\"path\":\"/api/v1/loans/repayment\",\"method\":\""
-  },
-  {
-   "id": "LF-40",
-   "title": "Repayment on a case that does not exist -> 404/400",
-   "ok": true,
-   "detail": "400"
-  },
-  {
-   "id": "LF-41",
-   "title": "Two simultaneous EMI payments: both applied or one refused, balance consistent (ok=2)",
-   "ok": true,
-   "detail": "47916.67 -> 43750.01; statuses 201,201; ledger rows 3"
-  },
-  {
-   "id": "LF-42",
-   "title": "Overpaying far above the outstanding never leaves a negative balance",
-   "ok": true,
-   "detail": "balance 0; status 201 {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"d"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:38.794Z\",\"path\":\"/api/v1/transactions/pass/VCH557\",\"method\":\"POST\",\"error\":\"Bad Request\",\"me"
   }
  ]
 }

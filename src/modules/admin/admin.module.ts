@@ -51,10 +51,12 @@ import { CertificateField } from './entities/certificate-field.entity';
 import { PassbookTemplate, PassbookField, PassbookPagePosition, Designation, CastCategory, MemberBalance, BankMember, Office, Wing, SbAccount, FundsMaster, FinancialYear } from './entities';
 import { LoanAccount } from '../loan/entities/loan-account.entity';
 import { Member } from '../member/entities/member.entity';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [
     ScheduleModule.forRoot(),
+    AuthModule, // ES-625: Date settings unlock uses TwoFaService (password + approver code)
     TypeOrmModule.forFeature([
       UserMaster,
       UserLevelMaster,

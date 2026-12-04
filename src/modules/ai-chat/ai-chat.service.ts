@@ -112,6 +112,21 @@ export function redact(text: string): string {
     .replace(/\b\d(?:[ -]?\d){8,}\b/g, '[number]');
 }
 
+/**
+ * "Ask assistant" on an error message (ES-441). The frontend (utils/askAssistant.ts) opens every such question with
+ * this exact sentence, followed by the text the employee saw. The service recognises it to add the explainer rules.
+ */
+export const ERROR_QUESTION_PREFIX = 'Why did this fail and what should I do? The screen said:';
+export const isErrorQuestion = (text?: string): boolean => typeof text === 'string' && text.startsWith(ERROR_QUESTION_PREFIX);
+
+const ERROR_EXPLAINER_PROMPT =
+  `\n\n## Explaining an error\n` +
+  `The employee is asking about a message the screen just showed them. Explain in plain, short words what it means and give the ` +
+  `numbered steps to fix it, using the documentation excerpts and the role and screen above. If the message says they lack a right, ` +
+  `name the role that can do it. If the message looks like a program fault (server error, "reference" id, nothing they can correct), ` +
+  `say so, tell them not to retry repeatedly, and suggest raising a query in Support Desk with the message. ` +
+  `Never invent a cause the message and the documentation do not support; if unsure, say so.`;
+
 // Pause before the single retry of a provider call that failed with a brief hiccup.
 const RETRY_DELAY_MS = 400;
 
@@ -456,10 +471,13 @@ export class AiChatService {
   }
 
   private buildSystemPrompt(messages: Array<{ role: string; content: string }>, ctx: AiChatContext = {}): { system: string; sources: AiChatSource[] } {
-    const base = this.withUserContext(ctx);
+    const userTurns = messages.filter((m) => m.role === 'user').map((m) => m.content);
+    const asksAboutError = isErrorQuestion(userTurns[userTurns.length - 1]);
+    const base = asksAboutError ? `${this.withUserContext(ctx)}${ERROR_EXPLAINER_PROMPT}` : this.withUserContext(ctx);
     if (!this.knowledge || this.knowledge.size() === 0) return { system: base, sources: [] };
     // the last two user turns, so a short follow-up ("and for RD?") still finds the topic
-    const users = messages.filter((m) => m.role === 'user').slice(-2).map((m) => m.content);
+    // (an error question is searched by the message that was on screen, not by its fixed opening words)
+    const users = userTurns.slice(-2).map((q) => (isErrorQuestion(q) ? q.slice(ERROR_QUESTION_PREFIX.length) : q));
     const hits = this.knowledge.search(users.join(' '), MAX_PASSAGES);
     if (hits.length === 0) {
       return {

@@ -106,7 +106,7 @@ const d = (r) => { let x = r.json && r.json.data; while (x && x.success !== unde
   s.check('UT-39', 'Deleting a real head with children/postings (L1004) is refused and the head still exists', del2.status >= 400 && Number(stillThere) === 1, `${del2.status}; exists=${stillThere}`);
   const del3 = await call('DELETE', '/utilities/head-master/NOPE_NOT_THERE');
   s.check('UT-40', 'Deleting a head that does not exist -> 404', del3.status === 404, `${del3.status}`);
-  const code3 = 'ZS' + Date.now().toString().slice(-5);
+  const code3 = 'Z' + Date.now().toString().slice(-4);
   await call('POST', '/utilities/head-master', { code: code3, parentCode: 'L1000', headName: 'QA DELETE ME', headType: 'OTH', interest: 'N', pflag: 'L', opBal: 0 });
   const del4 = await call('DELETE', `/utilities/head-master/${code3}`);
   s.check('UT-41', 'Deleting an unused own QA head works', del4.status < 300, `${del4.status}`);

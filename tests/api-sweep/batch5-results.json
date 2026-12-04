@@ -1,0 +1,2097 @@
+{
+ "res": [
+  {
+   "path": "/utilities/health/diagnostics",
+   "status": 200,
+   "p50": 6149,
+   "max": 6911,
+   "url": "http://localhost:3001/api/v1/utilities/health/diagnostics"
+  },
+  {
+   "path": "/utilities/health/status",
+   "status": 200,
+   "p50": 4801,
+   "max": 4966,
+   "url": "http://localhost:3001/api/v1/utilities/health/status"
+  },
+  {
+   "path": "/utilities/data-consistency/check",
+   "status": 200,
+   "p50": 4761,
+   "max": 5056,
+   "url": "http://localhost:3001/api/v1/utilities/data-consistency/check"
+  },
+  {
+   "path": "/utilities/balance/member/{memberId}",
+   "status": 200,
+   "p50": 3548,
+   "max": 6286,
+   "url": "http://localhost:3001/api/v1/utilities/balance/member/610000040"
+  },
+  {
+   "path": "/utilities/balance/member/{memberId}/realtime",
+   "status": 200,
+   "p50": 3371,
+   "max": 3889,
+   "url": "http://localhost:3001/api/v1/utilities/balance/member/610000040/realtime"
+  },
+  {
+   "path": "/reports/member-loan-detail",
+   "status": 200,
+   "p50": 2189,
+   "max": 2359,
+   "url": "http://localhost:3001/api/v1/reports/member-loan-detail"
+  },
+  {
+   "path": "/dashboard-summary/cash-trend",
+   "status": 200,
+   "p50": 1128,
+   "max": 1276,
+   "url": "http://localhost:3001/api/v1/dashboard-summary/cash-trend?days=1"
+  },
+  {
+   "path": "/print-voucher/journal/list/by-date",
+   "status": 200,
+   "p50": 1021,
+   "max": 1056,
+   "url": "http://localhost:3001/api/v1/print-voucher/journal/list/by-date"
+  },
+  {
+   "path": "/print-voucher/list/by-date",
+   "status": 200,
+   "p50": 957,
+   "max": 1106,
+   "url": "http://localhost:3001/api/v1/print-voucher/list/by-date"
+  },
+  {
+   "path": "/utilities/head-master",
+   "status": 200,
+   "p50": 792,
+   "max": 1010,
+   "url": "http://localhost:3001/api/v1/utilities/head-master"
+  },
+  {
+   "path": "/reports/passbook-printing",
+   "status": 200,
+   "p50": 788,
+   "max": 882,
+   "url": "http://localhost:3001/api/v1/reports/passbook-printing"
+  },
+  {
+   "path": "/reports/surety-register",
+   "status": 200,
+   "p50": 739,
+   "max": 872,
+   "url": "http://localhost:3001/api/v1/reports/surety-register"
+  },
+  {
+   "path": "/print-voucher/journal/list/all",
+   "status": 200,
+   "p50": 598,
+   "max": 701,
+   "url": "http://localhost:3001/api/v1/print-voucher/journal/list/all"
+  },
+  {
+   "path": "/reports/voters-list",
+   "status": 200,
+   "p50": 453,
+   "max": 547,
+   "url": "http://localhost:3001/api/v1/reports/voters-list"
+  },
+  {
+   "path": "/utilities/statement/member/{memberId}",
+   "status": 200,
+   "p50": 404,
+   "max": 461,
+   "url": "http://localhost:3001/api/v1/utilities/statement/member/610000040?fromDate=2026-04-01&toDate=2026-12-01"
+  },
+  {
+   "path": "/cashbook/members/active",
+   "status": 200,
+   "p50": 312,
+   "max": 489,
+   "url": "http://localhost:3001/api/v1/cashbook/members/active"
+  },
+  {
+   "path": "/reports/profit-loss",
+   "status": 200,
+   "p50": 264,
+   "max": 335,
+   "url": "http://localhost:3001/api/v1/reports/profit-loss?fromDate=2026-04-01&toDate=2026-12-01&includeZeroTransaction=1"
+  },
+  {
+   "path": "/daybook/active-members",
+   "status": 200,
+   "p50": 261,
+   "max": 441,
+   "url": "http://localhost:3001/api/v1/daybook/active-members"
+  },
+  {
+   "path": "/search/global",
+   "status": 200,
+   "p50": 245,
+   "max": 390,
+   "url": "http://localhost:3001/api/v1/search/global?q=1"
+  },
+  {
+   "path": "/transactions/vouchers/pending",
+   "status": 200,
+   "p50": 230,
+   "max": 247,
+   "url": "http://localhost:3001/api/v1/transactions/vouchers/pending"
+  },
+  {
+   "path": "/dividend/share-snapshot/report",
+   "status": 200,
+   "p50": 211,
+   "max": 373,
+   "url": "http://localhost:3001/api/v1/dividend/share-snapshot/report?month=11&year=2026"
+  },
+  {
+   "path": "/transactions/voucher/{voucherNo}",
+   "status": 200,
+   "p50": 210,
+   "max": 245,
+   "url": "http://localhost:3001/api/v1/transactions/voucher/1"
+  },
+  {
+   "path": "/utilities/head-balance/{code}",
+   "status": 200,
+   "p50": 197,
+   "max": 228,
+   "url": "http://localhost:3001/api/v1/utilities/head-balance/1"
+  },
+  {
+   "path": "/reports/dividend-warrant",
+   "status": 200,
+   "p50": 179,
+   "max": 189,
+   "url": "http://localhost:3001/api/v1/reports/dividend-warrant"
+  },
+  {
+   "path": "/reports/dividend-report",
+   "status": 200,
+   "p50": 171,
+   "max": 211,
+   "url": "http://localhost:3001/api/v1/reports/dividend-report"
+  },
+  {
+   "path": "/backup/test-connection",
+   "status": 200,
+   "p50": 165,
+   "max": 203,
+   "url": "http://localhost:3001/api/v1/backup/test-connection"
+  },
+  {
+   "path": "/transactions/cd/members",
+   "status": 200,
+   "p50": 158,
+   "max": 177,
+   "url": "http://localhost:3001/api/v1/transactions/cd/members"
+  },
+  {
+   "path": "/admin/mobile/phone-quality/members",
+   "status": 200,
+   "p50": 114,
+   "max": 121,
+   "url": "http://localhost:3001/api/v1/admin/mobile/phone-quality/members"
+  },
+  {
+   "path": "/admin/mobile/phone-quality",
+   "status": 200,
+   "p50": 107,
+   "max": 218,
+   "url": "http://localhost:3001/api/v1/admin/mobile/phone-quality"
+  },
+  {
+   "path": "/members/complete-detail/{memberNo}",
+   "status": 200,
+   "p50": 104,
+   "max": 133,
+   "url": "http://localhost:3001/api/v1/members/complete-detail/610000040?fromDate=2026-04-01&toDate=2026-12-01"
+  },
+  {
+   "path": "/admin/saakh-score/{mbno}",
+   "status": 200,
+   "p50": 101,
+   "max": 108,
+   "url": "http://localhost:3001/api/v1/admin/saakh-score/610000040"
+  },
+  {
+   "path": "/easter-eggs/me",
+   "status": 200,
+   "p50": 100,
+   "max": 126,
+   "url": "http://localhost:3001/api/v1/easter-eggs/me"
+  },
+  {
+   "path": "/member-status/summary",
+   "status": 200,
+   "p50": 96,
+   "max": 102,
+   "url": "http://localhost:3001/api/v1/member-status/summary?months=1"
+  },
+  {
+   "path": "/rd/closing/{yearcode}/preview",
+   "status": 200,
+   "p50": 95,
+   "max": 314,
+   "url": "http://localhost:3001/api/v1/rd/closing/1/preview?limit=1&offset=1"
+  },
+  {
+   "path": "/alert-settings",
+   "status": 200,
+   "p50": 95,
+   "max": 156,
+   "url": "http://localhost:3001/api/v1/alert-settings"
+  },
+  {
+   "path": "/system-update/status",
+   "status": 200,
+   "p50": 87,
+   "max": 98,
+   "url": "http://localhost:3001/api/v1/system-update/status"
+  },
+  {
+   "path": "/rd/repayment/{mbno}/{yearcode}/summary",
+   "status": 200,
+   "p50": 78,
+   "max": 109,
+   "url": "http://localhost:3001/api/v1/rd/repayment/610000040/1/summary"
+  },
+  {
+   "path": "/support-queries/{id}/history",
+   "status": 200,
+   "p50": 75,
+   "max": 96,
+   "url": "http://localhost:3001/api/v1/support-queries/1/history"
+  },
+  {
+   "path": "/onboarding/report",
+   "status": 200,
+   "p50": 74,
+   "max": 77,
+   "url": "http://localhost:3001/api/v1/onboarding/report"
+  },
+  {
+   "path": "/support-queries/{id}",
+   "status": 200,
+   "p50": 73,
+   "max": 105,
+   "url": "http://localhost:3001/api/v1/support-queries/1"
+  },
+  {
+   "path": "/loans/reagreement/history/{mbno}/{caseNo}",
+   "status": 404,
+   "p50": 70,
+   "max": 71,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/history/610000040/1?loantype=1"
+  },
+  {
+   "path": "/notification-centre/summary",
+   "status": 200,
+   "p50": 63,
+   "max": 94,
+   "url": "http://localhost:3001/api/v1/notification-centre/summary"
+  },
+  {
+   "path": "/notification-centre/list",
+   "status": 200,
+   "p50": 63,
+   "max": 75,
+   "url": "http://localhost:3001/api/v1/notification-centre/list?status=1&kind=1&severity=1&unreadOnly=1&search=1&limit=1&offset=1"
+  },
+  {
+   "path": "/alert-settings/online",
+   "status": 200,
+   "p50": 62,
+   "max": 69,
+   "url": "http://localhost:3001/api/v1/alert-settings/online"
+  },
+  {
+   "path": "/onboarding/terms",
+   "status": 200,
+   "p50": 62,
+   "max": 69,
+   "url": "http://localhost:3001/api/v1/onboarding/terms"
+  },
+  {
+   "path": "/onboarding/status",
+   "status": 200,
+   "p50": 61,
+   "max": 63,
+   "url": "http://localhost:3001/api/v1/onboarding/status"
+  },
+  {
+   "path": "/support-queries/mine",
+   "status": 200,
+   "p50": 60,
+   "max": 64,
+   "url": "http://localhost:3001/api/v1/support-queries/mine"
+  },
+  {
+   "path": "/analytics/user/export",
+   "status": 200,
+   "p50": 59,
+   "max": 66,
+   "url": "http://localhost:3001/api/v1/analytics/user/export"
+  },
+  {
+   "path": "/support-queries/admin/all",
+   "status": 200,
+   "p50": 59,
+   "max": 62,
+   "url": "http://localhost:3001/api/v1/support-queries/admin/all?status=1"
+  },
+  {
+   "path": "/loans/reagreement/{id}",
+   "status": 404,
+   "p50": 57,
+   "max": 59,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/1"
+  },
+  {
+   "path": "/onboarding/checklist",
+   "status": 200,
+   "p50": 56,
+   "max": 61,
+   "url": "http://localhost:3001/api/v1/onboarding/checklist"
+  },
+  {
+   "path": "/admin/users/{id}/login-history",
+   "status": 404,
+   "p50": 55,
+   "max": 61,
+   "url": "http://localhost:3001/api/v1/admin/users/1/login-history"
+  },
+  {
+   "path": "/rd/closing/{yearcode}/members",
+   "status": 200,
+   "p50": 54,
+   "max": 55,
+   "url": "http://localhost:3001/api/v1/rd/closing/1/members"
+  },
+  {
+   "path": "/group-insurance/context",
+   "status": 200,
+   "p50": 54,
+   "max": 58,
+   "url": "http://localhost:3001/api/v1/group-insurance/context"
+  },
+  {
+   "path": "/analytics/user",
+   "status": 200,
+   "p50": 53,
+   "max": 69,
+   "url": "http://localhost:3001/api/v1/analytics/user"
+  },
+  {
+   "path": "/onboarding/profile",
+   "status": 200,
+   "p50": 53,
+   "max": 57,
+   "url": "http://localhost:3001/api/v1/onboarding/profile"
+  },
+  {
+   "path": "/members/lookup",
+   "status": 200,
+   "p50": 52,
+   "max": 83,
+   "url": "http://localhost:3001/api/v1/members/lookup?search=1&limit=1&offset=1&has=1"
+  },
+  {
+   "path": "/dashboard-summary",
+   "status": 200,
+   "p50": 52,
+   "max": 138,
+   "url": "http://localhost:3001/api/v1/dashboard-summary"
+  },
+  {
+   "path": "/loans/reagreement/{id}/draft",
+   "status": 404,
+   "p50": 51,
+   "max": 65,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/1/draft?format=1"
+  },
+  {
+   "path": "/members/balance/{memberNo}",
+   "status": 200,
+   "p50": 50,
+   "max": 52,
+   "url": "http://localhost:3001/api/v1/members/balance/610000040"
+  },
+  {
+   "path": "/admin/users/{id}",
+   "status": 404,
+   "p50": 50,
+   "max": 58,
+   "url": "http://localhost:3001/api/v1/admin/users/1"
+  },
+  {
+   "path": "/rd/interest/{mbno}/{yearcode}/preview",
+   "status": 200,
+   "p50": 48,
+   "max": 82,
+   "url": "http://localhost:3001/api/v1/rd/interest/610000040/1/preview?overrideEligible=1"
+  },
+  {
+   "path": "/system-update/remote/progress",
+   "status": 200,
+   "p50": 48,
+   "max": 61,
+   "url": "http://localhost:3001/api/v1/system-update/remote/progress"
+  },
+  {
+   "path": "/admin/users/{id}/menu-rights",
+   "status": 404,
+   "p50": 48,
+   "max": 53,
+   "url": "http://localhost:3001/api/v1/admin/users/1/menu-rights"
+  },
+  {
+   "path": "/member-status/{memberNo}/history",
+   "status": 200,
+   "p50": 47,
+   "max": 59,
+   "url": "http://localhost:3001/api/v1/member-status/610000040/history"
+  },
+  {
+   "path": "/admin/mobile/audit/export",
+   "status": 200,
+   "p50": 45,
+   "max": 48,
+   "url": "http://localhost:3001/api/v1/admin/mobile/audit/export"
+  },
+  {
+   "path": "/admin/member-funds/list",
+   "status": 200,
+   "p50": 43,
+   "max": 51,
+   "url": "http://localhost:3001/api/v1/admin/member-funds/list?wing=1"
+  },
+  {
+   "path": "/rd/closing/{mbno}/{yearcode}/preview",
+   "status": 200,
+   "p50": 43,
+   "max": 48,
+   "url": "http://localhost:3001/api/v1/rd/closing/610000040/1/preview?overrideEligible=1"
+  },
+  {
+   "path": "/admin/designations",
+   "status": 200,
+   "p50": 41,
+   "max": 47,
+   "url": "http://localhost:3001/api/v1/admin/designations"
+  },
+  {
+   "path": "/admin/mobile/audit",
+   "status": 200,
+   "p50": 39,
+   "max": 44,
+   "url": "http://localhost:3001/api/v1/admin/mobile/audit"
+  },
+  {
+   "path": "/loans/master/{caseNo}/emi-schedule",
+   "status": 404,
+   "p50": 39,
+   "max": 71,
+   "url": "http://localhost:3001/api/v1/loans/master/1/emi-schedule"
+  },
+  {
+   "path": "/loans/due-status/{caseNo}",
+   "status": 400,
+   "p50": 39,
+   "max": 42,
+   "url": "http://localhost:3001/api/v1/loans/due-status/1?asOfDate=2026-12-01"
+  },
+  {
+   "path": "/admin/mobile/features",
+   "status": 200,
+   "p50": 37,
+   "max": 239,
+   "url": "http://localhost:3001/api/v1/admin/mobile/features"
+  },
+  {
+   "path": "/admin/mobile/monitors",
+   "status": 200,
+   "p50": 37,
+   "max": 135,
+   "url": "http://localhost:3001/api/v1/admin/mobile/monitors"
+  },
+  {
+   "path": "/members/{id}",
+   "status": 404,
+   "p50": 37,
+   "max": 44,
+   "url": "http://localhost:3001/api/v1/members/1"
+  },
+  {
+   "path": "/loans/position/{mbno}/{caseNo}",
+   "status": 404,
+   "p50": 35,
+   "max": 40,
+   "url": "http://localhost:3001/api/v1/loans/position/610000040/1?loantype=1&asOfDate=2026-12-01"
+  },
+  {
+   "path": "/loans/month-end/report",
+   "status": 200,
+   "p50": 35,
+   "max": 41,
+   "url": "http://localhost:3001/api/v1/loans/month-end/report?month=11&year=2026"
+  },
+  {
+   "path": "/admin/users/active-sessions/analytics",
+   "status": 200,
+   "p50": 33,
+   "max": 39,
+   "url": "http://localhost:3001/api/v1/admin/users/active-sessions/analytics?days=1"
+  },
+  {
+   "path": "/society-calendar/upcoming",
+   "status": 200,
+   "p50": 33,
+   "max": 40,
+   "url": "http://localhost:3001/api/v1/society-calendar/upcoming?days=1&all=1"
+  },
+  {
+   "path": "/admin/member-balances/{memberNo}",
+   "status": 200,
+   "p50": 33,
+   "max": 34,
+   "url": "http://localhost:3001/api/v1/admin/member-balances/610000040"
+  },
+  {
+   "path": "/admin/config/business-rules",
+   "status": 200,
+   "p50": 32,
+   "max": 36,
+   "url": "http://localhost:3001/api/v1/admin/config/business-rules"
+  },
+  {
+   "path": "/admin/mobile/activation-requests",
+   "status": 200,
+   "p50": 32,
+   "max": 42,
+   "url": "http://localhost:3001/api/v1/admin/mobile/activation-requests?status=1"
+  },
+  {
+   "path": "/admin/mobile/members",
+   "status": 200,
+   "p50": 31,
+   "max": 33,
+   "url": "http://localhost:3001/api/v1/admin/mobile/members"
+  },
+  {
+   "path": "/admin/mobile/blocklist",
+   "status": 200,
+   "p50": 31,
+   "max": 34,
+   "url": "http://localhost:3001/api/v1/admin/mobile/blocklist"
+  },
+  {
+   "path": "/admin/users/active-sessions/live",
+   "status": 200,
+   "p50": 30,
+   "max": 32,
+   "url": "http://localhost:3001/api/v1/admin/users/active-sessions/live"
+  },
+  {
+   "path": "/rd/closing/{mbno}/{yearcode}/explain",
+   "status": 200,
+   "p50": 30,
+   "max": 31,
+   "url": "http://localhost:3001/api/v1/rd/closing/610000040/1/explain"
+  },
+  {
+   "path": "/auth/2fa/guards",
+   "status": 200,
+   "p50": 29,
+   "max": 33,
+   "url": "http://localhost:3001/api/v1/auth/2fa/guards"
+  },
+  {
+   "path": "/admin/config/system",
+   "status": 200,
+   "p50": 29,
+   "max": 39,
+   "url": "http://localhost:3001/api/v1/admin/config/system"
+  },
+  {
+   "path": "/auth/users-list",
+   "status": 200,
+   "p50": 27,
+   "max": 32,
+   "url": "http://localhost:3001/api/v1/auth/users-list"
+  },
+  {
+   "path": "/rd/balance/{mbno}/{yearcode}/current",
+   "status": 200,
+   "p50": 26,
+   "max": 30,
+   "url": "http://localhost:3001/api/v1/rd/balance/610000040/1/current"
+  },
+  {
+   "path": "/society-calendar/access",
+   "status": 200,
+   "p50": 26,
+   "max": 28,
+   "url": "http://localhost:3001/api/v1/society-calendar/access"
+  },
+  {
+   "path": "/member-status/{memberNo}/check",
+   "status": 200,
+   "p50": 26,
+   "max": 31,
+   "url": "http://localhost:3001/api/v1/member-status/610000040/check"
+  },
+  {
+   "path": "/admin/users",
+   "status": 200,
+   "p50": 25,
+   "max": 26,
+   "url": "http://localhost:3001/api/v1/admin/users"
+  },
+  {
+   "path": "/auth/usernames",
+   "status": 200,
+   "p50": 24,
+   "max": 29,
+   "url": "http://localhost:3001/api/v1/auth/usernames"
+  },
+  {
+   "path": "/auth/2fa/settings",
+   "status": 200,
+   "p50": 24,
+   "max": 26,
+   "url": "http://localhost:3001/api/v1/auth/2fa/settings"
+  },
+  {
+   "path": "/admin/day-end/date-policy",
+   "status": 200,
+   "p50": 24,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/admin/day-end/date-policy"
+  },
+  {
+   "path": "/auth/2fa/admin/users",
+   "status": 200,
+   "p50": 23,
+   "max": 31,
+   "url": "http://localhost:3001/api/v1/auth/2fa/admin/users"
+  },
+  {
+   "path": "/admin/users/active-sessions/matrix",
+   "status": 200,
+   "p50": 23,
+   "max": 29,
+   "url": "http://localhost:3001/api/v1/admin/users/active-sessions/matrix"
+  },
+  {
+   "path": "/admin/day-end/summary",
+   "status": 200,
+   "p50": 23,
+   "max": 29,
+   "url": "http://localhost:3001/api/v1/admin/day-end/summary"
+  },
+  {
+   "path": "/utilities/calculator/loan-rates",
+   "status": 200,
+   "p50": 23,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/utilities/calculator/loan-rates"
+  },
+  {
+   "path": "/auth/2fa/audit",
+   "status": 200,
+   "p50": 22,
+   "max": 30,
+   "url": "http://localhost:3001/api/v1/auth/2fa/audit"
+  },
+  {
+   "path": "/admin/day-end/processes",
+   "status": 200,
+   "p50": 22,
+   "max": 34,
+   "url": "http://localhost:3001/api/v1/admin/day-end/processes"
+  },
+  {
+   "path": "/admin/backup/schedule",
+   "status": 200,
+   "p50": 22,
+   "max": 26,
+   "url": "http://localhost:3001/api/v1/admin/backup/schedule"
+  },
+  {
+   "path": "/admin/member-funds/wings",
+   "status": 200,
+   "p50": 22,
+   "max": 28,
+   "url": "http://localhost:3001/api/v1/admin/member-funds/wings"
+  },
+  {
+   "path": "/admin/member-funds/{memberNo}",
+   "status": 200,
+   "p50": 22,
+   "max": 31,
+   "url": "http://localhost:3001/api/v1/admin/member-funds/610000040"
+  },
+  {
+   "path": "/loans/member/{memberNo}/master",
+   "status": 200,
+   "p50": 22,
+   "max": 30,
+   "url": "http://localhost:3001/api/v1/loans/member/610000040/master"
+  },
+  {
+   "path": "/loans/reagreement/eligibility/{caseNo}",
+   "status": 200,
+   "p50": 22,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/eligibility/1?mbno=610000040&loantype=1"
+  },
+  {
+   "path": "/cashbook/transactions",
+   "status": 200,
+   "p50": 22,
+   "max": 23,
+   "url": "http://localhost:3001/api/v1/cashbook/transactions?startDate=1&endDate=1"
+  },
+  {
+   "path": "/member-ledger/head-masters",
+   "status": 200,
+   "p50": 22,
+   "max": 26,
+   "url": "http://localhost:3001/api/v1/member-ledger/head-masters"
+  },
+  {
+   "path": "/mobile/status",
+   "status": 200,
+   "p50": 22,
+   "max": 144,
+   "url": "http://localhost:3001/api/v1/mobile/status"
+  },
+  {
+   "path": "/mobile/config",
+   "status": 200,
+   "p50": 22,
+   "max": 29,
+   "url": "http://localhost:3001/api/v1/mobile/config?lang=1"
+  },
+  {
+   "path": "/admin/mobile/members/{mbno}",
+   "status": 200,
+   "p50": 22,
+   "max": 174,
+   "url": "http://localhost:3001/api/v1/admin/mobile/members/610000040"
+  },
+  {
+   "path": "/admin/roles/menus",
+   "status": 200,
+   "p50": 21,
+   "max": 29,
+   "url": "http://localhost:3001/api/v1/admin/roles/menus"
+  },
+  {
+   "path": "/loans/cases",
+   "status": 200,
+   "p50": 21,
+   "max": 30,
+   "url": "http://localhost:3001/api/v1/loans/cases"
+  },
+  {
+   "path": "/reports/diagnostic",
+   "status": 200,
+   "p50": 21,
+   "max": 32,
+   "url": "http://localhost:3001/api/v1/reports/diagnostic"
+  },
+  {
+   "path": "/reports/loan-nil-certificate/{memberNo}",
+   "status": 200,
+   "p50": 21,
+   "max": 23,
+   "url": "http://localhost:3001/api/v1/reports/loan-nil-certificate/610000040"
+  },
+  {
+   "path": "/auth/2fa/status",
+   "status": 200,
+   "p50": 20,
+   "max": 33,
+   "url": "http://localhost:3001/api/v1/auth/2fa/status"
+  },
+  {
+   "path": "/admin/day-end/date-policy/export",
+   "status": 200,
+   "p50": 20,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/admin/day-end/date-policy/export"
+  },
+  {
+   "path": "/admin/backup/list",
+   "status": 200,
+   "p50": 20,
+   "max": 26,
+   "url": "http://localhost:3001/api/v1/admin/backup/list"
+  },
+  {
+   "path": "/loans/generate/loan-case-number",
+   "status": 200,
+   "p50": 20,
+   "max": 23,
+   "url": "http://localhost:3001/api/v1/loans/generate/loan-case-number"
+  },
+  {
+   "path": "/reports/loan-types",
+   "status": 200,
+   "p50": 20,
+   "max": 155,
+   "url": "http://localhost:3001/api/v1/reports/loan-types"
+  },
+  {
+   "path": "/reports/dividend-paid",
+   "status": 200,
+   "p50": 20,
+   "max": 55,
+   "url": "http://localhost:3001/api/v1/reports/dividend-paid"
+  },
+  {
+   "path": "/reports/offices",
+   "status": 200,
+   "p50": 20,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/reports/offices?wingNo=1"
+  },
+  {
+   "path": "/utilities/calculator/member-eligibility",
+   "status": 200,
+   "p50": 20,
+   "max": 23,
+   "url": "http://localhost:3001/api/v1/utilities/calculator/member-eligibility?memberNo=610000040"
+  },
+  {
+   "path": "/utilities/member/balance",
+   "status": 200,
+   "p50": 20,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/utilities/member/balance?memberNo=610000040"
+  },
+  {
+   "path": "/cashbook/interest-rate",
+   "status": 200,
+   "p50": 20,
+   "max": 145,
+   "url": "http://localhost:3001/api/v1/cashbook/interest-rate"
+  },
+  {
+   "path": "/auth/me",
+   "status": 200,
+   "p50": 19,
+   "max": 31,
+   "url": "http://localhost:3001/api/v1/auth/me"
+  },
+  {
+   "path": "/admin/system-info",
+   "status": 200,
+   "p50": 19,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/admin/system-info"
+  },
+  {
+   "path": "/admin/day-end/date-policy/history",
+   "status": 200,
+   "p50": 19,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/admin/day-end/date-policy/history"
+  },
+  {
+   "path": "/admin/day-end/processes/{id}",
+   "status": 200,
+   "p50": 19,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/admin/day-end/processes/1"
+  },
+  {
+   "path": "/rd/pattern/{mbno}/{yearcode}",
+   "status": 200,
+   "p50": 19,
+   "max": 77,
+   "url": "http://localhost:3001/api/v1/rd/pattern/610000040/1"
+  },
+  {
+   "path": "/reports/interest-list",
+   "status": 200,
+   "p50": 19,
+   "max": 69,
+   "url": "http://localhost:3001/api/v1/reports/interest-list"
+  },
+  {
+   "path": "/utilities/preferences",
+   "status": 200,
+   "p50": 19,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/utilities/preferences"
+  },
+  {
+   "path": "/utilities/financial-year/current",
+   "status": 200,
+   "p50": 19,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/utilities/financial-year/current"
+  },
+  {
+   "path": "/general-ledger/head-masters",
+   "status": 200,
+   "p50": 19,
+   "max": 28,
+   "url": "http://localhost:3001/api/v1/general-ledger/head-masters"
+  },
+  {
+   "path": "/utilities/balance/member/{memberId}/accounts",
+   "status": 200,
+   "p50": 19,
+   "max": 29,
+   "url": "http://localhost:3001/api/v1/utilities/balance/member/610000040/accounts"
+  },
+  {
+   "path": "/auth/me/recent-logins",
+   "status": 200,
+   "p50": 18,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/auth/me/recent-logins?limit=1"
+  },
+  {
+   "path": "/members/quick-search",
+   "status": 200,
+   "p50": 18,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/members/quick-search?q=1"
+  },
+  {
+   "path": "/admin/config/interest-rates",
+   "status": 200,
+   "p50": 18,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/admin/config/interest-rates"
+  },
+  {
+   "path": "/admin/financial-year/closing-entries/{yearCode}",
+   "status": 200,
+   "p50": 18,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/admin/financial-year/closing-entries/1"
+  },
+  {
+   "path": "/utilities/health/history",
+   "status": 200,
+   "p50": 18,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/utilities/health/history"
+  },
+  {
+   "path": "/utilities/health/performance",
+   "status": 200,
+   "p50": 18,
+   "max": 27,
+   "url": "http://localhost:3001/api/v1/utilities/health/performance"
+  },
+  {
+   "path": "/deposits/recurring-deposits",
+   "status": 200,
+   "p50": 18,
+   "max": 19,
+   "url": "http://localhost:3001/api/v1/deposits/recurring-deposits"
+  },
+  {
+   "path": "/analytics/status",
+   "status": 200,
+   "p50": 18,
+   "max": 35,
+   "url": "http://localhost:3001/api/v1/analytics/status"
+  },
+  {
+   "path": "/reports/lien-account-information",
+   "status": 200,
+   "p50": 18,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/reports/lien-account-information"
+  },
+  {
+   "path": "/utilities/fd-accounts/member",
+   "status": 200,
+   "p50": 18,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/utilities/fd-accounts/member?memberNo=610000040"
+  },
+  {
+   "path": "/utilities/dividend/pending",
+   "status": 200,
+   "p50": 18,
+   "max": 19,
+   "url": "http://localhost:3001/api/v1/utilities/dividend/pending?memberNo=610000040"
+  },
+  {
+   "path": "/utilities/posting-date",
+   "status": 200,
+   "p50": 18,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/utilities/posting-date?window=1"
+  },
+  {
+   "path": "/utilities/business-rules",
+   "status": 200,
+   "p50": 18,
+   "max": 26,
+   "url": "http://localhost:3001/api/v1/utilities/business-rules"
+  },
+  {
+   "path": "/report-head-order",
+   "status": 200,
+   "p50": 18,
+   "max": 26,
+   "url": "http://localhost:3001/api/v1/report-head-order"
+  },
+  {
+   "path": "/admin/dashboard",
+   "status": 200,
+   "p50": 17,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/admin/dashboard"
+  },
+  {
+   "path": "/admin/users/roles/permissions",
+   "status": 200,
+   "p50": 17,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/admin/users/roles/permissions"
+  },
+  {
+   "path": "/admin/passbook-templates",
+   "status": 200,
+   "p50": 17,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/admin/passbook-templates"
+  },
+  {
+   "path": "/rd/repayment/{mbno}/{yearcode}/pending",
+   "status": 200,
+   "p50": 17,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/rd/repayment/610000040/1/pending"
+  },
+  {
+   "path": "/loans/sanctioned",
+   "status": 200,
+   "p50": 17,
+   "max": 21,
+   "url": "http://localhost:3001/api/v1/loans/sanctioned"
+  },
+  {
+   "path": "/loans/reagreement/member/{mbno}/loans",
+   "status": 200,
+   "p50": 17,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/member/610000040/loans"
+  },
+  {
+   "path": "/utilities/health/alerts",
+   "status": 200,
+   "p50": 17,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/utilities/health/alerts"
+  },
+  {
+   "path": "/deposits/fixed-deposits",
+   "status": 200,
+   "p50": 17,
+   "max": 19,
+   "url": "http://localhost:3001/api/v1/deposits/fixed-deposits"
+  },
+  {
+   "path": "/deposits/members/{memberId}/fixed-deposits",
+   "status": 200,
+   "p50": 17,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/deposits/members/610000040/fixed-deposits"
+  },
+  {
+   "path": "/deposits/members/{memberId}/recurring-deposits",
+   "status": 200,
+   "p50": 17,
+   "max": 21,
+   "url": "http://localhost:3001/api/v1/deposits/members/610000040/recurring-deposits"
+  },
+  {
+   "path": "/reports/divisions",
+   "status": 200,
+   "p50": 17,
+   "max": 21,
+   "url": "http://localhost:3001/api/v1/reports/divisions?wingNo=1"
+  },
+  {
+   "path": "/utilities/payment-vouchers/unsigned",
+   "status": 200,
+   "p50": 17,
+   "max": 25,
+   "url": "http://localhost:3001/api/v1/utilities/payment-vouchers/unsigned"
+  },
+  {
+   "path": "/utilities/fd-rd-sb/accounts",
+   "status": 200,
+   "p50": 17,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/utilities/fd-rd-sb/accounts?memberNo=610000040&type=1"
+  },
+  {
+   "path": "/members",
+   "status": 200,
+   "p50": 16,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/members"
+  },
+  {
+   "path": "/members/quick-accounts",
+   "status": 200,
+   "p50": 16,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/members/quick-accounts?q=1"
+  },
+  {
+   "path": "/admin/deposit-loan-slabs",
+   "status": 200,
+   "p50": 16,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/admin/deposit-loan-slabs"
+  },
+  {
+   "path": "/admin/users/{id}/activities",
+   "status": 200,
+   "p50": 16,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/admin/users/1/activities"
+  },
+  {
+   "path": "/admin/day-end/processes/{id}/summary",
+   "status": 200,
+   "p50": 16,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/admin/day-end/processes/1/summary"
+  },
+  {
+   "path": "/admin/day-end/processes/{id}/interest-calculations",
+   "status": 200,
+   "p50": 16,
+   "max": 19,
+   "url": "http://localhost:3001/api/v1/admin/day-end/processes/1/interest-calculations"
+  },
+  {
+   "path": "/admin/roles/levels",
+   "status": 200,
+   "p50": 16,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/admin/roles/levels"
+  },
+  {
+   "path": "/admin/roles/defaults/{levelId}",
+   "status": 200,
+   "p50": 16,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/admin/roles/defaults/1"
+  },
+  {
+   "path": "/admin/financial-year/list",
+   "status": 200,
+   "p50": 16,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/admin/financial-year/list"
+  },
+  {
+   "path": "/loans/member/{memberNo}/surety-cases",
+   "status": 200,
+   "p50": 16,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/loans/member/610000040/surety-cases"
+  },
+  {
+   "path": "/utilities/search/members",
+   "status": 200,
+   "p50": 16,
+   "max": 21,
+   "url": "http://localhost:3001/api/v1/utilities/search/members"
+  },
+  {
+   "path": "/ai-chat/health",
+   "status": 200,
+   "p50": 16,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/ai-chat/health"
+  },
+  {
+   "path": "/ai-chat/logs",
+   "status": 200,
+   "p50": 16,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/ai-chat/logs?filter=1&limit=1"
+  },
+  {
+   "path": "/analytics/config",
+   "status": 200,
+   "p50": 16,
+   "max": 90,
+   "url": "http://localhost:3001/api/v1/analytics/config"
+  },
+  {
+   "path": "/reports/member/{memberNo}/loan-cases",
+   "status": 200,
+   "p50": 16,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/reports/member/610000040/loan-cases"
+  },
+  {
+   "path": "/utilities/divisions",
+   "status": 200,
+   "p50": 16,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/utilities/divisions"
+  },
+  {
+   "path": "/utilities/rd-accounts/holders",
+   "status": 200,
+   "p50": 16,
+   "max": 19,
+   "url": "http://localhost:3001/api/v1/utilities/rd-accounts/holders"
+  },
+  {
+   "path": "/auth/2fa/access",
+   "status": 200,
+   "p50": 15,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/auth/2fa/access"
+  },
+  {
+   "path": "/members/balance/{memberNo}/quick",
+   "status": 200,
+   "p50": 15,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/members/balance/610000040/quick"
+  },
+  {
+   "path": "/admin/day-end/snapshot/{date}",
+   "status": 200,
+   "p50": 15,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/admin/day-end/snapshot/2026-12-01"
+  },
+  {
+   "path": "/admin/certificate-templates",
+   "status": 200,
+   "p50": 15,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/admin/certificate-templates"
+  },
+  {
+   "path": "/admin/financial-year/current",
+   "status": 200,
+   "p50": 15,
+   "max": 32,
+   "url": "http://localhost:3001/api/v1/admin/financial-year/current"
+  },
+  {
+   "path": "/loans/case/{caseNo}",
+   "status": 200,
+   "p50": 15,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/loans/case/1"
+  },
+  {
+   "path": "/utilities/search/loans",
+   "status": 200,
+   "p50": 15,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/utilities/search/loans"
+  },
+  {
+   "path": "/utilities/health/alerts/all",
+   "status": 200,
+   "p50": 15,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/utilities/health/alerts/all"
+  },
+  {
+   "path": "/analytics/users",
+   "status": 200,
+   "p50": 15,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/analytics/users"
+  },
+  {
+   "path": "/transactions/ledger-posting/summary",
+   "status": 200,
+   "p50": 15,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/transactions/ledger-posting/summary?month=11&year=2026&branch=1"
+  },
+  {
+   "path": "/reports/annual-member-statement",
+   "status": 200,
+   "p50": 15,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/reports/annual-member-statement"
+  },
+  {
+   "path": "/reports/wings",
+   "status": 200,
+   "p50": 15,
+   "max": 22,
+   "url": "http://localhost:3001/api/v1/reports/wings"
+  },
+  {
+   "path": "/utilities/working-date",
+   "status": 200,
+   "p50": 15,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/utilities/working-date"
+  },
+  {
+   "path": "/utilities/financial-years",
+   "status": 200,
+   "p50": 15,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/utilities/financial-years"
+  },
+  {
+   "path": "/utilities/deposit-loan-slabs",
+   "status": 200,
+   "p50": 15,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/utilities/deposit-loan-slabs?type=1"
+  },
+  {
+   "path": "/utilities/demand-print-order",
+   "status": 200,
+   "p50": 15,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/utilities/demand-print-order"
+  },
+  {
+   "path": "/interest/history",
+   "status": 200,
+   "p50": 15,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/interest/history"
+  },
+  {
+   "path": "/license/list",
+   "status": 200,
+   "p50": 15,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/license/list"
+  },
+  {
+   "path": "/society-calendar/holidays",
+   "status": 200,
+   "p50": 15,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/society-calendar/holidays?year=2026&all=1"
+  },
+  {
+   "path": "/admin/users/activities",
+   "status": 200,
+   "p50": 14,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/admin/users/activities"
+  },
+  {
+   "path": "/admin/config/system/{id}",
+   "status": 404,
+   "p50": 14,
+   "max": 19,
+   "url": "http://localhost:3001/api/v1/admin/config/system/1"
+  },
+  {
+   "path": "/admin/config/deposit-slabs",
+   "status": 200,
+   "p50": 14,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/admin/config/deposit-slabs"
+  },
+  {
+   "path": "/rd/member-config/{mbno}/{yearcode}/current",
+   "status": 200,
+   "p50": 14,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/rd/member-config/610000040/1/current?asOfDate=2026-12-01"
+  },
+  {
+   "path": "/rd/balance/{mbno}/{yearcode}/timeline",
+   "status": 200,
+   "p50": 14,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/rd/balance/610000040/1/timeline"
+  },
+  {
+   "path": "/loans/surety/{caseNo}",
+   "status": 200,
+   "p50": 14,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/loans/surety/1"
+  },
+  {
+   "path": "/loans/case/{caseNo}/repayment-summary",
+   "status": 200,
+   "p50": 14,
+   "max": 20,
+   "url": "http://localhost:3001/api/v1/loans/case/1/repayment-summary?mbno=610000040"
+  },
+  {
+   "path": "/loans/reagreement/{id}/log",
+   "status": 200,
+   "p50": 14,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/1/log"
+  },
+  {
+   "path": "/utilities",
+   "status": 200,
+   "p50": 14,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/utilities"
+  },
+  {
+   "path": "/transactions/short-recovery",
+   "status": 200,
+   "p50": 14,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/transactions/short-recovery?month=11&year=2026&wing=1"
+  },
+  {
+   "path": "/notifications/history",
+   "status": 200,
+   "p50": 14,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/notifications/history?limit=1"
+  },
+  {
+   "path": "/society-calculator/rules",
+   "status": 200,
+   "p50": 14,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/society-calculator/rules"
+  },
+  {
+   "path": "/backup/list",
+   "status": 200,
+   "p50": 14,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/backup/list"
+  },
+  {
+   "path": "/jotting-report/head-masters",
+   "status": 200,
+   "p50": 14,
+   "max": 66,
+   "url": "http://localhost:3001/api/v1/jotting-report/head-masters"
+  },
+  {
+   "path": "/jotting-report/wings",
+   "status": 200,
+   "p50": 14,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/jotting-report/wings"
+  },
+  {
+   "path": "/jotting-report/offices",
+   "status": 200,
+   "p50": 14,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/jotting-report/offices"
+  },
+  {
+   "path": "/society-calendar/manage",
+   "status": 200,
+   "p50": 14,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/society-calendar/manage?year=2026"
+  },
+  {
+   "path": "/members/statistics",
+   "status": 200,
+   "p50": 13,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/members/statistics"
+  },
+  {
+   "path": "/members/details/{memberNo}",
+   "status": 200,
+   "p50": 13,
+   "max": 32,
+   "url": "http://localhost:3001/api/v1/members/details/610000040"
+  },
+  {
+   "path": "/members/master/{mbno}/documents",
+   "status": 200,
+   "p50": 13,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/members/master/610000040/documents"
+  },
+  {
+   "path": "/rd/closing/history/years",
+   "status": 200,
+   "p50": 13,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/rd/closing/history/years"
+  },
+  {
+   "path": "/loans/surety/validate/{memberNo}",
+   "status": 200,
+   "p50": 13,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/loans/surety/validate/610000040"
+  },
+  {
+   "path": "/loans/case/{caseNo}/consolidation-chain",
+   "status": 200,
+   "p50": 13,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/loans/case/1/consolidation-chain?mbno=610000040&loantype=1"
+  },
+  {
+   "path": "/reports/heads",
+   "status": 200,
+   "p50": 13,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/reports/heads"
+  },
+  {
+   "path": "/reports/yearly-member-statement",
+   "status": 200,
+   "p50": 13,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/reports/yearly-member-statement"
+  },
+  {
+   "path": "/print-voucher/list/all",
+   "status": 200,
+   "p50": 13,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/print-voucher/list/all"
+  },
+  {
+   "path": "/dashboard-notices",
+   "status": 200,
+   "p50": 13,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/dashboard-notices"
+  },
+  {
+   "path": "/reports/member/profile/{memberNo}",
+   "status": 200,
+   "p50": 13,
+   "max": 33,
+   "url": "http://localhost:3001/api/v1/reports/member/profile/610000040"
+  },
+  {
+   "path": "/reports/account-closing",
+   "status": 400,
+   "p50": 13,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/reports/account-closing"
+  },
+  {
+   "path": "/society-calendar/month",
+   "status": 200,
+   "p50": 13,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/society-calendar/month?year=2026&month=11&all=1"
+  },
+  {
+   "path": "/health",
+   "status": 200,
+   "p50": 12,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/health"
+  },
+  {
+   "path": "/members/generate/member-number",
+   "status": 200,
+   "p50": 12,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/members/generate/member-number"
+  },
+  {
+   "path": "/admin/wings",
+   "status": 200,
+   "p50": 12,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/admin/wings"
+  },
+  {
+   "path": "/rd/member-config/{mbno}/{yearcode}/history",
+   "status": 200,
+   "p50": 12,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/rd/member-config/610000040/1/history"
+  },
+  {
+   "path": "/loans/member/{memberNo}/cases",
+   "status": 200,
+   "p50": 12,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/loans/member/610000040/cases"
+  },
+  {
+   "path": "/loans/rate-defaults",
+   "status": 200,
+   "p50": 12,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/loans/rate-defaults?loanType=1"
+  },
+  {
+   "path": "/loans/early-closure/pending",
+   "status": 200,
+   "p50": 12,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/loans/early-closure/pending?mbno=610000040&caseNo=1"
+  },
+  {
+   "path": "/loans/reagreement/open",
+   "status": 200,
+   "p50": 12,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/open?mbno=610000040"
+  },
+  {
+   "path": "/loans/reagreement/by-case/{caseNo}",
+   "status": 200,
+   "p50": 12,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/loans/reagreement/by-case/1?mbno=610000040"
+  },
+  {
+   "path": "/dividend/share-snapshot/history/{mbno}",
+   "status": 200,
+   "p50": 12,
+   "max": 19,
+   "url": "http://localhost:3001/api/v1/dividend/share-snapshot/history/610000040"
+  },
+  {
+   "path": "/dividend/calculation/rules",
+   "status": 200,
+   "p50": 12,
+   "max": 17,
+   "url": "http://localhost:3001/api/v1/dividend/calculation/rules"
+  },
+  {
+   "path": "/dividend/credit/preview",
+   "status": 200,
+   "p50": 12,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/dividend/credit/preview?yearcode=1"
+  },
+  {
+   "path": "/reports/banks",
+   "status": 200,
+   "p50": 12,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/reports/banks"
+  },
+  {
+   "path": "/reports/member-ledger",
+   "status": 200,
+   "p50": 12,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/reports/member-ledger"
+  },
+  {
+   "path": "/utilities/system-settings/{key}",
+   "status": 200,
+   "p50": 12,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/utilities/system-settings/1"
+  },
+  {
+   "path": "/jotting-report",
+   "status": 200,
+   "p50": 12,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/jotting-report?headCode=1&asOnDate=1&wingName=1&wingNo=1&officeName=1&officeNo=1&sortBy=1"
+  },
+  {
+   "path": "/reports/loan-contributions-register",
+   "status": 400,
+   "p50": 12,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/reports/loan-contributions-register"
+  },
+  {
+   "path": "/admin/cast-categories",
+   "status": 200,
+   "p50": 11,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/admin/cast-categories"
+  },
+  {
+   "path": "/loans/member/{memberNo}/pending",
+   "status": 200,
+   "p50": 11,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/loans/member/610000040/pending"
+  },
+  {
+   "path": "/loans/repayment/pending/{mbno}/{caseNo}",
+   "status": 200,
+   "p50": 11,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/loans/repayment/pending/610000040/1"
+  },
+  {
+   "path": "/transactions/cd/charge-heads",
+   "status": 200,
+   "p50": 11,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/transactions/cd/charge-heads"
+  },
+  {
+   "path": "/notifications/stats",
+   "status": 200,
+   "p50": 11,
+   "max": 16,
+   "url": "http://localhost:3001/api/v1/notifications/stats"
+  },
+  {
+   "path": "/reports/recurring-details",
+   "status": 200,
+   "p50": 11,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/reports/recurring-details"
+  },
+  {
+   "path": "/reports/balance-sheet",
+   "status": 400,
+   "p50": 11,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/reports/balance-sheet?asOnDate=1&includeZeroClosing=1&includeZeroTransaction=1"
+  },
+  {
+   "path": "/interest/current-rate",
+   "status": 200,
+   "p50": 11,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/interest/current-rate"
+  },
+  {
+   "path": "/cashbook/member/balance",
+   "status": 200,
+   "p50": 11,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/cashbook/member/balance?memberCode=1"
+  },
+  {
+   "path": "/daybook/interest-rate",
+   "status": 200,
+   "p50": 11,
+   "max": 114,
+   "url": "http://localhost:3001/api/v1/daybook/interest-rate"
+  },
+  {
+   "path": "/reports/share-certificate",
+   "status": 400,
+   "p50": 11,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/reports/share-certificate"
+  },
+  {
+   "path": "/admin/cast-categories/{id}",
+   "status": 404,
+   "p50": 10,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/admin/cast-categories/1"
+  },
+  {
+   "path": "/admin/wings/{id}",
+   "status": 200,
+   "p50": 10,
+   "max": 24,
+   "url": "http://localhost:3001/api/v1/admin/wings/1"
+  },
+  {
+   "path": "/loans/member/{memberNo}/all",
+   "status": 200,
+   "p50": 10,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/loans/member/610000040/all"
+  },
+  {
+   "path": "/loans/excess-payments/{mbno}/{caseNo}",
+   "status": 200,
+   "p50": 10,
+   "max": 12,
+   "url": "http://localhost:3001/api/v1/loans/excess-payments/610000040/1?loantype=1"
+  },
+  {
+   "path": "/loans/month-end/history/{mbno}",
+   "status": 200,
+   "p50": 10,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/loans/month-end/history/610000040"
+  },
+  {
+   "path": "/dividend/calculation/years",
+   "status": 200,
+   "p50": 10,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/dividend/calculation/years"
+  },
+  {
+   "path": "/transactions/cd/income-heads",
+   "status": 200,
+   "p50": 10,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/transactions/cd/income-heads"
+  },
+  {
+   "path": "/reports/share-warrant",
+   "status": 200,
+   "p50": 10,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/reports/share-warrant"
+  },
+  {
+   "path": "/reports/schedule",
+   "status": 200,
+   "p50": 10,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/reports/schedule?type=1"
+  },
+  {
+   "path": "/reports/schedule/{id}",
+   "status": 200,
+   "p50": 10,
+   "max": 15,
+   "url": "http://localhost:3001/api/v1/reports/schedule/1"
+  },
+  {
+   "path": "/backup/database-info",
+   "status": 200,
+   "p50": 10,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/backup/database-info"
+  },
+  {
+   "path": "/members/find/{memberNo}",
+   "status": 200,
+   "p50": 9,
+   "max": 10,
+   "url": "http://localhost:3001/api/v1/members/find/610000040"
+  },
+  {
+   "path": "/admin/offices",
+   "status": 200,
+   "p50": 9,
+   "max": 10,
+   "url": "http://localhost:3001/api/v1/admin/offices"
+  },
+  {
+   "path": "/admin/offices/{id}",
+   "status": 200,
+   "p50": 9,
+   "max": 13,
+   "url": "http://localhost:3001/api/v1/admin/offices/1"
+  },
+  {
+   "path": "/loans/master/{caseNo}",
+   "status": 200,
+   "p50": 9,
+   "max": 10,
+   "url": "http://localhost:3001/api/v1/loans/master/1?memberNo=610000040"
+  },
+  {
+   "path": "/loans/pending/{caseNo}",
+   "status": 200,
+   "p50": 9,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/loans/pending/1?memberNo=610000040"
+  },
+  {
+   "path": "/loans/member/{mbno}/repayment-history",
+   "status": 200,
+   "p50": 9,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/loans/member/610000040/repayment-history"
+  },
+  {
+   "path": "/analytics/health",
+   "status": 200,
+   "p50": 9,
+   "max": 10,
+   "url": "http://localhost:3001/api/v1/analytics/health"
+  },
+  {
+   "path": "/notifications/channel-status",
+   "status": 200,
+   "p50": 9,
+   "max": 14,
+   "url": "http://localhost:3001/api/v1/notifications/channel-status"
+  },
+  {
+   "path": "/search/suggestions",
+   "status": 200,
+   "p50": 9,
+   "max": 10,
+   "url": "http://localhost:3001/api/v1/search/suggestions?q=1"
+  },
+  {
+   "path": "/dashboard-notices/access",
+   "status": 200,
+   "p50": 9,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/dashboard-notices/access"
+  },
+  {
+   "path": "/",
+   "status": 200,
+   "p50": 8,
+   "max": 11,
+   "url": "http://localhost:3001/api/v1/"
+  },
+  {
+   "path": "/loans/member/{memberNo}/balances",
+   "status": 200,
+   "p50": 8,
+   "max": 9,
+   "url": "http://localhost:3001/api/v1/loans/member/610000040/balances"
+  },
+  {
+   "path": "/loans/early-closure/payroll-lag-refunds/{caseNo}",
+   "status": 200,
+   "p50": 8,
+   "max": 10,
+   "url": "http://localhost:3001/api/v1/loans/early-closure/payroll-lag-refunds/1?mbno=610000040"
+  },
+  {
+   "path": "/loans/eligibility/{memberNo}",
+   "status": 200,
+   "p50": 7,
+   "max": 9,
+   "url": "http://localhost:3001/api/v1/loans/eligibility/610000040?amount=1&loanType=1&caseNo=1"
+  },
+  {
+   "path": "/loans/search/member-loans",
+   "status": 200,
+   "p50": 7,
+   "max": 8,
+   "url": "http://localhost:3001/api/v1/loans/search/member-loans?memberNumber=1&loanCaseNo=1&loanType=1&status=1"
+  },
+  {
+   "path": "/auth/2fa/forgot/methods",
+   "status": 200,
+   "p50": 6,
+   "max": 7,
+   "url": "http://localhost:3001/api/v1/auth/2fa/forgot/methods"
+  },
+  {
+   "path": "/license/status",
+   "status": 200,
+   "p50": 4,
+   "max": 18,
+   "url": "http://localhost:3001/api/v1/license/status"
+  }
+ ],
+ "load": [
+  {
+   "path": "/utilities/health/diagnostics",
+   "p50_single": 6149,
+   "load_p50": 60009,
+   "load_p95": 60024,
+   "load_max": 60025,
+   "errors": 60
+  },
+  {
+   "path": "/utilities/health/status",
+   "p50_single": 4801,
+   "load_p50": 60017,
+   "load_p95": 60035,
+   "load_max": 60036,
+   "errors": 60
+  },
+  {
+   "path": "/utilities/data-consistency/check",
+   "p50_single": 4761,
+   "load_p50": 60035,
+   "load_p95": 60088,
+   "load_max": 60088,
+   "errors": 60
+  },
+  {
+   "path": "/utilities/balance/member/{memberId}",
+   "p50_single": 3548,
+   "load_p50": 10669,
+   "load_p95": 19714,
+   "load_max": 26648,
+   "errors": 0
+  },
+  {
+   "path": "/utilities/balance/member/{memberId}/realtime",
+   "p50_single": 3371,
+   "load_p50": 7930,
+   "load_p95": 8434,
+   "load_max": 8441,
+   "errors": 0
+  },
+  {
+   "path": "/reports/member-loan-detail",
+   "p50_single": 2189,
+   "load_p50": 17078,
+   "load_p95": 29383,
+   "load_max": 29495,
+   "errors": 0
+  },
+  {
+   "path": "/dashboard-summary/cash-trend",
+   "p50_single": 1128,
+   "load_p50": 6741,
+   "load_p95": 13355,
+   "load_max": 13564,
+   "errors": 0
+  },
+  {
+   "path": "/print-voucher/journal/list/by-date",
+   "p50_single": 1021,
+   "load_p50": 6686,
+   "load_p95": 11376,
+   "load_max": 12067,
+   "errors": 0
+  },
+  {
+   "path": "/print-voucher/list/by-date",
+   "p50_single": 957,
+   "load_p50": 15125,
+   "load_p95": 17605,
+   "load_max": 17620,
+   "errors": 0
+  },
+  {
+   "path": "/utilities/head-master",
+   "p50_single": 792,
+   "load_p50": 9669,
+   "load_p95": 14382,
+   "load_max": 14884,
+   "errors": 0
+  },
+  {
+   "path": "/reports/passbook-printing",
+   "p50_single": 788,
+   "load_p50": 8420,
+   "load_p95": 13859,
+   "load_max": 14048,
+   "errors": 0
+  },
+  {
+   "path": "/reports/surety-register",
+   "p50_single": 739,
+   "load_p50": 11915,
+   "load_p95": 19044,
+   "load_max": 21159,
+   "errors": 0
+  }
+ ]
+}

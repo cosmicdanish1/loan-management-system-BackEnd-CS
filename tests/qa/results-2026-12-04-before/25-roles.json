@@ -1,0 +1,51 @@
+{
+ "suite": "25-roles",
+ "ranAt": "2026-11-13T18:06:36.067Z",
+ "seconds": 7.151,
+ "total": 7,
+ "failed": 0,
+ "results": [
+  {
+   "id": "RL-00",
+   "title": "Created 11 of 11 role users",
+   "ok": true,
+   "detail": "manager,branch_manager,officer,passing_officer,clerk,auditor,cashier,accountant,loan_officer,data_operator,user"
+  },
+  {
+   "id": "RL-01",
+   "title": "Administrator-only routes answer 403 for every non-administrator role",
+   "ok": true,
+   "detail": "0 open: "
+  },
+  {
+   "id": "RL-02",
+   "title": "Pass-voucher right: clerk, data operator, user, cashier and auditor get 403",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "RL-03",
+   "title": "Reverse-voucher right: the same roles get 403",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "RL-04",
+   "title": "Early-closure right: the same roles get 403",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "RL-05",
+   "title": "Business rules are unchanged after the role probes (round-trip writes kept values)",
+   "ok": true,
+   "detail": "compared all keys"
+  },
+  {
+   "id": "RL-CLEAN",
+   "title": "Role users created by this suite were removed",
+   "ok": true,
+   "detail": "checked list"
+  }
+ ]
+}

@@ -45,7 +45,7 @@ const arr = (r) => { const d = r.json && r.json.data; return Array.isArray(d) ? 
 
   // ----- wing + member in use
   const wid = 'QW' + t.slice(-3);
-  const w1 = await call('POST', '/admin/wings', { wingId: wid, wingName: 'QA WING', state: 'CG' });
+  const w1 = await call('POST', '/admin/wings', { wingId: wid, wingName: 'QA WING', state: '1' });
   s.check('MS-11', 'Create QA wing', w1.status < 300, `${w1.status} ${(w1.text || '').slice(0, 100)}`);
   const w2 = await call('POST', '/admin/wings', { wingId: wid, wingName: 'OVERWRITE', state: 'XX' });
   const wg = await call('GET', `/admin/wings/${wid}`);

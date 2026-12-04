@@ -1,4 +1,4 @@
-import { AiChatService } from '../../../src/modules/ai-chat/ai-chat.service';
+import { AiChatService, ERROR_QUESTION_PREFIX, isErrorQuestion } from '../../../src/modules/ai-chat/ai-chat.service';
 import { AiChatController } from '../../../src/modules/ai-chat/ai-chat.controller';
 
 const cfg = (o: Record<string, string> = {}) => ({ get: (k: string) => o[k] }) as any;
@@ -179,6 +179,26 @@ describe('AiChatService', () => {
     global.fetch = jest.fn(async () => gemini('x')) as any;
     await new AiChatService(cfg({ GEMINI_API_KEYS: 'k' })).chat(msgs);
     expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).systemInstruction.parts[0].text).not.toContain('Who is asking');
+  });
+
+  it('"Ask assistant" on an error message adds the error-explainer rules to the prompt (ES-441)', async () => {
+    global.fetch = jest.fn(async () => gemini('x')) as any;
+    const question = `${ERROR_QUESTION_PREFIX} "Could not save the voucher. You do not have the right to do this."`;
+    await new AiChatService(cfg({ GEMINI_API_KEYS: 'k' })).chat([{ role: 'user', content: question }], { role: 'Cashier', route: '#/pass-transactions' });
+    const sys = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).systemInstruction.parts[0].text;
+    expect(sys).toContain('Explaining an error');
+    expect(sys).toContain('Support Desk');
+    expect(sys).toContain('login role is "Cashier"');
+    // an ordinary question gets no explainer section
+    (global.fetch as jest.Mock).mockClear();
+    await new AiChatService(cfg({ GEMINI_API_KEYS: 'k' })).chat(msgs);
+    expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).systemInstruction.parts[0].text).not.toContain('Explaining an error');
+  });
+
+  it('only a message that starts with the exact error-question sentence counts as an error question', () => {
+    expect(isErrorQuestion(`${ERROR_QUESTION_PREFIX} "x"`)).toBe(true);
+    expect(isErrorQuestion(`Please ${ERROR_QUESTION_PREFIX} "x"`)).toBe(false);
+    expect(isErrorQuestion(undefined)).toBe(false);
   });
 
   it('the review list filters failed / thumbs-down / thumbs-up questions and caps the page size', async () => {

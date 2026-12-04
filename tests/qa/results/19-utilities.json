@@ -1,39 +1,39 @@
 {
  "suite": "19-utilities",
- "ranAt": "2026-11-03T09:54:25.969Z",
- "seconds": 13.207,
+ "ranAt": "2026-12-04T11:10:53.946Z",
+ "seconds": 4.255,
  "total": 72,
- "failed": 15,
+ "failed": 8,
  "results": [
   {
    "id": "UT-01",
    "title": "GET /utilities/calculator/loan-rates -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 59ms"
+   "detail": "200 21ms"
   },
   {
    "id": "UT-02",
    "title": "GET /utilities/sb-accounts/holders -> 200 in under 3 s with data",
-   "ok": true,
-   "detail": "200 103ms"
+   "ok": false,
+   "detail": "403 14ms"
   },
   {
    "id": "UT-03",
    "title": "GET /utilities/rd-accounts/holders -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 64ms"
+   "detail": "200 29ms"
   },
   {
    "id": "UT-04",
    "title": "GET /utilities/head-master -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 1543ms"
+   "detail": "200 919ms"
   },
   {
    "id": "UT-05",
    "title": "GET /utilities/divisions -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 45ms"
+   "detail": "200 17ms"
   },
   {
    "id": "UT-06",
@@ -45,7 +45,7 @@
    "id": "UT-07",
    "title": "GET /utilities/deposit-loan-slabs?type=RLN -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 17ms"
+   "detail": "200 15ms"
   },
   {
    "id": "UT-08",
@@ -57,35 +57,35 @@
    "id": "UT-09",
    "title": "GET /utilities/business-rules -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 34ms"
+   "detail": "200 26ms"
   },
   {
    "id": "UT-10",
    "title": "GET /utilities/head-opening-balance?yearcode=1 -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 26ms"
+   "detail": "200 23ms"
   },
   {
    "id": "UT-11",
    "title": "GET /utilities/preferences -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 21ms"
+   "detail": "200 17ms"
   },
   {
    "id": "UT-12",
    "title": "GET /utilities/financial-year/current -> 200 in under 3 s with data",
    "ok": true,
-   "detail": "200 19ms"
+   "detail": "200 14ms"
   },
   {
    "id": "UT-13",
    "title": "Loan-rates calculator shows RLN, ALN and ELN with positive rates and limits",
-   "ok": false,
-   "detail": "[]"
+   "ok": true,
+   "detail": "[[\"RLN\",12,1000000],[\"ELN\",9,1000000],[\"ALN\",12,300000]]"
   },
   {
    "id": "UT-14",
-   "title": "'Current financial year' is the year that contains today (2026-11-03), not just the highest yearcode",
+   "title": "'Current financial year' is the year that contains today (2026-12-04), not just the highest yearcode",
    "ok": false,
    "detail": "API says yearcode 2; the year containing today is 1; years: 1=01 Apr 2026 - 31 Mar 2027 | 2=01 Apr 2027 - 31 Mar 2028"
   },
@@ -117,7 +117,7 @@
    "id": "UT-16-0-empty",
    "title": "GET calculator/member-eligibility with empty: 4xx or empty result (no 5xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:15.588Z\",\"path\":\"/api/v1/utilities/calculator/member"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:51.206Z\",\"path\":\"/api/v1/utilities/calculator/member"
   },
   {
    "id": "UT-16-0-hugenumber",
@@ -147,7 +147,7 @@
    "id": "UT-16-1-empty",
    "title": "GET member/balance with empty: 4xx or empty result (no 5xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:16.199Z\",\"path\":\"/api/v1/utilities/member/balance?me"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:51.255Z\",\"path\":\"/api/v1/utilities/member/balance?me"
   },
   {
    "id": "UT-16-1-hugenumber",
@@ -231,13 +231,13 @@
    "id": "UT-19",
    "title": "GET /utilities/head-opening-balance?yearcode=999: handled without 5xx",
    "ok": true,
-   "detail": "200 {\"success\":true,\"statusCode\":200,\"message\":\"Operation completed successfully\",\"data\":[{\"code\":\"\",\"pa"
+   "detail": "404 {\"statusCode\":404,\"timestamp\":\"2026-12-04T11:10:51.872Z\",\"path\":\"/api/v1/utilities/head-opening-bala"
   },
   {
    "id": "UT-20",
    "title": "GET /utilities/head-opening-balance?yearcode=abc: handled without 5xx",
    "ok": true,
-   "detail": "200 {\"success\":true,\"statusCode\":200,\"message\":\"Operation completed successfully\",\"data\":[{\"code\":\"\",\"pa"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:51.889Z\",\"path\":\"/api/v1/utilities/head-opening-bala"
   },
   {
    "id": "UT-21",
@@ -254,8 +254,8 @@
   {
    "id": "UT-23",
    "title": "Head balance L1004 equals the ledger net for that head",
-   "ok": true,
-   "detail": "API 57419241 vs ledger CR-DR -57419241.0000"
+   "ok": false,
+   "detail": "API 70683513.19 vs ledger CR-DR -70689555.1900"
   },
   {
    "id": "UT-24",
@@ -267,7 +267,7 @@
    "id": "UT-25",
    "title": "Preferences: fontScale 99 refused",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:19.060Z\",\"path\":\"/api/v1/utiliti"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:52.411Z\",\"path\":\"/api/v1/utiliti"
   },
   {
    "id": "UT-26",
@@ -290,14 +290,14 @@
   {
    "id": "UT-29",
    "title": "Business rules: a NEGATIVE loan rate is refused (restored if it was accepted)",
-   "ok": false,
-   "detail": "201; stored value was -5.00"
+   "ok": true,
+   "detail": "400; stored value was 12.00"
   },
   {
    "id": "UT-30",
    "title": "Business rules: a TEXT loan rate is refused (restored if it was accepted)",
    "ok": true,
-   "detail": "500; stored 0.00"
+   "detail": "400; stored 12.00"
   },
   {
    "id": "UT-31",
@@ -309,43 +309,43 @@
    "id": "UT-32",
    "title": "Create QA head under an existing parent",
    "ok": false,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:19.762Z\",\"path\":\"/api/v1/utilities/head-master\",\"method\":\"POST\",\"error\":"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:52.689Z\",\"path\":\"/api/v1/utilities/head-master\",\"method\":\"POST\",\"error\":"
   },
   {
    "id": "UT-33",
    "title": "Head with parent that does not exist: refused (4xx) and not stored",
    "ok": true,
-   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:19.871Z\",\"path\":\"/api/v1/utilities/head-ma"
+   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:52.704Z\",\"path\":\"/api/v1/utilities/head-ma"
   },
   {
    "id": "UT-34",
    "title": "Head with empty code: refused (4xx) and not stored",
-   "ok": false,
-   "detail": "400; stored=1; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:19.949Z\",\"path\":\"/api/v1/utilities/head-ma"
+   "ok": true,
+   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:52.721Z\",\"path\":\"/api/v1/utilities/head-ma"
   },
   {
    "id": "UT-35",
    "title": "Head with head name of 3000 characters: refused (4xx) and not stored",
    "ok": true,
-   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:20.030Z\",\"path\":\"/api/v1/utilities/head-ma"
+   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:52.736Z\",\"path\":\"/api/v1/utilities/head-ma"
   },
   {
    "id": "UT-36",
    "title": "Head with a head that is its own parent: refused (4xx) and not stored",
    "ok": true,
-   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:20.095Z\",\"path\":\"/api/v1/utilities/head-ma"
+   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:52.750Z\",\"path\":\"/api/v1/utilities/head-ma"
   },
   {
    "id": "UT-37",
    "title": "Head with text opening balance: refused (4xx) and not stored",
    "ok": true,
-   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:20.169Z\",\"path\":\"/api/v1/utilities/head-ma"
+   "detail": "400; stored=0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:52.766Z\",\"path\":\"/api/v1/utilities/head-ma"
   },
   {
    "id": "UT-38",
    "title": "Deleting a head that has ledger postings is refused (409)",
    "ok": true,
-   "detail": "journal 400; delete 404 {\"statusCode\":404,\"timestamp\":\"2026-11-03T09:54:20.321Z\",\"path\":\"/api/v1/utilities/head-master/ZQ597"
+   "detail": "journal 400; delete 404 {\"statusCode\":404,\"timestamp\":\"2026-12-04T11:10:52.832Z\",\"path\":\"/api/v1/utilities/head-master/ZQ526"
   },
   {
    "id": "UT-39",
@@ -368,74 +368,74 @@
   {
    "id": "UT-42",
    "title": "Balance transfer with amount 0: refused (4xx), nothing posted",
-   "ok": false,
-   "detail": "201; ledger rows 0 -> 2; {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"d"
+   "ok": true,
+   "detail": "400; ledger rows 0 -> 0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.180Z\",\"path\":\"/api/v1/utiliti"
   },
   {
    "id": "UT-43",
    "title": "Balance transfer with negative amount: refused (4xx), nothing posted",
-   "ok": false,
-   "detail": "201; ledger rows 2 -> 4; {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"d"
+   "ok": true,
+   "detail": "400; ledger rows 0 -> 0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.201Z\",\"path\":\"/api/v1/utiliti"
   },
   {
    "id": "UT-44",
    "title": "Balance transfer with text amount: refused (4xx), nothing posted",
-   "ok": false,
-   "detail": "500; ledger rows 4 -> 4; {\"statusCode\":500,\"timestamp\":\"2026-11-03T09:54:22.579Z\",\"path\":\"/api/v1/utiliti"
+   "ok": true,
+   "detail": "400; ledger rows 0 -> 0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.220Z\",\"path\":\"/api/v1/utiliti"
   },
   {
    "id": "UT-45",
    "title": "Balance transfer with same from and to: refused (4xx), nothing posted",
-   "ok": false,
-   "detail": "201; ledger rows 4 -> 6; {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"d"
+   "ok": true,
+   "detail": "400; ledger rows 0 -> 0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.235Z\",\"path\":\"/api/v1/utiliti"
   },
   {
    "id": "UT-46",
    "title": "Balance transfer with unknown to-account: refused (4xx), nothing posted",
-   "ok": false,
-   "detail": "201; ledger rows 6 -> 7; {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"d"
+   "ok": true,
+   "detail": "400; ledger rows 0 -> 0; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.256Z\",\"path\":\"/api/v1/utiliti"
   },
   {
    "id": "UT-47",
    "title": "Balance transfer with invalid date: refused (4xx), nothing posted",
    "ok": false,
-   "detail": "500; ledger rows 7 -> 7; {\"statusCode\":500,\"timestamp\":\"2026-11-03T09:54:24.150Z\",\"path\":\"/api/v1/utiliti"
+   "detail": "201; ledger rows 0 -> 2; {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"d"
   },
   {
    "id": "UT-48",
    "title": "Balance transfer with amount 1e12: refused (4xx), nothing posted",
-   "ok": false,
-   "detail": "201; ledger rows 7 -> 9; {\"success\":true,\"statusCode\":201,\"message\":\"Operation completed successfully\",\"d"
+   "ok": true,
+   "detail": "400; ledger rows 2 -> 2; {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.542Z\",\"path\":\"/api/v1/utiliti"
   },
   {
    "id": "UT-49",
    "title": "Valid transfer of 100 posts one DR on the sender and one CR on the receiver",
    "ok": false,
-   "detail": "201 [{\"trans_type\":\"DR\",\"trans_amt\":\"0.0000\",\"mbno\":\"9999962655\"},{\"trans_type\":\"CR\",\"trans_amt\":\"0.0000\",\"mbno\":\"9999962656\"},{\"trans_type\":\"DR\",\"trans_amt\":\"-100.0000\",\"mbno\":\"9999962655\"},{\"trans_type\":\"CR\",\"trans_amt\":\"-100.0000\",\"mbno\":\"9999962656\"},{\"trans_type\":\"DR\",\"trans_amt\":\"100.0000\",\"mbno\":\"9999962655\"},{\"trans_type\":\"CR\",\"trans_amt\":\"100.0000\",\"mbno\":\"9999962655\"},{\"trans_type\":\"DR\","
+   "detail": "201 [{\"trans_type\":\"DR\",\"trans_amt\":\"100.0000\",\"mbno\":\"990042414\"},{\"trans_type\":\"CR\",\"trans_amt\":\"100.0000\",\"mbno\":\"990042415\"},{\"trans_type\":\"DR\",\"trans_amt\":\"100.0000\",\"mbno\":\"990042414\"},{\"trans_type\":\"CR\",\"trans_amt\":\"100.0000\",\"mbno\":\"990042415\"}]"
   },
   {
    "id": "UT-50-receipt",
    "title": "POST /utilities/receipt with empty and junk bodies: 4xx, never 5xx",
    "ok": true,
-   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:25.596Z\",\"path\":\"/api/ | junk 400"
+   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.828Z\",\"path\":\"/api/ | junk 400"
   },
   {
    "id": "UT-50-receipt-voucher",
    "title": "POST /utilities/receipt-voucher with empty and junk bodies: 4xx, never 5xx",
    "ok": true,
-   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:25.698Z\",\"path\":\"/api/ | junk 400"
+   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.864Z\",\"path\":\"/api/ | junk 400"
   },
   {
    "id": "UT-50-payment-voucher",
    "title": "POST /utilities/payment-voucher with empty and junk bodies: 4xx, never 5xx",
    "ok": true,
-   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:25.858Z\",\"path\":\"/api/ | junk 400"
+   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.896Z\",\"path\":\"/api/ | junk 400"
   },
   {
    "id": "UT-50-loan/entry",
    "title": "POST /utilities/loan/entry with empty and junk bodies: 4xx, never 5xx",
    "ok": true,
-   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-11-03T09:54:25.923Z\",\"path\":\"/api/ | junk 400"
+   "detail": "empty 400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:53.925Z\",\"path\":\"/api/ | junk 400"
   }
  ]
 }

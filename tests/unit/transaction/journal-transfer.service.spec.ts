@@ -18,6 +18,7 @@ const build = (opts: { heads?: string[]; members?: number[]; fail?: string; work
       calls.push({ sql, params });
       if (/to_regclass/.test(sql)) return opts.policy ? [{ t: 'window_date_policy' }] : [{ t: null }];
       if (/FROM window_date_policy WHERE window_key/.test(sql)) return opts.policy ? [{ mode: opts.policy }] : [];
+      if (/^SELECT 1 FROM getworkingdate/.test(sql.trim())) return []; // assertPostingDateOpen
       if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return opts.working ? [{ d: opts.working }] : [];
       if (/FROM getworkingdate WHERE working_date/.test(sql)) return [];
       if (/FROM yearend/.test(sql)) return opts.closedYear ? [{ yearcode: '2026-27' }] : [];

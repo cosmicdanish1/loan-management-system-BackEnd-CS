@@ -122,3 +122,4 @@ temp/
 .env.backup
 db-config.json
 scripts/load-test/.credentials.json
+tests/api-sweep/.test-credentials.json

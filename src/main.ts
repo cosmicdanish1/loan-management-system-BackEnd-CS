@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { enrichOpenApiDocument } from './config/swagger-enricher';
 import { AppModule } from './app.module';
 import { buildValidationException } from './common/validation/friendly-validation';
 import { createHeavyReportGate } from './common/concurrency/single-flight';

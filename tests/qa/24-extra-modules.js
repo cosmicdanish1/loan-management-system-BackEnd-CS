@@ -149,7 +149,7 @@ const is4 = (r) => r.status >= 400 && r.status < 500;
   s.check('AL-2', 'Alert setting with an unknown key -> 404/400 (not a silent 200)', [400, 404].includes((await call('PUT', '/alert-settings/no_such_key_zz', { enabled: true })).status));
   s.check('AL-3', 'Alert group with an unknown name -> 404/400', [400, 404].includes((await call('PUT', '/alert-settings/group/no_such_group', { enabled: true })).status));
   s.check('AL-4', 'Alert test to an unknown destination -> 4xx', is4(await call('POST', '/alert-settings/test/nowhere', {})));
-  const nt = await call('POST', '/dashboard-notices', { title: 'QA notice', message: 'QA test notice - remove', body: 'QA test notice - remove' });
+  const nt = await call('POST', '/dashboard-notices', { title: 'QA notice', message: 'QA test notice - remove', body: 'QA test notice - remove', type: 'info' });
   const nid = d(nt) && (d(nt).id || d(nt).noticeId);
   s.check('NO-1', 'Create a QA dashboard notice', nt.status < 300 && nt.status > 0, `${nt.status} ${(nt.text || '').slice(0, 120)}`);
   s.check('NO-2', 'Empty notice -> 400', (await call('POST', '/dashboard-notices', {})).status === 400);

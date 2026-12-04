@@ -39,6 +39,7 @@ const build = (o: Opts = {}) => {
     if (sql.includes('FROM voucher_master')) return [{ last: 'P26000' }];
     if (sql.includes('to_regclass')) return o.policy ? [{ t: 'window_date_policy' }] : [{ t: null }];
     if (sql.includes('FROM window_date_policy WHERE window_key')) return o.policy ? [{ mode: o.policy }] : [];
+    if (/^SELECT 1 FROM getworkingdate/.test(sql.trim())) return []; // assertPostingDateOpen
     if (sql.includes("FROM getworkingdate WHERE dayend_flag = 'N'")) return o.working ? [{ d: o.working }] : [];
     if (sql.includes('FROM getworkingdate') || sql.includes('FROM yearend')) return [];
     return [];

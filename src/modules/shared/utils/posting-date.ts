@@ -8,9 +8,11 @@ import { formatDateForDB } from './date-utils';
  *
  * Rules (nothing else is blocked):
  *  - a day is CLOSED when the working-date table has a row for that date with dayend_flag = 'Y';
+ *  - a day is also CLOSED when it lies BEFORE the earliest open working date, even if it has no row (ES-699: the
+ *    Day-End history of old days may not be loaded, and a missing row must not leave the past open);
  *  - a financial year is CLOSED when its yearend row has closed_at set and the date lies inside it.
- * A date with no working-date row (history before day-end was used, or days not reached yet) stays open, so the
- * migrated legacy history and normal day-to-day posting are not affected.
+ * A date on or after the working date stays open (days not reached yet), and when no working-date row is open at all
+ * (Day-End was never set up) the first rule alone applies.
  *
  * Call it with the posting's own query runner / entity manager, before anything is written.
  */
@@ -22,7 +24,11 @@ export async function assertPostingDateOpen(
     if (!day) return; // no date given: the caller uses the current clock, which is never inside a closed day
 
     const closedDay = await runner.query(
-        `SELECT 1 FROM getworkingdate WHERE working_date::date = $1::date AND dayend_flag = 'Y' LIMIT 1`,
+        `SELECT 1 FROM getworkingdate
+          WHERE (working_date::date = $1::date AND dayend_flag = 'Y')
+             OR (dayend_flag = 'N'
+                 AND $1::date < (SELECT MIN(working_date::date) FROM getworkingdate WHERE dayend_flag = 'N'))
+          LIMIT 1`,
         [day],
     );
     if (closedDay.length > 0) {

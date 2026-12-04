@@ -24,10 +24,16 @@ describe('shared/assertPostingDateOpen', () => {
     const r = runnerWith(false, null);
     await expect(assertPostingDateOpen(r, '2026-11-07')).resolves.toBeUndefined();
   });
-  it('a date with no working-date row is open (migrated history and days not reached yet)', async () => {
+  it('one query covers a closed day and a day before the earliest open working date (ES-699)', async () => {
     const r = runnerWith(false, null);
-    await expect(assertPostingDateOpen(r, '2019-03-01')).resolves.toBeUndefined();
-    expect(r.query.mock.calls[0][0]).toContain("dayend_flag = 'Y'");
+    await assertPostingDateOpen(r, '2019-03-01');
+    const sql = r.query.mock.calls[0][0];
+    expect(sql).toContain("dayend_flag = 'Y'");
+    expect(sql).toContain("MIN(working_date::date) FROM getworkingdate WHERE dayend_flag = 'N'");
+  });
+  it('refuses a day before the working date even when it has no working-date row (ES-699)', async () => {
+    const r = runnerWith(true, null); // the query matches: the day is before the earliest open day
+    await expect(assertPostingDateOpen(r, '2019-03-01')).rejects.toThrow(/2019-03-01 is already closed/);
   });
   it('checks the calendar day the Date falls on (local), not its time of day', async () => {
     const r = runnerWith(false, null);

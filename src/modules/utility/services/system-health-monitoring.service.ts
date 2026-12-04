@@ -8,7 +8,7 @@ import { Member } from '../../member/entities/member.entity';
 import { LoanAccount } from '../../loan/entities/loan-account.entity';
 import { FixedDeposit } from '../../deposit/entities/fixed-deposit.entity';
 import { Transaction } from '../../transaction/entities/transaction.entity';
-import { DataConsistencyService } from './data-consistency.service';
+import { DataConsistencyService, DataConsistencyReport } from './data-consistency.service';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -127,6 +127,11 @@ export class SystemHealthMonitoringService {
   private activeAlerts: HealthAlert[] = [];
   private performanceMetrics: Map<string, PerformanceMetrics> = new Map();
   private startTime: Date = new Date();
+  // The data-consistency report is ~25 queries over the whole ledger (about 2 s). Health status only needs its summary,
+  // so one report is shared for a few minutes; concurrent callers wait on the same run instead of each starting one.
+  private static readonly CONSISTENCY_TTL_MS = 60 * 60 * 1000;
+  private consistencyCache?: { report: DataConsistencyReport; at: number };
+  private consistencyInflight?: Promise<DataConsistencyReport>;
 
   constructor(
     private dataConsistencyService: DataConsistencyService,
@@ -139,7 +144,7 @@ export class SystemHealthMonitoringService {
   /**
    * Get current system health status
    */
-  async getCurrentHealthStatus(): Promise<SystemHealthMetrics> {
+  async getCurrentHealthStatus(options: { consistency?: DataConsistencyReport; forceFresh?: boolean } = {}): Promise<SystemHealthMetrics> {
     this.logger.log('Collecting system health metrics');
 
     const [
@@ -148,7 +153,7 @@ export class SystemHealthMonitoringService {
       systemHealth,
       businessHealth,
     ] = await Promise.all([
-      this.getDatabaseHealthMetrics(),
+      this.getDatabaseHealthMetrics(options),
       this.getApplicationHealthMetrics(),
       this.getSystemResourceMetrics(),
       this.getBusinessHealthMetrics(),
@@ -268,10 +273,10 @@ export class SystemHealthMonitoringService {
   }> {
     this.logger.log('Running comprehensive system diagnostics');
 
-    const [healthStatus, consistencyReport] = await Promise.all([
-      this.getCurrentHealthStatus(),
-      this.dataConsistencyService.runConsistencyChecks(),
-    ]);
+    // Diagnostics is the "check everything now" call: run the consistency report once, fresh, and reuse it for the
+    // health status. (It used to run twice in parallel, once here and once inside the health status.)
+    const consistencyReport = await this.getConsistencyReport(true);
+    const healthStatus = await this.getCurrentHealthStatus({ consistency: consistencyReport });
 
     const recommendations = this.generateSystemRecommendations(healthStatus, consistencyReport);
 
@@ -282,7 +287,22 @@ export class SystemHealthMonitoringService {
     };
   }
 
-  private async getDatabaseHealthMetrics(): Promise<DatabaseHealthMetrics> {
+  private getConsistencyReport(forceFresh = false): Promise<DataConsistencyReport> {
+    const cached = this.consistencyCache;
+    if (!forceFresh && cached && Date.now() - cached.at < SystemHealthMonitoringService.CONSISTENCY_TTL_MS) {
+      return Promise.resolve(cached.report);
+    }
+    if (this.consistencyInflight) return this.consistencyInflight;
+    this.consistencyInflight = this.dataConsistencyService.runConsistencyChecks()
+      .then(report => {
+        this.consistencyCache = { report, at: Date.now() };
+        return report;
+      })
+      .finally(() => { this.consistencyInflight = undefined; });
+    return this.consistencyInflight;
+  }
+
+  private async getDatabaseHealthMetrics(options: { consistency?: DataConsistencyReport; forceFresh?: boolean } = {}): Promise<DatabaseHealthMetrics> {
     try {
       const startTime = Date.now();
 
@@ -294,7 +314,7 @@ export class SystemHealthMonitoringService {
       const connectionCount = this.dataSource.isInitialized ? 1 : 0;
 
       // Run quick data integrity check
-      const integrityCheck = await this.dataConsistencyService.runConsistencyChecks();
+      const integrityCheck = options.consistency ?? await this.getConsistencyReport(options.forceFresh);
 
       let integrityStatus: 'HEALTHY' | 'ISSUES_FOUND' | 'CRITICAL_ISSUES' = 'HEALTHY';
       if (integrityCheck.overallStatus === 'CRITICAL_ISSUES') {
@@ -317,7 +337,7 @@ export class SystemHealthMonitoringService {
         },
         dataIntegrity: {
           status: integrityStatus,
-          lastChecked: new Date(),
+          lastChecked: integrityCheck.generatedAt ?? new Date(),
           issuesCount: integrityCheck.failedChecks + integrityCheck.warningChecks,
         },
         storage: {
@@ -423,7 +443,7 @@ export class SystemHealthMonitoringService {
           (SELECT COALESCE(SUM(CAST(balance AS numeric)), 0) FROM loan_master WHERE COALESCE(CAST(balance AS numeric), 0) > 0) AS total_loan_amount,
           (SELECT count(*) FROM fdmaster WHERE COALESCE(status, '') <> 'C') AS active_deposits,
           (SELECT COALESCE(SUM(fdamount), 0) FROM fdmaster WHERE COALESCE(status, '') <> 'C') AS total_deposit_amount,
-          (SELECT count(DISTINCT NULLIF(receipt_vchr_no, '')) FROM ledger WHERE trans_date::date = CURRENT_DATE) AS daily_transactions,
+          (SELECT count(DISTINCT NULLIF(receipt_vchr_no, '')) FROM ledger WHERE trans_date >= CURRENT_DATE AND trans_date < CURRENT_DATE + 1) AS daily_transactions,
           (SELECT count(DISTINCT mbno) FROM demand_master
              WHERE COALESCE(balance_for_month, 0) > 0
                AND (demand_for_year * 12 + demand_for_month) < (EXTRACT(YEAR FROM CURRENT_DATE) * 12 + EXTRACT(MONTH FROM CURRENT_DATE))) AS defaulter_count
@@ -645,14 +665,17 @@ export class SystemHealthMonitoringService {
   }
 
   private startPeriodicMonitoring(): void {
-    // Run health check every 5 minutes
-    setInterval(async () => {
+    // Run the full health check every hour (it includes the heavy data-consistency report). The first run is 2 minutes
+    // after start-up so a problem that exists at boot is not hidden for an hour.
+    const runHealthCheck = async () => {
       try {
-        await this.getCurrentHealthStatus();
+        await this.getCurrentHealthStatus({ forceFresh: true });
       } catch (error) {
         this.logger.error('Periodic health check failed', error.stack);
       }
-    }, 5 * 60 * 1000);
+    };
+    setInterval(runHealthCheck, 60 * 60 * 1000).unref();
+    setTimeout(runHealthCheck, 2 * 60 * 1000).unref();
 
     // Clean up old performance metrics every hour
     setInterval(() => {
