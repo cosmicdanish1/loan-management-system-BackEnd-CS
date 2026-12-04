@@ -130,7 +130,7 @@ describe('DayEndService.initiateDayEnd under a lock (ES-429)', () => {
 
   it('the working date is still taken from getworkingdate, outside the lock', async () => {
     const { svc, ds } = world();
-    await svc.initiateDayEnd({ processDate: '2030-12-31' } as any, 1);
+    await svc.initiateDayEnd({ processDate: '2024-01-15' } as any, 1);
     expect(ds.query.mock.calls[0][0]).toMatch(/getworkingdate/);
   });
 });

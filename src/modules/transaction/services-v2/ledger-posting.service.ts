@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
@@ -106,8 +106,13 @@ export class LedgerPostingService implements OnModuleInit {
         const yearNum = parseInt(dto.year);
 
         const requestedAmount = Number(dto.totalOfficeAmount ?? dto.totalAmount);
-        if (!monthNum || !yearNum || !Number.isFinite(requestedAmount) || requestedAmount <= 0) {
-            return { success: false, message: 'Invalid parameters for ledger posting.' };
+        // ES-763: a bad request is a 400 (it used to be a 201 with success=false, which the window showed as "Posting Successful")
+        const problems: string[] = [];
+        if (!monthNum) problems.push('month must be JAN to DEC');
+        if (!Number.isInteger(yearNum) || yearNum < 2000 || yearNum > 2100) problems.push('year must be a 4-digit year');
+        if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) problems.push('totalOfficeAmount (or totalAmount) must be greater than 0');
+        if (problems.length > 0) {
+            throw new BadRequestException(`Invalid parameters for ledger posting: ${problems.join('; ')}.`);
         }
 
         const queryRunner = this.dataSource.createQueryRunner();

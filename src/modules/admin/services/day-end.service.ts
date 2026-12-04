@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
 import { systemDateText } from '../../shared/utils/posting-date';
+import { assertSaneClientDate } from '../../shared/utils/date-utils';
 import {
   DayEndProcess,
   DayEndStatus,
@@ -52,7 +53,10 @@ export class DayEndService {
     initiateDayEndDto: InitiateDayEndDto,
     userId: number,
   ): Promise<DayEndProcessResponseDto> {
-    // Always use the current pending working date from getworkingdate, ignore frontend date
+    // ES-774: a date typed by a person must be a real date, not in the future, and must be the date Day-End is
+    // actually going to close; it used to be ignored, so a 2099 date started a real run for today. The 11:30 PM job
+    // (user 0) passes today's date and is not checked against the pending date.
+    assertSaneClientDate(initiateDayEndDto?.processDate, 'Process date');
     const pendingDateResult = await this.dataSource.query(`
       SELECT working_date FROM getworkingdate
       WHERE dayend_flag = 'N'
@@ -63,6 +67,15 @@ export class DayEndService {
     let processDate: Date;
     if (pendingDateResult.length > 0) {
       processDate = new Date(pendingDateResult[0].working_date);
+      const sent = initiateDayEndDto?.processDate;
+      if (userId !== 0 && sent) {
+        const sentText = String(sent).slice(0, 10);
+        const pendingText = processDate.toISOString().slice(0, 10);
+        const pendingLocal = `${processDate.getFullYear()}-${String(processDate.getMonth() + 1).padStart(2, '0')}-${String(processDate.getDate()).padStart(2, '0')}`;
+        if (sentText !== pendingText && sentText !== pendingLocal) {
+          throw new BadRequestException(`Day-End closes the working date ${pendingLocal}, not ${sentText}. Send that date or leave it out.`);
+        }
+      }
     } else {
       processDate = new Date(initiateDayEndDto.processDate);
     }

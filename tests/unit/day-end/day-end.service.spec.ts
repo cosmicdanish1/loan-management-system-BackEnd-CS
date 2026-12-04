@@ -443,14 +443,20 @@ describe('DayEndService', () => {
   describe('extra: working date, id allocation, bootstrap', () => {
     const proc = () => ({ id: 7, processDate: new Date('2024-01-15'), status: DayEndStatus.IN_PROGRESS, processSteps: [], getDuration: () => 0 });
 
-    it('the day closed is the pending working date from getworkingdate, not the date the client sent', async () => {
+    it('ES-774: a future date, or a date that is not the pending working date, is refused with 400', async () => {
+      await expect(service.initiateDayEnd({ processDate: '2099-01-01' } as any, 1)).rejects.toThrow(/future/);
+      mockDataSource.query.mockResolvedValueOnce([{ working_date: '2024-01-15' }]);
+      await expect(service.initiateDayEnd({ processDate: '2024-01-10' } as any, 1)).rejects.toThrow(/closes the working date 2024-01-15/);
+    });
+
+    it('the day closed is the pending working date from getworkingdate (a matching client date is accepted)', async () => {
       mockDataSource.query.mockResolvedValueOnce([{ working_date: '2024-01-15' }]);
       mockQueryRunner.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ next_id: 7 }]);
       mockRepository.findOne.mockResolvedValue(null);
       mockRepository.create.mockImplementation((x: any) => x);
       mockRepository.save.mockImplementation(async (x: any) => ({ ...proc(), ...x, getDuration: () => 0 }));
       jest.spyOn(service as any, 'executeDayEndProcess').mockResolvedValue(undefined);
-      await service.initiateDayEnd({ processDate: '2030-12-31' } as any, 1);
+      await service.initiateDayEnd({ processDate: '2024-01-15' } as any, 1);
       const created = mockRepository.create.mock.calls[0][0];
       expect(created.processDate.getFullYear()).toBe(2024);
       expect(created.id).toBe(7);

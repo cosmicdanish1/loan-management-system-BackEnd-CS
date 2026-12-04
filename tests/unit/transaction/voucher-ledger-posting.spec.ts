@@ -167,7 +167,7 @@ describe('transaction/LedgerPostingService (demand posting)', () => {
   });
   it('postUpdate refuses invalid parameters without touching the database', async () => {
     const t = mk(); for (const dto of [{ month: 'XXX', year: '2026', head: 'Loan Principal', totalAmount: 100, recordCount: 1 }, { month: 'MAR', year: '2026', head: 'x', totalAmount: 0, recordCount: 1 }, { month: 'MAR', year: '2026', head: 'x', totalAmount: NaN, recordCount: 1 }])
-      expect(await t.svc.postUpdate(dto as any)).toEqual({ success: false, message: 'Invalid parameters for ledger posting.' });
+      await expect(t.svc.postUpdate(dto as any)).rejects.toThrow(/Invalid parameters for ledger posting/);
     expect(t.qr.connect).not.toHaveBeenCalled();
   });
   it('the amount must match the pending demand, otherwise nothing is posted', async () => {

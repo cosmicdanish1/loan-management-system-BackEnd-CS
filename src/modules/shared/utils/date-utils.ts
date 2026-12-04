@@ -79,3 +79,15 @@ export function parseBusinessDate(dateInput: any, label = 'Date', maxFutureDays 
     if (d.getTime() > limit.getTime()) throw new BadRequestException(`${label} cannot be more than ${maxFutureDays} days in the future.`);
     return d;
 }
+
+/**
+ * ES-768: the posting windows are dated by the server (Day-End working date), so a date sent by the screen is not used.
+ * It must still be a real date that is not in the future: "xx" or 2099 is a bad request (400), not something to ignore.
+ * Empty means "none sent". A past or current valid date is accepted and, as before, not used.
+ */
+export function assertSaneClientDate(value: any, label: string): void {
+    if (value === undefined || value === null || value === '') return;
+    const d = parseSafeDate(value); // 400 'Invalid date' style error for text that is not a real date
+    const limit = new Date(); limit.setDate(limit.getDate() + 1);
+    if (d.getTime() > limit.getTime()) throw new BadRequestException(`${label} cannot be in the future.`);
+}

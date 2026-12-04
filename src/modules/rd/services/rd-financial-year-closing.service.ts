@@ -407,6 +407,9 @@ export class RdFinancialYearClosingService {
         closedBy: string,
         overrides?: Record<string, AuthorityOverride>,
     ): Promise<{ succeeded: MemberYearClosingResult[]; failed: Array<{ mbno: string; error: string }> }> {
+        // ES-775: an unknown year is a 404 up front, not a 201 with every member failed
+        const yr = await this.dataSource.query(`SELECT 1 FROM yearend WHERE yearcode = $1 LIMIT 1`, [yearcode]);
+        if (!yr.length) throw new NotFoundException(`Financial Year ${yearcode} not found.`);
         const mbnos = await this.listMembersWithActivity(yearcode);
         const succeeded: MemberYearClosingResult[] = [];
         const failed: Array<{ mbno: string; error: string }> = [];

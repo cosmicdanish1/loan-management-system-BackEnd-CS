@@ -73,6 +73,19 @@ export class FinancialYearService {
         }
 
         const lastYear = await this.financialYearRepository.find({ order: { yearCode: 'DESC' }, take: 1 });
+        // ES-775: after the first year, every new year is a full year (360 to 367 days) and starts the day after the
+        // last one ends; a 1-month year or a one-year gap leaves the books with no year to post into.
+        const prev = lastYear[0]?.endDate ? new Date(lastYear[0].endDate) : null;
+        if (prev && !isNaN(prev.getTime())) {
+            if (lengthDays < 360) {
+                throw new BadRequestException(`A new financial year must be a full year (360 to 367 days); this period is ${lengthDays} days.`);
+            }
+            const expectedStart = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate() + 1));
+            const gapDays = Math.round((Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()) - expectedStart.getTime()) / 86400000);
+            if (gapDays !== 0) {
+                throw new BadRequestException(`The new year must start on ${expectedStart.toISOString().slice(0, 10)}, the day after Financial Year ${lastYear[0].yearCode} ends (it starts ${Math.abs(gapDays)} day(s) ${gapDays > 0 ? 'later' : 'earlier'}).`);
+            }
+        }
         const nextYearCode = lastYear.length > 0 ? lastYear[0].yearCode + 1 : 1;
 
         const fy = this.financialYearRepository.create({
@@ -494,7 +507,7 @@ export class FinancialYearService {
      * F7: P&L Year-End — carry forward balances, calculate profit, zero out I/E
      * Prerequisite: initiateTransfer (F6) must have populated yearend_head
      */
-    async performPLYearEndProcess(username: string): Promise<{ success: boolean; message: string }> {
+    async performPLYearEndProcess(username: string, expectedYearCode?: number): Promise<{ success: boolean; message: string }> {
         this.logger.log(`Initiating P&L Year End Process by ${username}`);
 
         const currentFY = await this.getCurrentFinancialYear();
@@ -502,6 +515,9 @@ export class FinancialYearService {
             throw new BadRequestException('No active financial year found.');
         }
         const yearCode = currentFY.yearCode;
+        if (expectedYearCode !== undefined && Number(expectedYearCode) !== Number(yearCode)) {
+            throw new BadRequestException(`P&L Year End can only be run for the current open financial year (${yearCode}), not ${expectedYearCode}.`);
+        }
         // A year that was already closed must not be processed again (a second run re-stamped closed_at and
         // re-applied the carry-forward and profit).
         if (currentFY.closedAt) {

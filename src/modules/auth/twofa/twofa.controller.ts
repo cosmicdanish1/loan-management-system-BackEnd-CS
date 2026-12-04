@@ -39,6 +39,11 @@ class PasswordDto {
 class DisableDto extends PasswordDto {
   @IsString() @MaxLength(40) code: string;
 }
+/** ES-777: the acting admin's own password and a current approver code, same as the Date settings unlock. */
+class AdminConfirmDto {
+  @IsOptional() @IsString() @MaxLength(200) password?: string;
+  @IsOptional() @IsString() @MaxLength(40) code?: string;
+}
 class LoanConfirmDto {
   @IsString() @MaxLength(40) code: string;
 }
@@ -219,8 +224,9 @@ export class TwoFaController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard('jwt'), TwoFaManageGuard)
   @ApiBearerAuth()
-  async adminResetLoan(@CurrentUser() user: User, @Param('userid', ParseIntPipe) userid: number) {
+  async adminResetLoan(@CurrentUser() user: User, @Param('userid', ParseIntPipe) userid: number, @Body() dto: AdminConfirmDto) {
     await this.twofa.assertCanManageTarget(isAdminUser(user), userid);
+    await this.twofa.confirmAdminOperation({ id: user.id }, dto?.password ?? '', dto?.code ?? '');
     await this.twofa.adminResetLoan(userid, user.username);
     return { message: 'Loan-approval authenticator reset. The approver must set it up again.' };
   }
@@ -333,8 +339,9 @@ export class TwoFaController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard('jwt'), TwoFaManageGuard)
   @ApiBearerAuth()
-  async adminReset(@CurrentUser() user: User, @Param('userid', ParseIntPipe) userid: number) {
+  async adminReset(@CurrentUser() user: User, @Param('userid', ParseIntPipe) userid: number, @Body() dto: AdminConfirmDto) {
     await this.twofa.assertCanManageTarget(isAdminUser(user), userid);
+    await this.twofa.confirmAdminOperation({ id: user.id }, dto?.password ?? '', dto?.code ?? '');
     await this.twofa.adminReset(userid, user.username);
     return { message: 'Two-factor authentication reset. The user must set it up again.' };
   }
@@ -343,8 +350,9 @@ export class TwoFaController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard('jwt'), TwoFaManageGuard)
   @ApiBearerAuth()
-  async adminUnlock(@CurrentUser() user: User, @Param('userid', ParseIntPipe) userid: number) {
+  async adminUnlock(@CurrentUser() user: User, @Param('userid', ParseIntPipe) userid: number, @Body() dto: AdminConfirmDto) {
     await this.twofa.assertCanManageTarget(isAdminUser(user), userid);
+    await this.twofa.confirmAdminOperation({ id: user.id }, dto?.password ?? '', dto?.code ?? '');
     await this.twofa.clearLock(userid, user.username);
     return { message: 'Lockout cleared' };
   }

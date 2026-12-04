@@ -167,10 +167,14 @@ describe('rd/RdFinancialYearClosingService', () => {
     expect(t.calls.some((c) => /pg_advisory_xact_lock|FOR UPDATE/.test(c[0]))).toBe(true);
   });
   it('closeFinancialYear continues after one member fails and reports each result', async () => {
-    const t = mk(); (t.svc as any).listMembersWithActivity = jest.fn().mockResolvedValue(['1', '2']);
+    const t = mk(); (t.svc as any).dataSource = { query: jest.fn().mockResolvedValue([{ '?column?': 1 }]) }; (t.svc as any).listMembersWithActivity = jest.fn().mockResolvedValue(['1', '2']);
     (t.svc as any).closeMemberYear = jest.fn().mockResolvedValueOnce({ mbno: '1' }).mockRejectedValueOnce(new Error('bad'));
     jest.spyOn((t.svc as any).logger, 'warn').mockImplementation(() => undefined);
     expect(await t.svc.closeFinancialYear(3, 'u')).toEqual({ succeeded: [{ mbno: '1' }], failed: [{ mbno: '2', error: 'bad' }] });
+  });
+  it('closeFinancialYear on an unknown year is a 404 up front (ES-775)', async () => {
+    const t = mk(); (t.svc as any).dataSource = { query: jest.fn().mockResolvedValue([]) };
+    await expect(t.svc.closeFinancialYear(99, 'u')).rejects.toThrow(/not found/);
   });
   it('preview paging returns the total and the requested slice', async () => {
     const t = mk(); (t.svc as any).listMembersWithActivity = jest.fn().mockResolvedValue(['1', '2', '3']); (t.svc as any).previewMemberClosing = jest.fn(async (m: string) => ({ mbno: m }));

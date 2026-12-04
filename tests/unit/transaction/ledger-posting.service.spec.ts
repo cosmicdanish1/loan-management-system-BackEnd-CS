@@ -82,8 +82,7 @@ describe('LedgerPostingService summary', () => {
 describe('LedgerPostingService posting', () => {
   it('refuses invalid parameters before opening a transaction', async () => {
     const { service, dataSource } = build();
-    const result = await service.postUpdate({ month: 'XYZ', year: '2026', head: 'Loan Interest', totalAmount: 10, recordCount: 1 });
-    expect(result).toEqual({ success: false, message: 'Invalid parameters for ledger posting.' });
+    await expect(service.postUpdate({ month: 'XYZ', year: '2026', head: 'Loan Interest', totalAmount: 10, recordCount: 1 })).rejects.toThrow(/Invalid parameters for ledger posting: month must be JAN to DEC/);
     expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
   });
 
@@ -416,5 +415,17 @@ describe('LedgerPostingService voucher number (ES-503)', () => {
   it('the counter does not wrap after G99999', async () => {
     const r = await run('5', 'G99999');
     expect(r.voucherNo).toBe('G100000');
+  });
+});
+
+describe('LedgerPostingService postUpdate empty body (ES-763)', () => {
+  it('an empty body is refused with a 400 that names every missing field, and nothing is opened', async () => {
+    const { service, dataSource } = build();
+    const err: any = await service.postUpdate({} as any).catch(e => e);
+    expect(err.getStatus()).toBe(400);
+    expect(err.message).toMatch(/month must be JAN to DEC/);
+    expect(err.message).toMatch(/year must be a 4-digit year/);
+    expect(err.message).toMatch(/must be greater than 0/);
+    expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
   });
 });

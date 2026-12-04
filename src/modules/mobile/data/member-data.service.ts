@@ -267,16 +267,18 @@ export class MemberDataService {
 
     // Next instalment across the (up to 3 largest) active loans: the earliest instalment that is not paid yet.
     let nextEmi: { caseNo: string; loanType: string; dueDate: string | null; emi: string; status: string } | null = null;
-    for (const l of active.slice(0, 3)) {
+    // ES-779: the (up to 3) schedules are read in parallel; picking is still in loan order, so a tie keeps the first loan.
+    const nextOf = await Promise.all(active.slice(0, 3).map(async (l) => {
       try {
         const s = await this.loanQuery.getEmiScheduleFromMaster(l.caseNo, { mbno: ctx.mbno, loantype: l.loanType });
         const nxt = (s.schedule as any[]).map(toScheduleRow).find((r) => r.status !== 'PAID');
-        if (nxt && (!nextEmi || (nxt.dueDate && (!nextEmi.dueDate || nxt.dueDate < nextEmi.dueDate)))) {
-          nextEmi = { caseNo: l.caseNo, loanType: l.loanType, dueDate: nxt.dueDate, emi: nxt.emi, status: nxt.status };
-        }
+        return nxt ? { caseNo: l.caseNo, loanType: l.loanType, dueDate: nxt.dueDate, emi: nxt.emi, status: nxt.status } : null;
       } catch {
-        /* one loan without a schedule must not break the home screen */
+        return null; /* one loan without a schedule must not break the home screen */
       }
+    }));
+    for (const nxt of nextOf) {
+      if (nxt && (!nextEmi || (nxt.dueDate && (!nextEmi.dueDate || nxt.dueDate < nextEmi.dueDate)))) nextEmi = nxt;
     }
 
     return {

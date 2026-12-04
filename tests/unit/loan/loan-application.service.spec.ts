@@ -49,6 +49,17 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
     const p = t.qr.query.mock.calls.find((c: any[]) => /INSERT INTO loan_pending/.test(c[0]))[1];
     expect(p[4]).toBe(0); expect(p[8]).toBe('N'); expect(p[9]).toBe('N');
   });
+  it('ES-768: an application date that is not a date, or is in the future, is a 400 and nothing is saved', async () => {
+    for (const [d, text] of [['xx', /Invalid date/i], ['2099-01-01', /cannot be in the future/]] as const) {
+      const t = mk({ card: { max_amt: 1000000, max_inst: 120 } });
+      await expect(t.svc.saveLoanApplication(app({ applDate: d }))).rejects.toThrow(text);
+      expect(t.qr.query.mock.calls.some((c: any[]) => /INSERT INTO loan_pending/.test(c[0]))).toBe(false);
+    }
+  });
+  it('ES-768: a normal past date sent by the screen is still accepted (the server dates the application)', async () => {
+    const t = mk({ card: { max_amt: 1000000, max_inst: 120 } });
+    await expect(t.svc.saveLoanApplication(app({ applDate: '2026-01-01' }))).resolves.toBeDefined();
+  });
   it('rejects an amount over the Business Rules card limit (outstanding + applied)', async () => {
     const t = mk({ card: { max_amt: 500000, max_inst: 120 }, outstanding: 450000 });
     await expect(t.svc.saveLoanApplication(app({ loanAmount: 100000 }))).rejects.toThrow(/exceeds maximum limit/);
@@ -167,10 +178,11 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
     await expect(t.svc.saveLoanApplication(app())).rejects.toThrow(/Failed to save loan application/);
     expect(t.qr.rollbackTransaction).toHaveBeenCalled(); expect(t.qr.commitTransaction).not.toHaveBeenCalled(); expect(t.qr.release).toHaveBeenCalled();
   });
-  it('a garbage date sent by the screen no longer matters: the application is dated by the window setting', async () => {
+  it('a valid date sent by the screen is not used: the application is dated by the window setting (garbage is a 400, ES-768)', async () => {
     const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, working: '2026-11-14' });
-    await expect(t.svc.saveLoanApplication(app({ applDate: 'garbage' }))).resolves.toMatchObject({ success: true });
+    await expect(t.svc.saveLoanApplication(app({ applDate: '2026-01-01' }))).resolves.toMatchObject({ success: true });
     expect((insertParams(t)[5] as Date).getTime()).toBe(midnight('2026-11-14'));
+    await expect(mk({ card: { max_amt: 1000000, max_inst: 120 } }).svc.saveLoanApplication(app({ applDate: 'garbage' }))).rejects.toThrow(/Invalid date/i);
   });
 });
 

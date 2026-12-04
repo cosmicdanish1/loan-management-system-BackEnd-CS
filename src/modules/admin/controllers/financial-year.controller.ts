@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, Query, ParseIntPipe, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Query, ParseIntPipe, UseGuards, Request, BadRequestException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RoleGuard } from '../../auth/guards/role.guard';
@@ -84,9 +84,14 @@ export class FinancialYearController {
     @Roles(UserRole.ADMIN)
     @RequirePermissions(UserPermission.MANAGE_SYSTEM_CONFIG)
     @ApiOperation({ summary: 'Initiate P&L Year End Process' })
-    async plYearEndProcess(@Request() req: any) {
+    async plYearEndProcess(@Body('yearCode') yearCode: any, @Request() req: any) {
         const username = req.user?.username || 'admin';
-        return this.financialYearService.performPLYearEndProcess(username);
+        // ES-771: closing a year is irreversible, so the caller must name the year (an empty body used to close the current one)
+        const code = typeof yearCode === 'string' && /^[0-9]+$/.test(yearCode.trim()) ? Number(yearCode) : yearCode;
+        if (!Number.isInteger(code) || code <= 0) {
+            throw new BadRequestException('yearCode is required and must be a whole number.');
+        }
+        return this.financialYearService.performPLYearEndProcess(username, code);
     }
 
     // BUG FIX 4: New endpoint — formally closes a financial year by stamping closed_at.

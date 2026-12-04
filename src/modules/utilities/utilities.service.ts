@@ -8,7 +8,7 @@ import { UpdateUserPreferenceDto } from './dto/update-user-preference.dto';
 import { RD_RULE_DEFAULTS, RD_RULE_KEYS, RD_BOOLEAN_RULE_KEYS } from '../rd/rd-business-rules';
 import { HEAD_BALANCES_SELECT } from './head-balances.sql';
 import { generateVoucherNo } from '../shared/utils/voucher-utils';
-import { parseBusinessDate } from '../shared/utils/date-utils';
+import { parseBusinessDate, assertSaneClientDate } from '../shared/utils/date-utils';
 import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
 import { ensureChangeAuditTable, writeChangeAudit } from '../shared/utils/change-audit';
 import { DIVIDEND_RATE_KEYS, dividendRateRulesFrom, validateDividendRateRuleSettings } from '../dividend/dividend-rate-rules';
@@ -461,6 +461,7 @@ export class UtilitiesService {
       }
       if (amount > 999_999_999.99) throw new BadRequestException('Amount cannot be more than 99,99,99,999.99.');
       if (Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6) throw new BadRequestException('Amount can have at most 2 decimal places.');
+      assertSaneClientDate(body.transferDate, 'Transfer date'); // ES-768
       data = { ...body, fromAccount: from, toAccount: to, amount };
       // ES-615: dated on the Day-End working date (the same setting as Member Balance Transfer); a date sent by the caller is ignored
       const transDate = postingDateAsDate((await resolvePostingDate(queryRunner, 'MEMBER_BALANCE_TRANSFER')).date);
@@ -1178,6 +1179,44 @@ export class UtilitiesService {
    * account, and a PENDING voucher header) and reaches the ledger and the Cash Book when it is passed in Pass
    * Transactions. It used to post straight to the ledger (and stamped the cash line as a Payment).
    */
+  /**
+   * ES-27: the member's demand for one month, as receipt rows, so the Demand Receipt window can load them instead of
+   * the operator typing every head. Read-only. Deposits (RD/CD, FRS 1, FRS 2, Share) and the regular / emergency loan
+   * principal and interest are mapped to their heads; any other demand amount (e.g. EDL, festival, bank charge) is
+   * reported in `unmappedAmount` so the operator adds it by hand knowingly.
+   */
+  async getDemandDues(memberNo: string, month: any, year: any) {
+    const m = UtilitiesService.monthNumber(month);
+    const y = Number(year);
+    if (!/^\d+$/.test(String(memberNo ?? '').trim())) throw new BadRequestException('Select the member.');
+    if (!m) throw new BadRequestException('Choose the demand month (JAN to DEC).');
+    if (!Number.isInteger(y) || y < 2000 || y > 2100) throw new BadRequestException('Choose a valid demand year.');
+    const rows = await this.dataSource.query(
+      `SELECT COALESCE(demand_posted, 'N') AS posted,
+              COALESCE(cd_amount,0) + COALESCE(rd_amount,0) AS cd, COALESCE(md_amount,0) AS md, COALESCE(md1_amount,0) AS md1,
+              COALESCE(shr_amount,0) AS shr,
+              COALESCE(rln_installment_amount,0) AS rln_p, COALESCE(rln_interest,0) AS rln_i,
+              COALESCE(aln_installment_amount,0) AS aln_p, COALESCE(aln_interest,0) AS aln_i,
+              COALESCE(totaldemand,0) AS total
+         FROM demand_master
+        WHERE mbno = $1::numeric AND demand_for_year = $2 AND demand_for_month = $3 AND COALESCE(sd,'N') <> 'H'`,
+      [memberNo, y, m]);
+    if (rows.length === 0) return { found: false, posted: false, lines: [], unmappedAmount: 0, total: 0 };
+    const posted = rows.some((r: any) => r.posted === 'Y');
+    const sum = (k: string) => rows.reduce((a: number, r: any) => a + Number(r[k] || 0), 0);
+    const defs: Array<[string, string, string, string]> = [
+      ['cd', 'L1004', 'CD', 'Compulsory Deposit (RD/CD)'], ['md', 'L1002', 'MD', 'Family Relief Scheme (FRS 1)'],
+      ['md1', 'L1045', 'MD1', 'Family Relief Scheme Fund (FRS 2)'], ['shr', 'L1001', 'SHR', 'Share Value'],
+      ['rln_p', 'A1002', 'RLN', 'Regular Loan'], ['rln_i', 'I1013', 'OTH', 'Interest - Regular Loan'],
+      ['aln_p', 'A1047', 'ALN', 'Emergency Loan'], ['aln_i', 'I1014', 'OTH', 'Interest - Emergency Loan'],
+    ];
+    const lines = defs.map(([k, code, accType, description]) => ({ code, accType, description, amount: Math.round(sum(k) * 100) / 100 }))
+      .filter(l => l.amount > 0);
+    const mapped = lines.reduce((a, l) => a + l.amount, 0);
+    const total = Math.round(sum('total') * 100) / 100;
+    return { found: true, posted, lines, total, unmappedAmount: Math.max(0, Math.round((total - mapped) * 100) / 100) };
+  }
+
   async saveReceipt(
     data: {
       memberNo: number;

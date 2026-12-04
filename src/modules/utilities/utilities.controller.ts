@@ -298,6 +298,15 @@ export class UtilitiesController {
     return result;
   }
 
+  @RequireMenuAction('RECEIPT_PAYMENT')
+  @Get('receipt/demand-dues')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: "ES-27: a member's demand for one month as receipt rows (read-only), for the Demand Receipt window" })
+  async getDemandDues(@Query('memberNo') memberNo: string, @Query('month') month: string, @Query('year') year: string) {
+    return this.utilitiesService.getDemandDues(memberNo, month, year);
+  }
+
   @RequireMenuAction('RECEIPT_PAYMENT') // ES-464
   @Post('receipt')
   @UseGuards(JwtAuthGuard)

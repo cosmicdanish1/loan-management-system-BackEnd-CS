@@ -58,12 +58,19 @@ describe('UtilitiesService.processBalanceTransfer (ES-357)', () => {
     expect(calls.some(c => /INSERT INTO ledger/.test(c))).toBe(false);
   });
 
-  // ES-615: the transfer is dated on the Day-End working date; a date sent by the caller (bad or future) is ignored
-  it('ignores the date sent by the caller', async () => {
+  // ES-615: the transfer is dated on the Day-End working date, so a valid past date sent by the caller is not used.
+  // ES-768: but a date that is not a real date, or is in the future, is a 400 and nothing is posted.
+  it('does not use a valid date sent by the caller', async () => {
     const { svc, calls } = transferService();
-    const r = await svc.processBalanceTransfer({ ...good, transferDate: '2099-01-01' } as any);
+    const r = await svc.processBalanceTransfer({ ...good, transferDate: '2026-01-01' } as any);
     expect(r.success).toBe(true);
     expect(calls.filter(c => /INSERT INTO ledger/.test(c))).toHaveLength(2);
+  });
+
+  it.each([['garbage text', 'xx', /Invalid date/i], ['a far future date', '2099-01-01', /cannot be in the future/]])('ES-768: %s as the transfer date is a 400 and writes nothing', async (_n, d, text) => {
+    const { svc, calls } = transferService();
+    await expect(svc.processBalanceTransfer({ ...good, transferDate: d } as any)).rejects.toThrow(text as RegExp);
+    expect(calls.some(c => /INSERT INTO ledger/.test(c))).toBe(false);
   });
 
   it('a to-account that is not a member is a 400 and writes nothing', async () => {

@@ -39,6 +39,18 @@ describe('financial-year/createFinancialYear', () => {
   });
 });
 
+describe('financial year continuity and year-end year code (ES-775, ES-771)', () => {
+  it('after the first year a new year must be a full year that starts the day after the last one ends', async () => {
+    const last = [{ yearCode: 3, endDate: new Date('2027-03-31') }];
+    await expect(mk({ last }).svc.createFinancialYear('2027-04-01', '2027-04-30', 'u')).rejects.toThrow(/full year/);
+    await expect(mk({ last }).svc.createFinancialYear('2028-04-01', '2029-03-31', 'u')).rejects.toThrow(/must start on 2027-04-01/);
+    await expect(mk({ last }).svc.createFinancialYear('2027-04-01', '2028-03-31', 'u')).resolves.toBeDefined();
+  });
+  it('P&L year end names the year and refuses a different one', async () => {
+    await expect(mk({ current: fy() }).svc.performPLYearEndProcess('u', 99)).rejects.toThrow(/current open financial year/);
+  });
+});
+
 describe('financial-year/get / close / delete', () => {
   it('getFinancialYear 404', async () => { await expect(mk({ found: null }).svc.getFinancialYear(9)).rejects.toThrow(NotFoundException); });
   it('close: sets closedAt and user', async () => {
