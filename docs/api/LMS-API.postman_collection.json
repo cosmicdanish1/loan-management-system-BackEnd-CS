@@ -1557,7 +1557,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"accountNo\": \"\",\n  \"memberNo\": \"\",\n  \"openingDate\": \"2026-12-04T12:55:38.983Z\",\n  \"openingBalance\": 0,\n  \"ledgerGroup\": \"\",\n  \"specialInstructions\": \"\",\n  \"nomineeName\": \"\",\n  \"nomineeAge\": \"\",\n  \"nomineeAddress\": \"\",\n  \"nomineeRelation\": \"\"\n}",
+              "raw": "{\n  \"accountNo\": \"\",\n  \"memberNo\": \"\",\n  \"openingDate\": \"2026-12-04T18:16:47.726Z\",\n  \"openingBalance\": 0,\n  \"ledgerGroup\": \"\",\n  \"specialInstructions\": \"\",\n  \"nomineeName\": \"\",\n  \"nomineeAge\": \"\",\n  \"nomineeAddress\": \"\",\n  \"nomineeRelation\": \"\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1679,7 +1679,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"accountNo\": \"\",\n  \"memberNo\": \"\",\n  \"openingDate\": \"2026-12-04T12:55:38.983Z\",\n  \"openingBalance\": 0,\n  \"ledgerGroup\": \"\",\n  \"specialInstructions\": \"\",\n  \"nomineeName\": \"\",\n  \"nomineeAge\": \"\",\n  \"nomineeAddress\": \"\",\n  \"nomineeRelation\": \"\"\n}",
+              "raw": "{\n  \"accountNo\": \"\",\n  \"memberNo\": \"\",\n  \"openingDate\": \"2026-12-04T18:16:47.726Z\",\n  \"openingBalance\": 0,\n  \"ledgerGroup\": \"\",\n  \"specialInstructions\": \"\",\n  \"nomineeName\": \"\",\n  \"nomineeAge\": \"\",\n  \"nomineeAddress\": \"\",\n  \"nomineeRelation\": \"\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -12785,7 +12785,7 @@
           "response": []
         },
         {
-          "name": "GET /members/{id}/signature — Get member signature image",
+          "name": "GET /members/{id}/signature — Get member signature image (id = member number)",
           "request": {
             "method": "GET",
             "header": [],
@@ -12808,7 +12808,7 @@
                 }
               ]
             },
-            "description": "Get member signature image",
+            "description": "Get member signature image (id = member number)",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -16983,7 +16983,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/print-voucher/list/by-date",
+              "raw": "{{baseUrl}}/api/v1/print-voucher/list/by-date?date=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -16993,6 +16993,14 @@
                 "print-voucher",
                 "list",
                 "by-date"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "",
+                  "description": "required",
+                  "disabled": false
+                }
               ]
             },
             "auth": {
@@ -17046,7 +17054,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/print-voucher/journal/list/by-date",
+              "raw": "{{baseUrl}}/api/v1/print-voucher/journal/list/by-date?date=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -17057,6 +17065,14 @@
                 "journal",
                 "list",
                 "by-date"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "",
+                  "description": "required",
+                  "disabled": false
+                }
               ]
             },
             "auth": {
@@ -18785,7 +18801,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/reports/member-balance-range",
+              "raw": "{{baseUrl}}/api/v1/reports/member-balance-range?toAccountNo=&fromAccountNo=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -18794,9 +18810,23 @@
                 "v1",
                 "reports",
                 "member-balance-range"
+              ],
+              "query": [
+                {
+                  "key": "toAccountNo",
+                  "value": "",
+                  "description": "Last member account number of the range",
+                  "disabled": false
+                },
+                {
+                  "key": "fromAccountNo",
+                  "value": "",
+                  "description": "First member account number of the range",
+                  "disabled": false
+                }
               ]
             },
-            "description": "Get members by account number range\n\nQuery parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO.",
+            "description": "Get members by account number range",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -19161,7 +19191,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/reports/loan-contributions-register",
+              "raw": "{{baseUrl}}/api/v1/reports/loan-contributions-register?toDate=&fromDate=&memberNo=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -19170,9 +19200,29 @@
                 "v1",
                 "reports",
                 "loan-contributions-register"
+              ],
+              "query": [
+                {
+                  "key": "toDate",
+                  "value": "",
+                  "description": "End date, YYYY-MM-DD",
+                  "disabled": false
+                },
+                {
+                  "key": "fromDate",
+                  "value": "",
+                  "description": "Start date, YYYY-MM-DD",
+                  "disabled": false
+                },
+                {
+                  "key": "memberNo",
+                  "value": "",
+                  "description": "Member number",
+                  "disabled": false
+                }
               ]
             },
-            "description": "Get loan contributions register\n\nQuery parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO.",
+            "description": "Get loan contributions register",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -19192,7 +19242,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/reports/adhoc-reports",
+              "raw": "{{baseUrl}}/api/v1/reports/adhoc-reports?customQuery=&accountType=&memberNo=&toDate=&fromDate=&reportType=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -19201,9 +19251,47 @@
                 "v1",
                 "reports",
                 "adhoc-reports"
+              ],
+              "query": [
+                {
+                  "key": "customQuery",
+                  "value": "",
+                  "description": "Only for reportType custom",
+                  "disabled": true
+                },
+                {
+                  "key": "accountType",
+                  "value": "",
+                  "description": "Account type",
+                  "disabled": true
+                },
+                {
+                  "key": "memberNo",
+                  "value": "",
+                  "description": "Member number",
+                  "disabled": true
+                },
+                {
+                  "key": "toDate",
+                  "value": "",
+                  "description": "End date, YYYY-MM-DD",
+                  "disabled": true
+                },
+                {
+                  "key": "fromDate",
+                  "value": "",
+                  "description": "Start date, YYYY-MM-DD",
+                  "disabled": true
+                },
+                {
+                  "key": "reportType",
+                  "value": "",
+                  "description": "Which report to run",
+                  "disabled": false
+                }
               ]
             },
-            "description": "Get AdHoc reports\n\nQuery parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO.",
+            "description": "Get AdHoc reports",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -19847,7 +19935,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/reports/share-certificate",
+              "raw": "{{baseUrl}}/api/v1/reports/share-certificate?certificateNo=&memberNo=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -19856,9 +19944,23 @@
                 "v1",
                 "reports",
                 "share-certificate"
+              ],
+              "query": [
+                {
+                  "key": "certificateNo",
+                  "value": "",
+                  "description": "Certificate number",
+                  "disabled": true
+                },
+                {
+                  "key": "memberNo",
+                  "value": "",
+                  "description": "Member number",
+                  "disabled": false
+                }
               ]
             },
-            "description": "Get share certificate\n\nQuery parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO.",
+            "description": "Get share certificate",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -20503,7 +20605,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/reports/account-closing",
+              "raw": "{{baseUrl}}/api/v1/reports/account-closing?accountType=&year=&month=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -20512,9 +20614,29 @@
                 "v1",
                 "reports",
                 "account-closing"
+              ],
+              "query": [
+                {
+                  "key": "accountType",
+                  "value": "",
+                  "description": "Account type",
+                  "disabled": true
+                },
+                {
+                  "key": "year",
+                  "value": "",
+                  "description": "Year, for example 2026",
+                  "disabled": false
+                },
+                {
+                  "key": "month",
+                  "value": "",
+                  "description": "Month, 1 to 12",
+                  "disabled": false
+                }
               ]
             },
-            "description": "Get account closing register\n\nQuery parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO.",
+            "description": "Get account closing register",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -20534,7 +20656,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/reports/recovery-details",
+              "raw": "{{baseUrl}}/api/v1/reports/recovery-details?wingNo=&year=&month=&memberNo=",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -20543,9 +20665,35 @@
                 "v1",
                 "reports",
                 "recovery-details"
+              ],
+              "query": [
+                {
+                  "key": "wingNo",
+                  "value": "",
+                  "description": "Wing number",
+                  "disabled": true
+                },
+                {
+                  "key": "year",
+                  "value": "",
+                  "description": "Year, for example 2026",
+                  "disabled": false
+                },
+                {
+                  "key": "month",
+                  "value": "",
+                  "description": "Month",
+                  "disabled": false
+                },
+                {
+                  "key": "memberNo",
+                  "value": "",
+                  "description": "Member number",
+                  "disabled": false
+                }
               ]
             },
-            "description": "Get recovery details\n\nQuery parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO.",
+            "description": "Get recovery details",
             "auth": {
               "type": "bearer",
               "bearer": [

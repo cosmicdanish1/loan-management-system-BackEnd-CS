@@ -112,6 +112,10 @@ export class SystemConfigService {
     id: number,
     updateDto: UpdateSystemConfigDto,
   ): Promise<SystemConfigResponseDto> {
+    // ES-764: an update that names no field changed nothing but answered success
+    if (!updateDto || Object.values(updateDto).every((v) => v === undefined)) {
+      throw new BadRequestException('Send at least one field to change');
+    }
     const config = await this.systemConfigRepository.findOne({
       where: { id },
     });

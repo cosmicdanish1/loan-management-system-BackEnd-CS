@@ -20,7 +20,7 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody, ApiParam } from '@nestjs/swagger';
 import { MemberCrudService, MemberLookupService, MemberBalanceService, SignatureService, MemberCompleteDetailService } from './services-v2';
 import { signatureUploadConfig, photoUploadConfig, documentUploadConfig } from './config/multer.config';
 import { createReadStream, existsSync } from 'fs';
@@ -208,37 +208,15 @@ export class MemberV2Controller {
         return this.signatureService.uploadSignature(id, file.path);
     }
 
+    // The id is the member number, as in GET /members/{id}: real members live in member_master, so this answers exactly
+    // like GET /members/master/{mbno}/signature. (It used to read the near-empty old `members` table and said "not found".)
     @Get(':id/signature')
-    @ApiOperation({ summary: 'Get member signature image' })
+    @ApiOperation({ summary: 'Get member signature image (id = member number)' })
     async getSignature(
         @Param('id', ParseIntPipe) id: number,
         @Res({ passthrough: true }) res: Response,
     ): Promise<StreamableFile> {
-        const filePath = await this.signatureService.getSignaturePath(id);
-
-        if (!filePath) {
-            const notFoundExc = new Error('Signature not found');
-            (notFoundExc as any).status = 404;
-            throw notFoundExc;
-        }
-
-        const fullPath = join(process.cwd(), filePath);
-        // BUG FIX 4: guard against orphan DB reference when file deleted from disk
-        if (!existsSync(fullPath)) {
-            const notFoundExc = new Error('Signature file missing on disk');
-            (notFoundExc as any).status = 404;
-            throw notFoundExc;
-        }
-
-        // BUG FIX 5: derive MIME type from actual file extension, not hardcoded png
-        const ext = extname(filePath).toLowerCase();
-        const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
-        res.set({
-            'Content-Type': mimeType,
-            'Content-Disposition': `inline; filename="signature${ext}"`,
-        });
-
-        return new StreamableFile(createReadStream(fullPath));
+        return this.getSignatureMaster(String(id), res);
     }
 
     @Delete(':id/signature')
@@ -255,6 +233,7 @@ export class MemberV2Controller {
     @Post('master/:mbno/signature')
     @ApiOperation({ summary: 'Upload signature for legacy member_master member' })
     @ApiConsumes('multipart/form-data')
+    @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary', description: 'Signature image, at most 2 MB' } } } })
     @UseInterceptors(FileInterceptor('file', signatureUploadConfig))
     async uploadSignatureMaster(
         @Param('mbno') mbno: string,
@@ -303,6 +282,8 @@ export class MemberV2Controller {
     @Post('master/:mbno/photo/:type')
     @ApiOperation({ summary: 'Upload photo for member_master member (type: profile | doc_front | doc_back)' })
     @ApiConsumes('multipart/form-data')
+    @ApiParam({ name: 'type', enum: ['profile', 'doc_front', 'doc_back'], description: 'Which picture this is' })
+    @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary', description: 'Photo, at most 5 MB' } } } })
     @UseInterceptors(FileInterceptor('file', photoUploadConfig))
     async uploadPhotoMaster(
         @Param('mbno') mbno: string,

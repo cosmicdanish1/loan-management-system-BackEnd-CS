@@ -6,6 +6,7 @@ import {
     Body,
     Param,
     Req,
+    Query,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { VoucherService, PassTransactionService } from './services-v2';
@@ -55,6 +56,13 @@ export class TransactionV2Controller {
         return this.voucherService.getPendingVouchers();
     }
 
+    @RequireMenuAction('PASS_TRANSACTIONS')
+    @Get('vouchers/rejected')
+    @ApiOperation({ summary: 'Vouchers rejected in Pass Transactions (ES-635), newest first' })
+    async getRejectedVouchers(@Query('limit') limit?: string) {
+        return this.voucherService.getRejectedVouchers(limit ? Number(limit) : 200);
+    }
+
     @Get('voucher/:voucherNo')
     @ApiOperation({ summary: 'Get voucher details by number' })
     async getVoucherDetails(@Param('voucherNo') voucherNo: string) {
@@ -64,10 +72,10 @@ export class TransactionV2Controller {
     @RequireMenuAction('RECEIPT_PAYMENT_VOUCHER_CREATION', 'RECEIPT_PAYMENT', 'VOUCHER_PAYMENT', 'JOURNAL_TRANSFER_ENTRY', 'LOAN_PAYMENT', 'PASS_TRANSACTIONS') // ES-464
     @Delete('voucher/:voucherNo')
     @RequirePassAuthority() // rejecting a pending voucher is part of the pass decision (ES-362)
-    @ApiOperation({ summary: 'Delete/Reject a pending voucher' })
+    @ApiOperation({ summary: 'Reject a pending voucher (ES-635): kept as REJECTED with who/when/why, staged lines removed, nothing posted' })
     @ApiResponse({ status: 200, description: 'Voucher deleted successfully' })
-    async deleteVoucher(@Param('voucherNo') voucherNo: string) {
-        return this.voucherService.deleteVoucher(voucherNo);
+    async deleteVoucher(@Param('voucherNo') voucherNo: string, @Req() req: any, @Query('reason') reason?: string) {
+        return this.voucherService.deleteVoucher(voucherNo, req?.user?.username || 'system', reason);
     }
 
     // ==================== Pass Transaction Operations ====================

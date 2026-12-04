@@ -3,6 +3,10 @@ import { QueueManualDto, QueueTransactionAlertDto } from '../dto/notification.dt
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { NotificationService } from '../services/notification.service';
 import { NotificationChannel } from '../entities/notification-log.entity';
+import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
+
+// ES-765: sending and the EMI / maturity jobs reach members, so they need the right of the Communication Hub or Notification Centre window.
+const NOTIFY_RIGHTS = ['COMMUNICATION_HUB', 'NOTIFICATION_CENTRE'];
 
 @ApiTags('Notifications')
 @Controller('notifications')
@@ -43,6 +47,7 @@ export class NotificationController {
     }
 
     @ApiOperation({ summary: 'Send a single queued notification by its log id' })
+    @RequireMenuAction(...NOTIFY_RIGHTS)
     @Post('send-one/:id')
     async sendOne(@Param('id', ParseIntPipe) id: number, @Body() data?: { channel?: NotificationChannel }) {
         if (id < 1) throw new BadRequestException('id must be a positive whole number');
@@ -74,6 +79,7 @@ export class NotificationController {
     }
 
     @ApiOperation({ summary: 'Manually run the EMI-due check and queue EMI reminder alerts' })
+    @RequireMenuAction(...NOTIFY_RIGHTS)
     @Post('trigger-emi-check')
     async triggerEmiCheck() {
         await this.notificationService.scheduleEmiAlerts();
@@ -81,6 +87,7 @@ export class NotificationController {
     }
 
     @ApiOperation({ summary: 'Manually run the deposit-maturity check and queue maturity alerts' })
+    @RequireMenuAction(...NOTIFY_RIGHTS)
     @Post('trigger-maturity-check')
     async triggerMaturityCheck() {
         await this.notificationService.scheduleDepositMaturityAlerts();

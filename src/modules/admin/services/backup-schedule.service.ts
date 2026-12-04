@@ -174,6 +174,10 @@ export class BackupScheduleService implements OnModuleInit {
   }
 
   async updateSettings(input: any, by?: string | null): Promise<BackupScheduleStatus> {
+    // An empty body changed nothing but still reported success; say which settings can be sent.
+    if (input?.enabled === undefined && input?.time === undefined && input?.keepDays === undefined) {
+      throw new BadRequestException('Send at least one of: enabled, time (HH:mm), keepDays');
+    }
     const next = validateSettings(input, await this.getSettings());
     await this.write('auto.enabled', String(next.enabled), by);
     await this.write('auto.time', next.time, by);

@@ -41,6 +41,9 @@ export interface BalanceDiscrepancy {
 
 const SAMPLE = 20;
 
+// How many of the nine checks run at once (see buildConsistencyReport).
+const CHECK_CONCURRENCY = 4;
+
 /**
  * Read-only data checks on the tables the society actually works in: member_master, member_balances,
  * loan_master and ledger (ES-427). They used to run on the empty ORM tables, so the answer was always HEALTHY.
@@ -70,16 +73,29 @@ export class DataConsistencyService {
 
   private async buildConsistencyReport(): Promise<DataConsistencyReport> {
     this.logger.log('Starting data consistency checks');
-    const checks: ConsistencyCheckResult[] = [];
-    checks.push(await this.checkOrphanedRecords());
-    checks.push(await this.checkBalanceConsistency());
-    checks.push(await this.checkRdCdBalanceDrift());
-    checks.push(await this.checkDuplicateRecords());
-    checks.push(await this.checkDataIntegrity());
-    checks.push(await this.checkBusinessRuleViolations());
-    checks.push(await this.checkReferentialIntegrity());
-    checks.push(await this.checkDateConsistency());
-    checks.push(await this.checkNumericalConsistency());
+    // The nine checks are independent, so a few run side by side (the report was about 4.5 s one after another).
+    // Only CHECK_CONCURRENCY at a time, so one report can never take the whole connection pool; the order of the
+    // result list stays the same.
+    const runners: Array<() => Promise<ConsistencyCheckResult>> = [
+      () => this.checkOrphanedRecords(),
+      () => this.checkBalanceConsistency(),
+      () => this.checkRdCdBalanceDrift(),
+      () => this.checkDuplicateRecords(),
+      () => this.checkDataIntegrity(),
+      () => this.checkBusinessRuleViolations(),
+      () => this.checkReferentialIntegrity(),
+      () => this.checkDateConsistency(),
+      () => this.checkNumericalConsistency(),
+    ];
+    const checks: ConsistencyCheckResult[] = new Array(runners.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < runners.length) {
+        const i = next++;
+        checks[i] = await runners[i]();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, runners.length) }, worker));
 
     const passedChecks = checks.filter(c => c.status === 'PASS').length;
     const failedChecks = checks.filter(c => c.status === 'FAIL').length;

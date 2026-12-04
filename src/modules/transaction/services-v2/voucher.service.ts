@@ -1,4 +1,5 @@
 import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
 import { DataSource } from 'typeorm';
 import { SequenceGeneratorService } from '../../shared/services';
 import { NotificationService } from '../../notification/services/notification.service';
@@ -388,7 +389,8 @@ export class VoucherService {
     /**
      * Delete/Reject a pending voucher (only PENDING status)
      */
-    async deleteVoucher(voucherNo: string) {
+    async deleteVoucher(voucherNo: string, rejectedBy: string = 'system', reason?: string) {
+        await ensureVoucherAuditTable(this.dataSource); // outside the transaction so the DDL commits on its own
         const queryRunner = this.dataSource.createQueryRunner();
 
         try {
@@ -427,21 +429,36 @@ export class VoucherService {
                     [voucherNo]);
             }
 
-            // 2. Delete transaction rows linked to this voucher
+            // ES-635: keep a copy of the voucher and its staged lines: who rejected it, when and why.
+            const staged = await queryRunner.query(
+                `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.trans_no), '[]'::jsonb) AS r FROM transactions t WHERE t.receipt_vchr_no = $1`, [voucherNo]);
+            const header = voucherResult[0];
+            await queryRunner.query(
+                `INSERT INTO voucher_reversal_audit (voucher_no, voucher_type, voucher_date, total_amount, loan_case_no, reversed_by, reason, snapshot, action)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'REJECTED')`,
+                [voucherNo, header.voucherType ?? null, header.voucherDate ?? null, header.totalAmount ?? null,
+                 ((header.remarks || '').match(/LOAN_CASE:([^|]+)/) || [])[1] || null, rejectedBy,
+                 reason ? String(reason).slice(0, 500) : null,
+                 JSON.stringify({ voucher: header, transactions: staged[0]?.r ?? [] })]);
+
+            // 2. Delete the staged transaction rows (nothing was posted, so nothing else moves)
             const deletedTrans = await queryRunner.query(
                 `DELETE FROM transactions WHERE receipt_vchr_no = $1`, [voucherNo]
             );
             console.log(`[Voucher] Deleted ${deletedTrans[1] || 0} transaction rows for ${voucherNo}`);
 
-            // 3. Delete the voucher header
+            // 3. Keep the voucher header as REJECTED (ES-635); it can no longer be passed and leaves the pending list.
             await queryRunner.query(
-                `DELETE FROM vouchers WHERE "voucherNumber" = $1`, [voucherNo]
+                `UPDATE vouchers SET status = 'REJECTED', "updatedAt" = NOW(),
+                        remarks = COALESCE(remarks, '') || $2
+                  WHERE "voucherNumber" = $1`,
+                [voucherNo, `|REJECTED_BY:${rejectedBy}|REJECTED_AT:${new Date().toISOString()}|${reason ? 'REJECT_REASON:' + String(reason).replace(/[|\r\n]/g, ' ').slice(0, 200) + '|' : ''}`]
             );
 
             await queryRunner.commitTransaction();
             console.log(`[Voucher] ✅ Voucher ${voucherNo} deleted successfully`);
 
-            return { success: true, message: `Voucher ${voucherNo} deleted successfully` };
+            return { success: true, message: `Voucher ${voucherNo} rejected. It is kept as REJECTED and cannot be passed.` };
 
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
@@ -450,6 +467,30 @@ export class VoucherService {
         } finally {
             await queryRunner.release();
         }
+    }
+
+    /**
+     * ES-635: the vouchers that were rejected in Pass Transactions, newest first (from the audit copy).
+     */
+    async getRejectedVouchers(limit = 200) {
+        await ensureVoucherAuditTable(this.dataSource);
+        const n = Math.min(Math.max(Number(limit) || 200, 1), 1000);
+        const rows = await this.dataSource.query(
+            `SELECT voucher_no, voucher_type, voucher_date, total_amount, loan_case_no, reversed_by AS rejected_by,
+                    reversed_at AS rejected_at, reason,
+                    snapshot->'voucher'->>'memberId' AS member_no,
+                    snapshot->'voucher'->>'description' AS description,
+                    jsonb_array_length(COALESCE(snapshot->'transactions', '[]'::jsonb)) AS line_count
+               FROM voucher_reversal_audit
+              WHERE action = 'REJECTED'
+              ORDER BY reversed_at DESC
+              LIMIT $1`, [n]);
+        return rows.map((r: any) => ({
+            voucherNo: r.voucher_no, voucherType: r.voucher_type, voucherDate: r.voucher_date,
+            amount: Number(r.total_amount || 0), loanCaseNo: r.loan_case_no || '', memberNo: r.member_no || '',
+            description: r.description || '', rejectedBy: r.rejected_by, rejectedAt: r.rejected_at,
+            reason: r.reason || '', lineCount: Number(r.line_count || 0),
+        }));
     }
 
     /**

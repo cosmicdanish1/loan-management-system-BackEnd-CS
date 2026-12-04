@@ -392,6 +392,8 @@ export class LoanV2Controller {
         return this.loanRepaymentService.getLoanRepaymentSummary(caseNo, mbno);
     }
 
+    // ES-765: the quote shows a member's loan figures, so it needs the right of a window that uses it (Early Closure or EMI Chart)
+    @RequireMenuAction('LOAN_EARLY_CLOSURE', 'EMI_CHART')
     @Post('early-closure/quote/:caseNo')
     @ApiOperation({ summary: 'Read-only early-closure quote using the true reducing-balance schedule' })
     async calculateEarlyClosure(

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CastCategory } from '../entities/cast-category.entity';
@@ -37,6 +37,8 @@ export class CastCategoryService {
     }
 
     async update(id: number, updateCastCategoryDto: UpdateCastCategoryDto): Promise<CastCategory> {
+        // ES-764: an update that sends nothing to change is a mistake, not a success
+        if (updateCastCategoryDto?.name === undefined) throw new BadRequestException('Send at least one field to change');
         const castCategory = await this.findOne(id);
         Object.assign(castCategory, updateCastCategoryDto);
         return this.castCategoryRepository.save(castCategory);

@@ -1,4 +1,5 @@
 import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
+import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
 import { assertPostingDateOpen, getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
 import { DataSource, QueryRunner } from 'typeorm';
 import { SystemConfigService } from '../../admin/services/system-config.service';
@@ -14,6 +15,7 @@ import { RdLienService } from '../../rd/services/rd-lien.service';
 import { RdRulesService } from '../../rd/rd-rules.service';
 import { isDebitNormal } from '../../shared/utils/balance-direction';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
+import { MEMBER_BALANCE_TRANSFER_SOURCE_MODULE } from './member-balance-transfer.service';
 import { interestHeadForLoanType } from '../../loan/loan-interest-heads';
 
 /**
@@ -1169,6 +1171,15 @@ export class PassTransactionService {
                             detail.narration || header.description, postedBy, nextLedgerId++
                         ]);
 
+                        // ES-695: a Member Balance Transfer also writes its Cash Book transfer lines (DR = payment by transfer,
+                        // CR = receipt by transfer), as it did when it was posted directly. Reverse removes them by voucher number.
+                        if (header.sourceModule === MEMBER_BALANCE_TRANSFER_SOURCE_MODULE) {
+                            await queryRunner.query(`
+                                INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date, voucher_no, username)
+                                VALUES ($1, $2, 0, $3, 0, $4, $5, $6, $7)
+                            `, [headCode, detail.narration || header.description, drcr === 'CR' ? amt : 0, drcr === 'DR' ? amt : 0, journalPostDate, voucherNo, postedBy]);
+                        }
+
                         if (lineMbno) {
                             const balCol = this.getBalanceColumn(headCode);
                             if (balCol && this.movesMemberBalance(headCode, detail.acc_type)) {
@@ -1317,29 +1328,9 @@ export class PassTransactionService {
         }
     }
 
-    private static auditTableReady: Promise<void> | null = null;
-
-    /** ES-749: the table that keeps a copy of everything a reversal removes. Created once, idempotent. */
+    /** ES-749: the audit table is shared with rejected vouchers (ES-635). */
     private ensureReversalAuditTable(): Promise<void> {
-        if (!PassTransactionService.auditTableReady) {
-            PassTransactionService.auditTableReady = (async () => {
-                await this.dataSource.query(`
-                    CREATE TABLE IF NOT EXISTS voucher_reversal_audit (
-                        id            BIGSERIAL PRIMARY KEY,
-                        voucher_no    VARCHAR(40) NOT NULL,
-                        voucher_type  VARCHAR(20),
-                        voucher_date  DATE,
-                        total_amount  NUMERIC(18,2),
-                        loan_case_no  VARCHAR(30),
-                        reversed_by   VARCHAR(100) NOT NULL,
-                        reversed_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        reason        TEXT,
-                        snapshot      JSONB NOT NULL
-                    )`);
-                await this.dataSource.query(`CREATE INDEX IF NOT EXISTS idx_voucher_reversal_audit_voucher ON voucher_reversal_audit (voucher_no, reversed_at DESC)`);
-            })().catch((e) => { PassTransactionService.auditTableReady = null; throw e; });
-        }
-        return PassTransactionService.auditTableReady;
+        return ensureVoucherAuditTable(this.dataSource);
     }
 
     /**
@@ -1369,8 +1360,8 @@ export class PassTransactionService {
             snapshot.loan_rb_schedule = await rows(`SELECT COALESCE(jsonb_agg(to_jsonb(s)), '[]'::jsonb) AS r FROM loan_rb_schedule s WHERE s.loancaseno::text = $1`, [loanCaseNo]);
         }
         await queryRunner.query(
-            `INSERT INTO voucher_reversal_audit (voucher_no, voucher_type, voucher_date, total_amount, loan_case_no, reversed_by, reason, snapshot)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+            `INSERT INTO voucher_reversal_audit (voucher_no, voucher_type, voucher_date, total_amount, loan_case_no, reversed_by, reason, snapshot, action)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'REVERSED')`,
             [voucherNo, header.voucherType ?? null, header.voucherDate ?? null, header.totalAmount ?? null, loanCaseNo,
              reversedBy, reason ? String(reason).slice(0, 500) : null, JSON.stringify(snapshot)],
         );

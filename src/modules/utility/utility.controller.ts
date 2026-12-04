@@ -287,6 +287,9 @@ export class UtilityController {
     return this.systemHealthMonitoringService.getAllAlerts(hoursNum);
   }
 
+  // ES-765: resolving a health alert is administrator-only (the alert feed is what tells the admins something is wrong)
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
   @Post('health/alerts/:alertId/resolve')
   @ApiOperation({ summary: 'Resolve a health alert' })
   @ApiResponse({ status: 200, description: 'Health alert resolved successfully' })

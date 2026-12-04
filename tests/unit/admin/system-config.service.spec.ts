@@ -45,6 +45,14 @@ describe('admin/SystemConfigService config CRUD', () => {
     await expect(mk().createSystemConfig(dto({ value: '9', validationRules: '{"max":5}' }))).rejects.toThrow('at most 5');
     await expect(mk().createSystemConfig(dto({ value: '5', validationRules: '{"min":5,"max":5}' }))).resolves.toBeDefined();
   });
+  it('ES-764: an update that names no field is 400 and writes nothing', async () => {
+    const save = jest.fn();
+    const s = mk(repo({ findOne: jest.fn().mockResolvedValue(cfg()), save }));
+    for (const body of [{}, undefined, { value: undefined }]) {
+      await expect(s.updateSystemConfig(1, body as any)).rejects.toThrow('Send at least one field to change');
+    }
+    expect(save).not.toHaveBeenCalled();
+  });
   it('update 404 / read-only 400 / delete read-only 400', async () => {
     await expect(mk().updateSystemConfig(1, { value: '1' } as any)).rejects.toThrow(NotFoundException);
     const ro = mk(repo({ findOne: jest.fn().mockResolvedValue(cfg({ isReadonly: true })) }));

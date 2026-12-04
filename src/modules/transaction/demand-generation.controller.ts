@@ -34,6 +34,8 @@ export class DemandGenerationController {
     // "test" returned a "successful" preview of 15 real members with fully
     // random demand amounts, unrelated to the file's real content. Real
     // parsing (xlsx) now reads the actual sheet/columns.
+    // ES-772: the preview is part of the Import Demand List window, so it needs the same right as import-process
+    @RequireMenuAction('IMPORT_DEMAND_LIST')
     @Post('import-preview')
     @ApiConsumes('multipart/form-data')
     @ApiOperation({ summary: 'Preview demand list import from a real uploaded Excel/CSV file' })

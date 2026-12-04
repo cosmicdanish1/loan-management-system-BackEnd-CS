@@ -11,8 +11,8 @@ export class MemberAdminController {
 
     @Get(':memberNo')
     @ApiOperation({ summary: 'Get member details by ID' })
-    async getMember(@Param('memberNo') memberNo: number) {
-        return this.service.findOne(memberNo);
+    async getMember(@Param('memberNo') memberNo: string) {
+        return this.service.findInMaster(memberNo);
     }
 
     @Post('transfer')

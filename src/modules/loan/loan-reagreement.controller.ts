@@ -15,6 +15,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { LoanReagreementService, ReagreementContext } from './services-v2/reagreement/loan-reagreement.service';
 
 /**
@@ -51,6 +52,8 @@ export class LoanReagreementController {
         return this.service.eligibility(mbno, caseNo, loantype);
     }
 
+    // ES-765: a re-agreement is a loan application, so the quote needs the Loan Application right
+    @RequireMenuAction('LOAN_APP')
     @Post('quote')
     @HttpCode(HttpStatus.OK)
     @ApiOperation({ summary: 'Read-only quote: all figures of the new agreement (nothing is saved)' })
@@ -61,6 +64,8 @@ export class LoanReagreementController {
         }, { excludeReagreementId: body.reagreementId || undefined });
     }
 
+    // ES-772: applying needs the Loan Application right (same as the quote)
+    @RequireMenuAction('LOAN_APP')
     @Post('apply')
     @ApiOperation({ summary: 'Apply for a re-agreement: creates the pending case and the re-agreement record' })
     apply(@Body() body: any, @Req() req: Request) {

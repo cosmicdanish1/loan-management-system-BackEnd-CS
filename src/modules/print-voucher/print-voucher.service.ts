@@ -141,22 +141,60 @@ export class PrintVoucherService {
         return transactions.map(transaction => transaction.voucher_no);
     }
 
-    async getAllVoucherReferences(): Promise<VoucherReference[]> {
+    /**
+     * The two voucher lists read the whole ledger (every voucher ever posted, ~30-44k rows). When several callers ask
+     * while one run is still going (two windows opening, a test loop) they share that run instead of each scanning the
+     * ledger; once it finishes the next call starts a fresh one, so a voucher posted a second ago is always in the list.
+     */
+    private readonly listRuns = new Map<string, Promise<VoucherReference[]>>();
+
+    private shareListRun(key: string, build: () => Promise<VoucherReference[]>): Promise<VoucherReference[]> {
+        let run = this.listRuns.get(key);
+        if (!run) {
+            run = build().finally(() => this.listRuns.delete(key));
+            this.listRuns.set(key, run);
+        }
+        return run;
+    }
+
+    /**
+     * Optional date (YYYY-MM-DD): list only that day's vouchers. The windows open on one date, so they ask for just that
+     * day (a few dozen rows) instead of every voucher ever posted. Without a date the full list is returned as before.
+     */
+    getAllVoucherReferences(date?: string): Promise<VoucherReference[]> {
+        this.validateVoucherDate(date);
+        return this.shareListRun(`receipt-payment|${date ?? ''}`, () => this.buildVoucherReferences(date));
+    }
+
+    getAllJournalVoucherReferences(date?: string): Promise<VoucherReference[]> {
+        this.validateVoucherDate(date);
+        return this.shareListRun(`journal|${date ?? ''}`, () => this.buildJournalVoucherReferences(date));
+    }
+
+    // A one-day filter on trans_date, or nothing when no date is given. The date is always a bound parameter.
+    private dayFilter(date: string | undefined, column = 'trans_date'): { sql: string; params: string[] } {
+        return date
+            ? { sql: ` AND ${column} >= CAST($1 AS date) AND ${column} < CAST($1 AS date) + INTERVAL '1 day'`, params: [date] }
+            : { sql: '', params: [] };
+    }
+
+    private async buildVoucherReferences(date?: string): Promise<VoucherReference[]> {
         // ES-708: the date comes back as TEXT (to_char). It used to be a JS Date made from a local midnight and cut with
         // toISOString(), which is the day before on an IST server, so the list said 22-Nov while the voucher is dated
         // 23-Nov and the lookup with that date answered "Voucher not found".
+        const day = this.dayFilter(date);
         const [transactionRows, ledgerRows] = await Promise.all([
             this.transactionsRepository.query(
                 `SELECT receipt_vchr_no AS voucher_no, to_char(CAST(trans_date AS date), 'YYYY-MM-DD') AS voucher_date
                    FROM transactions
-                  WHERE receipt_vchr_no != '' AND COALESCE(vchr_type, '') NOT IN ('JV', 'J')
-                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`,
+                  WHERE receipt_vchr_no != '' AND COALESCE(vchr_type, '') NOT IN ('JV', 'J')${day.sql}
+                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`, day.params,
             ),
             this.ledgerRepository.query(
                 `SELECT receipt_vchr_no AS voucher_no, to_char(CAST(trans_date AS date), 'YYYY-MM-DD') AS voucher_date
                    FROM ledger
-                  WHERE receipt_vchr_no != '' AND vchr_type IN ('P', 'R')
-                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`,
+                  WHERE receipt_vchr_no != '' AND vchr_type IN ('P', 'R')${day.sql}
+                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`, day.params,
             ),
         ]);
         const byKey = new Map<string, VoucherReference>();
@@ -257,21 +295,22 @@ export class PrintVoucherService {
             .sort((left, right) => VOUCHER_NO_COLLATOR.compare(right, left));
     }
 
-    async getAllJournalVoucherReferences(): Promise<VoucherReference[]> {
+    private async buildJournalVoucherReferences(date?: string): Promise<VoucherReference[]> {
         // ES-264: plain queries that return the date as text. The query builder turned each of the ~30,000 rows into a
         // JS Date and back, which took about 3 s of the 3.7 s this list needed; same rows, same dates.
+        const day = this.dayFilter(date);
         const [transactionRows, ledgerRows] = await Promise.all([
             this.transactionsRepository.query(
                 `SELECT receipt_vchr_no AS voucher_no, to_char(CAST(trans_date AS date), 'YYYY-MM-DD') AS voucher_date
                    FROM transactions
-                  WHERE receipt_vchr_no != '' AND vchr_type IN ('JV', 'J')
-                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`,
+                  WHERE receipt_vchr_no != '' AND vchr_type IN ('JV', 'J')${day.sql}
+                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`, day.params,
             ),
             this.ledgerRepository.query(
                 `SELECT receipt_vchr_no AS voucher_no, to_char(CAST(trans_date AS date), 'YYYY-MM-DD') AS voucher_date
                    FROM ledger
-                  WHERE receipt_vchr_no != '' AND vchr_type IN ('JV', 'J')
-                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`,
+                  WHERE receipt_vchr_no != '' AND vchr_type IN ('JV', 'J')${day.sql}
+                  GROUP BY receipt_vchr_no, CAST(trans_date AS date)`, day.params,
             ),
         ]);
         const byKey = new Map<string, VoucherReference>();

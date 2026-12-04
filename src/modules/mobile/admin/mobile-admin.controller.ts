@@ -93,6 +93,8 @@ export class MobileAdminController {
     return this.svc.issueCode(this.mbno(mbno), staffName(user));
   }
 
+  // ES-772: the class-level right below is not read by the guard (it looks at the method), so the sensitive reset names it here
+  @RequireMenuAction('MOBILE_CONTROL_CENTER')
   @Post('members/:mbno/reset-mpin')
   @HttpCode(HttpStatus.OK)
   @RequireAuthCode('mobile_issue_code')

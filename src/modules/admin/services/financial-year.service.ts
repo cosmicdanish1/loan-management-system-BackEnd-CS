@@ -161,6 +161,8 @@ export class FinancialYearService {
      * Must run BEFORE performPLYearEndProcess (F7)
      */
     async initiateTransfer(yearCode: number, username: string): Promise<{ message: string }> {
+        // ES-771: without a year code the transfer archived balances under a NULL year
+        if (!Number.isInteger(yearCode) || yearCode < 1) throw new BadRequestException('yearCode is required and must be a whole number');
         const fy = await this.getFinancialYear(yearCode);
         // ES-401: the transfer rewrites the archived closing balances of the year, so a year that is already closed
         // (locked) must not be transferred again

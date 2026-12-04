@@ -1564,7 +1564,7 @@
       },
       "get": {
         "operationId": "MemberV2Controller_getSignature",
-        "summary": "Get member signature image",
+        "summary": "Get member signature image (id = member number)",
         "parameters": [
           {
             "name": "id",
@@ -1621,6 +1621,26 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Signature image, at most 2 MB"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1692,11 +1712,37 @@
             "name": "type",
             "required": true,
             "in": "path",
+            "description": "Which picture this is",
             "schema": {
+              "enum": [
+                "profile",
+                "doc_front",
+                "doc_back"
+              ],
               "type": "string"
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Photo, at most 5 MB"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -12845,7 +12891,22 @@
       "get": {
         "operationId": "ReportV2Controller_getMemberBalanceByMemberRange",
         "summary": "Get members by account number range",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "toAccountNo",
+            "required": true,
+            "in": "query",
+            "description": "Last member account number of the range",
+            "schema": {}
+          },
+          {
+            "name": "fromAccountNo",
+            "required": true,
+            "in": "query",
+            "description": "First member account number of the range",
+            "schema": {}
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -12853,8 +12914,7 @@
         },
         "tags": [
           "Reports"
-        ],
-        "description": "Query parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO."
+        ]
       }
     },
     "/reports/jotting": {
@@ -13057,7 +13117,29 @@
       "get": {
         "operationId": "ReportV2Controller_getLoanContributionsRegister",
         "summary": "Get loan contributions register",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "toDate",
+            "required": true,
+            "in": "query",
+            "description": "End date, YYYY-MM-DD",
+            "schema": {}
+          },
+          {
+            "name": "fromDate",
+            "required": true,
+            "in": "query",
+            "description": "Start date, YYYY-MM-DD",
+            "schema": {}
+          },
+          {
+            "name": "memberNo",
+            "required": true,
+            "in": "query",
+            "description": "Member number",
+            "schema": {}
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -13065,15 +13147,66 @@
         },
         "tags": [
           "Reports"
-        ],
-        "description": "Query parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO."
+        ]
       }
     },
     "/reports/adhoc-reports": {
       "get": {
         "operationId": "ReportV2Controller_getAdHocReports",
         "summary": "Get AdHoc reports",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "customQuery",
+            "required": false,
+            "in": "query",
+            "description": "Only for reportType custom",
+            "schema": {}
+          },
+          {
+            "name": "accountType",
+            "required": false,
+            "in": "query",
+            "description": "Account type",
+            "schema": {}
+          },
+          {
+            "name": "memberNo",
+            "required": false,
+            "in": "query",
+            "description": "Member number",
+            "schema": {}
+          },
+          {
+            "name": "toDate",
+            "required": false,
+            "in": "query",
+            "description": "End date, YYYY-MM-DD",
+            "schema": {}
+          },
+          {
+            "name": "fromDate",
+            "required": false,
+            "in": "query",
+            "description": "Start date, YYYY-MM-DD",
+            "schema": {}
+          },
+          {
+            "name": "reportType",
+            "required": true,
+            "in": "query",
+            "description": "Which report to run",
+            "schema": {
+              "enum": [
+                "member_wise",
+                "account_wise",
+                "transaction_wise",
+                "balance_summary",
+                "custom"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -13081,8 +13214,7 @@
         },
         "tags": [
           "Reports"
-        ],
-        "description": "Query parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO."
+        ]
       }
     },
     "/reports/surety-register": {
@@ -13557,7 +13689,22 @@
       "get": {
         "operationId": "ReportV2Controller_getShareCertificate",
         "summary": "Get share certificate",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "certificateNo",
+            "required": false,
+            "in": "query",
+            "description": "Certificate number",
+            "schema": {}
+          },
+          {
+            "name": "memberNo",
+            "required": true,
+            "in": "query",
+            "description": "Member number",
+            "schema": {}
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -13565,8 +13712,7 @@
         },
         "tags": [
           "Reports"
-        ],
-        "description": "Query parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO."
+        ]
       }
     },
     "/reports/recurring-details": {
@@ -13999,7 +14145,33 @@
       "get": {
         "operationId": "ReportV2Controller_getAccountClosingRegister",
         "summary": "Get account closing register",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "accountType",
+            "required": false,
+            "in": "query",
+            "description": "Account type",
+            "schema": {}
+          },
+          {
+            "name": "year",
+            "required": true,
+            "in": "query",
+            "description": "Year, for example 2026",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "month",
+            "required": true,
+            "in": "query",
+            "description": "Month, 1 to 12",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -14007,15 +14179,45 @@
         },
         "tags": [
           "Reports"
-        ],
-        "description": "Query parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO."
+        ]
       }
     },
     "/reports/recovery-details": {
       "get": {
         "operationId": "ReportV2Controller_getRecoveryDetails",
         "summary": "Get recovery details",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "wingNo",
+            "required": false,
+            "in": "query",
+            "description": "Wing number",
+            "schema": {}
+          },
+          {
+            "name": "year",
+            "required": true,
+            "in": "query",
+            "description": "Year, for example 2026",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "month",
+            "required": true,
+            "in": "query",
+            "description": "Month",
+            "schema": {}
+          },
+          {
+            "name": "memberNo",
+            "required": true,
+            "in": "query",
+            "description": "Member number",
+            "schema": {}
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -14023,8 +14225,7 @@
         },
         "tags": [
           "Reports"
-        ],
-        "description": "Query parameters: this route reads a free-form query object; the field names are read by the service and are not declared by a DTO."
+        ]
       }
     },
     "/reports/diagnostic": {
@@ -16715,7 +16916,16 @@
     "/print-voucher/list/by-date": {
       "get": {
         "operationId": "PrintVoucherController_getAllVoucherReferences",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "date",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -16737,7 +16947,16 @@
     "/print-voucher/journal/list/by-date": {
       "get": {
         "operationId": "PrintVoucherController_getAllJournalVoucherReferences",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "date",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -19263,6 +19482,26 @@
         "operationId": "SystemUpdateController_upload",
         "summary": "Upload a backend release zip. Validated and staged; nothing is changed yet.",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The backend release zip"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""

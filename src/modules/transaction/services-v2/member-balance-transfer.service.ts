@@ -1,10 +1,9 @@
 import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
-import { assertPostingDateOpen, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
-import { lockLedgerIds } from '../../shared/utils/ledger-lock';
+import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
+import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
 import { DataSource } from 'typeorm';
 import { isDebitNormal } from '../../shared/utils/balance-direction';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
-import { memberBalanceColumn, movedBalance } from '../../shared/utils/member-balance-columns';
 
 export interface TransferEntry {
     srNo: number;
@@ -25,6 +24,9 @@ export interface GenerateResult {
 }
 
 type Runner = { query: (sql: string, params?: any[]) => Promise<any> };
+
+/** Source module written on the staged voucher. Pass Transactions uses it to also write the Cash Book transfer lines. */
+export const MEMBER_BALANCE_TRANSFER_SOURCE_MODULE = 'MEMBER_BALANCE_TRANSFER';
 
 /** The window sends this when the Credit Limit box is left empty (no limit). */
 export const NO_LIMIT = 999999999;
@@ -156,6 +158,13 @@ export class MemberBalanceTransferService {
         return { entries, totalDebit: round2(totalDebit), totalCredit: round2(totalCredit), excCredit: round2(excCredit) };
     }
 
+    /**
+     * ES-695: the transfer is no longer posted straight to the ledger. It is STAGED as a pending JOURNAL voucher (header in
+     * `vouchers`, lines in `transactions` with pass_flag N), exactly like Journal Transfer Entry, and is posted by Pass
+     * Transactions (ledger rows, member balances and Cash Book transfer lines). Until then nothing has moved, and a posted
+     * transfer can be reversed or rejected like any other journal.
+     * Only the member numbers sent by the window are trusted; the amounts are recomputed here from the ledger.
+     */
     async post(
         entries: TransferEntry[],
         debitHead: string,
@@ -164,40 +173,38 @@ export class MemberBalanceTransferService {
         postedBy: string = 'admin',
         creditLimit: number = NO_LIMIT,
         balanceAsOn?: string,
-    ): Promise<{ success: boolean; message: string; voucherNo: string }> {
+    ): Promise<{ success: boolean; message: string; voucherNo: string; voucherDate: string; members: number; totalDebit: number }> {
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
         await queryRunner.startTransaction();
 
         try {
             excessHead = String(excessHead ?? '').trim();
+            debitHead = String(debitHead ?? '').trim();
+            creditHead = String(creditHead ?? '').trim();
 
-            // ES-691: the transfer is dated with the Day-End working date (or today's date when Day End > Date settings
-            // says so for this window), like the legacy; a closed day or financial year refuses it.
+            // ES-691: the voucher is dated with the Day-End working date (or today's date when Day End > Date settings
+            // says so for this window); a closed day or financial year refuses it. Pass checks the date again.
             const posting = await resolvePostingDate(queryRunner, 'MEMBER_BALANCE_TRANSFER');
             await assertPostingDateOpen(queryRunner, posting.date); // ES-458
-            const postingDate = postingDateAsDate(posting.date);
             const asOn = balanceAsOn || posting.date;
             if (asOn > posting.date) {
                 throw new BadRequestException(`Balance As On (${asOn}) cannot be after the posting date (${posting.date}).`);
             }
 
-            // One transfer at a time: the balances below are read AFTER the lock, so two requests for the same members
-            // cannot both read the same balance and both post it.
-            await lockLedgerIds(queryRunner); // ES-445 (ES-497: the old 'ledger' key is gone, every writer uses this one)
+            // One staging at a time: the balances below are read AFTER the lock.
+            await lockLedgerIds(queryRunner); // ES-445
 
-            // BUG FIX: this used to post whatever amounts the client sent back. Only the member numbers are trusted;
-            // everything else is recomputed here from the ledger.
             const mbnos = Array.from(new Set(entries.map(e => String(e.mbno))));
             if (mbnos.length === 0) throw new BadRequestException('There are no members to transfer.');
             const heads = await this.loadHeads(queryRunner, debitHead, creditHead, excessHead);
-            const freshEntries = await this.computeEntries(queryRunner, debitHead, creditHead, excessHead, creditLimit, asOn, mbnos);
+            const freshEntries = (await this.computeEntries(queryRunner, debitHead, creditHead, excessHead, creditLimit, asOn, mbnos))
+                .filter(e => e.dbAmt > 0);
             if (freshEntries.length === 0) {
                 throw new BadRequestException('None of these members has a balance to transfer any more. Generate the list again.');
             }
 
-            // ES-421: the part above the credit limit must go to the excess head. Without one, that leg used to be
-            // skipped silently, so the voucher posted more on the debit side than on the credit side.
+            // ES-421: the part above the credit limit must go to the excess head.
             const withExcess = freshEntries.filter(e => e.exCrAmt > 0);
             if (withExcess.length > 0 && !excessHead) {
                 throw new BadRequestException(
@@ -205,62 +212,76 @@ export class MemberBalanceTransferService {
                 );
             }
 
+            // Two waiting vouchers for the same Debit Head would each move the whole balance and double the transfer when
+            // both are passed. The first one has to be passed or rejected before another is made.
+            const waiting = await queryRunner.query(
+                `SELECT "voucherNumber" FROM vouchers
+                  WHERE "sourceModule" = $1 AND status = 'PENDING' AND "deletedAt" IS NULL AND remarks LIKE $2 LIMIT 1`,
+                [MEMBER_BALANCE_TRANSFER_SOURCE_MODULE, `%|MBT_DEBIT:${debitHead}|%`],
+            );
+            if (waiting.length > 0) {
+                throw new BadRequestException(
+                    `Voucher ${waiting[0].voucherNumber} for the Debit Head ${debitHead} is still waiting in Pass Transactions. Pass it or reject it before making another transfer for the same head.`,
+                );
+            }
+
             const voucherNo = await generateVoucherNo(queryRunner, 'J');
+            const totalDebit = round2(freshEntries.reduce((s, e) => s + e.dbAmt, 0));
+            const description = `Member Balance Transfer: ${debitHead} → ${creditHead}${excessHead ? ` (excess to ${excessHead})` : ''}`;
 
-            const maxLedgerResult = await queryRunner.query(`SELECT COALESCE(MAX(ledgerid), 0) as max_id FROM ledger`);
-            let nextLedgerId = parseInt(maxLedgerResult[0].max_id) + 1;
-            const maxTransResult = await queryRunner.query(`SELECT COALESCE(MAX(trans_no), 0) as max_no FROM ledger`);
-            let nextTransNo = parseInt(maxTransResult[0].max_no) + 1;
+            // 1. Voucher header: PENDING, a journal, marked with the source module so Pass adds the Cash Book lines.
+            await lockNextId(queryRunner, 'vouchers', 'id');
+            const idRow = await queryRunner.query(`SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM vouchers`);
+            await queryRunner.query(`
+                INSERT INTO vouchers (
+                    id, "voucherNumber", "voucherDate", "voucherType", "totalAmount", "description", "memberId",
+                    "status", "remarks", "sourceModule", "createdAt"
+                ) VALUES ($1, $2, $3::date, 'JOURNAL', $4, $5, NULL, 'PENDING', $6, $7, NOW())
+            `, [
+                parseInt(idRow[0].next_id), voucherNo, posting.date, totalDebit, description,
+                `JV_TYPE:memberBalanceTransfer|MBT_DEBIT:${debitHead}|MBT_CREDIT:${creditHead}|MBT_EXCESS:${excessHead}|MBT_LIMIT:${creditLimit}|MBT_ASON:${asOn}|`,
+                MEMBER_BALANCE_TRANSFER_SOURCE_MODULE,
+            ]);
 
-            // One ledger line, its Cash Book line (a transfer line: DR = ptransfer, CR = rtransfer, as journals) and the
-            // member balance column it moves (RD/CD, Share, loan heads), all on the voucher date and voucher number.
-            const line = async (side: 'DR' | 'CR', code: string, accType: string, mbno: string, amount: number, narration: string) => {
+            // 2. Staged lines: pass_flag N. One DR on the debit head and one or two CR lines per member.
+            await lockNextId(queryRunner, 'transactions', 'trans_no');
+            const noRow = await queryRunner.query(`SELECT COALESCE(MAX(trans_no), 0) + 1 AS next_no FROM transactions`);
+            let nextTransNo = parseInt(noRow[0].next_no);
+            const stage = async (side: 'DR' | 'CR', code: string, accType: string, mbno: string, amount: number, narration: string) => {
                 await queryRunner.query(`
-                    INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type,
-                        trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
-                    VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'J', 'J', 0, $9, $10, $11)
-                `, [nextTransNo++, postingDate, side, code, mbno, accType, amount, voucherNo, narration, postedBy, nextLedgerId++]);
-
-                await queryRunner.query(`
-                    INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date, voucher_no, username)
-                    VALUES ($1, $2, 0, $3, 0, $4, $5, $6, $7)
-                `, [code, narration, side === 'CR' ? amount : 0, side === 'DR' ? amount : 0, postingDate, voucherNo, postedBy]);
-
-                const column = memberBalanceColumn(code, accType);
-                if (column) {
-                    const cur = await queryRunner.query(`SELECT COALESCE(${column.col}, 0) AS bal FROM member_balances WHERE mbno = $1 FOR UPDATE`, [mbno]);
-                    if (cur.length > 0) {
-                        await queryRunner.query(`UPDATE member_balances SET ${column.col} = $1 WHERE mbno = $2`,
-                            [movedBalance(parseFloat(cur[0].bal) || 0, column, side, amount), mbno]);
-                    }
-                }
+                    INSERT INTO transactions (
+                        trans_no, trans_type, trans_date, mbno, acc_no, acc_type, trans_amt,
+                        receipt_vchr_no, vchr_type, modeofpay, pass_flag, cashier_flag,
+                        code, narration, username, cheq_no, cheq_amt
+                    ) VALUES ($1, $2, $3::date, $4, 0, $5, $6, $7, 'JV', 'J', 'N', 'N', $8, $9, $10, NULL, 0)
+                `, [nextTransNo++, side, posting.date, mbno, accType, amount, voucherNo, code, narration, postedBy]);
             };
 
-            let posted = 0;
             for (const entry of freshEntries) {
-                if (entry.dbAmt <= 0) continue;
                 const toCredit = `Balance Transfer: ${debitHead} → ${creditHead}`;
-                await line('DR', debitHead, heads.accType.db, entry.mbno, entry.dbAmt, toCredit);
-                if (entry.crAmt > 0) await line('CR', creditHead, heads.accType.cr, entry.mbno, entry.crAmt, toCredit);
+                await stage('DR', debitHead, heads.accType.db, entry.mbno, entry.dbAmt, toCredit);
+                if (entry.crAmt > 0) await stage('CR', creditHead, heads.accType.cr, entry.mbno, entry.crAmt, toCredit);
                 if (entry.exCrAmt > 0) {
-                    await line('CR', excessHead, heads.accType.ex, entry.mbno, entry.exCrAmt, `Balance Transfer Excess: ${debitHead} → ${excessHead}`);
+                    await stage('CR', excessHead, heads.accType.ex, entry.mbno, entry.exCrAmt, `Balance Transfer Excess: ${debitHead} → ${excessHead}`);
                 }
-                posted++;
             }
 
             await queryRunner.commitTransaction();
-            this.logger.log(`Posted ${posted} member balance transfers. Voucher: ${voucherNo}`);
+            this.logger.log(`Member balance transfer staged: ${freshEntries.length} members, voucher ${voucherNo} (PENDING)`);
 
             return {
                 success: true,
-                message: `${posted} member transfers posted successfully. Voucher: ${voucherNo}`,
+                message: `${freshEntries.length} member transfers saved as pending journal voucher ${voucherNo} dated ${posting.date}. Nothing has moved yet: open Pass Transactions to pass it (it can be reversed or rejected there).`,
                 voucherNo,
+                voucherDate: posting.date,
+                members: freshEntries.length,
+                totalDebit,
             };
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
-            this.logger.error('Member balance transfer post failed:', error);
+            this.logger.error('Member balance transfer staging failed:', error);
             if (error instanceof HttpException) throw error;
-            throw new Error('Failed to post member balance transfer: ' + error.message);
+            throw new Error('Failed to save member balance transfer: ' + error.message);
         } finally {
             await queryRunner.release();
         }

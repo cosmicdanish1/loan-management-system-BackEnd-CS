@@ -2522,13 +2522,15 @@ export class UtilitiesService {
     yearCode: number,
     username: string = 'system',
   ): Promise<{ success: boolean; yearcode: number; rowsTransferred: number; message: string }> {
+    // ES-771: a missing or non-numeric year code is a bad request, not a server error
+    if (!Number.isInteger(yearCode) || yearCode < 1) throw new BadRequestException('yearCode is required and must be a whole number');
     // Validate yearcode exists
     const yearCheck = await this.dataSource.query(
       `SELECT yearcode FROM yearend WHERE yearcode = $1`,
       [yearCode],
     );
     if (!yearCheck || yearCheck.length === 0) {
-      throw new Error(
+      throw new NotFoundException(
         `Financial Year Code ${yearCode} not found. Please verify the code and try again.`,
       );
     }

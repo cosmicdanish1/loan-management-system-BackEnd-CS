@@ -46,6 +46,8 @@ export class WingService {
     }
 
     async update(id: string, updateDto: UpdateWingDto): Promise<Wing> {
+        // ES-764: an update that sends nothing to change is a mistake, not a success
+        if (updateDto?.wingName === undefined && updateDto?.state === undefined) throw new BadRequestException('Send at least one field to change');
         const wing = await this.findOne(id);
         // ES-306: the wing is the one named by the URL. A wingId in the body is not a way to rename its key (save() would
         // have written a second wing under the new code), so it is left out.

@@ -9,6 +9,7 @@ interface Fake {
   working?: string;
   closed?: boolean;
   failOn?: RegExp;
+  waiting?: boolean;                                          // a PENDING transfer voucher already exists for the debit head
 }
 
 const build = (o: Fake = {}) => {
@@ -45,6 +46,9 @@ const build = (o: Fake = {}) => {
         const v = balances[String(params[0])]?.[col];
         return v === undefined ? [] : [{ bal: v }];
       }
+      if (/FROM vouchers\s+WHERE "sourceModule"/.test(sql)) return o.waiting ? [{ voucherNumber: 'J00099' }] : [];
+      if (/AS next_id FROM vouchers/.test(sql)) return [{ next_id: '7' }];
+      if (/AS next_no FROM transactions/.test(sql)) return [{ next_no: '41' }];
       if (/MAX\(ledgerid\)/.test(sql)) return [{ max_id: '0' }];
       if (/MAX\(trans_no\)/.test(sql)) return [{ max_no: '0' }];
       if (/j_vchr_no/.test(sql)) return [{ last: 'J00000' }];
@@ -55,8 +59,9 @@ const build = (o: Fake = {}) => {
   return { service: new MemberBalanceTransferService(dataSource), qr, calls, writes, balances };
 };
 
-const ledgerRows = (w: Array<{ sql: string; params: any[] }>) =>
-  w.filter(x => /INSERT INTO ledger/.test(x.sql)).map(x => ({ date: x.params[1], side: x.params[2], code: x.params[3], mbno: x.params[4], accType: x.params[5], amt: x.params[6], vch: x.params[7], user: x.params[9] }));
+const stagedRows = (w: Array<{ sql: string; params: any[] }>) =>
+  w.filter(x => /INSERT INTO transactions/.test(x.sql)).map(x => ({ transNo: x.params[0], side: x.params[1], date: x.params[2], mbno: x.params[3], accType: x.params[4], amt: x.params[5], vch: x.params[6], code: x.params[7], user: x.params[9] }));
+const voucherInsert = (w: Array<{ sql: string; params: any[] }>) => w.find(x => /INSERT INTO vouchers/.test(x.sql));
 
 describe('splitTransfer (the legacy rule, without its zeroing bug)', () => {
   it.each([
@@ -123,54 +128,53 @@ describe('MemberBalanceTransferService generate', () => {
   });
 });
 
-describe('MemberBalanceTransferService post', () => {
+// ES-695: the transfer is saved as a PENDING journal voucher; Pass Transactions posts it (and can reverse it or reject it).
+describe('MemberBalanceTransferService post (stages a pending journal voucher)', () => {
   const posting = { ledger: { L1003: { '1001': { dr: 0, cr: 1000 } }, L1004: { '1001': { dr: 0, cr: 200 } } }, balances: { '1001': { compulsory_deposit: 5000 } } };
   const entries: any = [{ mbno: '1001', dbAmt: 99999, crAmt: 99999, exCrAmt: 0 }];
 
-  it('ES-691: every row is dated with the Day-End working date, and carries the voucher number and the user', async () => {
+  it('saves one PENDING JOURNAL voucher dated with the working date, marked with the transfer source module', async () => {
     const { service, writes } = build({ ...posting, working: '2026-08-25' });
     const r = await service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25');
-    expect(r).toMatchObject({ success: true, voucherNo: 'J00001' });
-    const rows = ledgerRows(writes);
-    expect(rows.length).toBe(3);
-    for (const x of rows) {
-      expect(x.date.getFullYear() + '-' + String(x.date.getMonth() + 1).padStart(2, '0') + '-' + String(x.date.getDate()).padStart(2, '0')).toBe('2026-08-25');
-      expect(x.vch).toBe('J00001'); expect(x.user).toBe('clerk1');
-    }
+    expect(r).toMatchObject({ success: true, voucherNo: 'J00001', voucherDate: '2026-08-25', members: 1, totalDebit: 1000 });
+    const v = voucherInsert(writes)!;
+    expect(v.sql).toContain("'JOURNAL'"); expect(v.sql).toContain("'PENDING'");
+    expect(v.params[1]).toBe('J00001'); expect(v.params[2]).toBe('2026-08-25'); expect(v.params[3]).toBe(1000);
+    expect(v.params[5]).toContain('MBT_DEBIT:L1003|'); expect(v.params[6]).toBe('MEMBER_BALANCE_TRANSFER');
+  });
+
+  it('moves nothing: no ledger row, no Cash Book line and no member balance change until it is passed', async () => {
+    const { service, writes } = build(posting);
+    await service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25');
+    expect(writes.filter(x => /INSERT INTO ledger|INSERT INTO tblcashbook|UPDATE member_balances/.test(x.sql))).toHaveLength(0);
+  });
+
+  it('staged lines are pending (pass_flag N), dated on the working date, and carry the voucher number and the user', async () => {
+    const { service, writes } = build({ ...posting, working: '2026-08-25' });
+    await service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25');
+    const insert = writes.find(x => /INSERT INTO transactions/.test(x.sql))!;
+    expect(insert.sql).toContain("'N', 'N'");
+    for (const x of stagedRows(writes)) { expect(x.date).toBe('2026-08-25'); expect(x.vch).toBe('J00001'); expect(x.user).toBe('clerk1'); }
+    expect(stagedRows(writes).map(x => x.transNo)).toEqual([41, 42, 43]);
   });
 
   it('amounts come from the ledger, not from the client (ES-421 / recompute)', async () => {
     const { service, writes } = build(posting);
     await service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25');
-    expect(ledgerRows(writes).map(x => [x.side, x.code, x.amt])).toEqual([['DR', 'L1003', 1000], ['CR', 'L1004', 300], ['CR', 'L1002', 700]]);
+    expect(stagedRows(writes).map(x => [x.side, x.code, x.amt])).toEqual([['DR', 'L1003', 1000], ['CR', 'L1004', 300], ['CR', 'L1002', 700]]);
   });
 
-  it('the voucher balances: debits = credits + excess, in the ledger and in the Cash Book', async () => {
+  it('the staged voucher balances: debits = credits + excess', async () => {
     const { service, writes } = build(posting);
     await service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25');
-    const l = ledgerRows(writes);
+    const l = stagedRows(writes);
     expect(l.filter(x => x.side === 'DR').reduce((s, x) => s + x.amt, 0)).toBe(l.filter(x => x.side === 'CR').reduce((s, x) => s + x.amt, 0));
-    const cb = writes.filter(x => /INSERT INTO tblcashbook/.test(x.sql));
-    expect(cb).toHaveLength(3);
-    const rt = cb.reduce((s, x) => s + x.params[2], 0), pt = cb.reduce((s, x) => s + x.params[3], 0);
-    expect(pt).toBe(1000); expect(rt).toBe(1000);
-    for (const x of cb) { expect(x.params[5]).toBe('J00001'); expect(x.params[6]).toBe('clerk1'); }
   });
 
-  it('ES-692: ledger rows carry the head type, and an RD/CD credit raises the member RD/CD balance', async () => {
+  it('ES-692: staged lines carry the head type, so Pass moves the member RD/CD balance with the right account type', async () => {
     const { service, writes } = build(posting);
     await service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25');
-    expect(ledgerRows(writes).map(x => x.accType)).toEqual(['OTH', 'CD', 'MD']);
-    const up = writes.filter(x => /UPDATE member_balances/.test(x.sql));
-    expect(up).toHaveLength(1);
-    expect(up[0]!.sql).toContain('compulsory_deposit');
-    expect(up[0]!.params).toEqual([5300, '1001']);
-  });
-
-  it('a debit from the RD/CD head lowers the member RD/CD balance', async () => {
-    const { service, writes } = build({ ledger: { L1004: { '1001': { dr: 0, cr: 1000 } } }, balances: { '1001': { compulsory_deposit: 5000 } } });
-    await service.post(entries, 'L1004', 'L1003', '', 'clerk1', 999999999, '2026-08-25');
-    expect(writes.find(x => /UPDATE member_balances/.test(x.sql))!.params).toEqual([4000, '1001']);
+    expect(stagedRows(writes).map(x => x.accType)).toEqual(['OTH', 'CD', 'MD']);
   });
 
   it('refuses when part of a balance is above the credit limit and no excess head is chosen (ES-421), writing nothing', async () => {
@@ -192,7 +196,7 @@ describe('MemberBalanceTransferService post', () => {
     expect(writes).toHaveLength(0);
   });
 
-  it('members that no longer have a balance to move make the post refuse, not post nothing silently', async () => {
+  it('members that no longer have a balance to move make the save refuse, not save nothing silently', async () => {
     const { service } = build({ ledger: { L1003: { '1001': { dr: 0, cr: 0 } } } });
     await expect(service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25')).rejects.toThrow(/Generate the list again/);
   });
@@ -200,7 +204,14 @@ describe('MemberBalanceTransferService post', () => {
   it('the same member listed twice is moved once', async () => {
     const { service, writes } = build(posting);
     await service.post([...entries, ...entries], 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25');
-    expect(ledgerRows(writes).filter(x => x.side === 'DR')).toHaveLength(1);
+    expect(stagedRows(writes).filter(x => x.side === 'DR')).toHaveLength(1);
+  });
+
+  it('refuses a second transfer for the same Debit Head while the first one is still waiting in Pass Transactions', async () => {
+    const { service, writes, qr } = build({ ...posting, waiting: true });
+    await expect(service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25')).rejects.toThrow(/J00099.*still waiting in Pass Transactions/);
+    expect(writes).toHaveLength(0);
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
   });
 
   it('the ledger lock is taken before the balances are read', async () => {
@@ -213,8 +224,8 @@ describe('MemberBalanceTransferService post', () => {
   });
 
   it('rolls back and wraps a database failure', async () => {
-    const { service, qr } = build({ ...posting, failOn: /INSERT INTO ledger/ });
-    await expect(service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25')).rejects.toThrow(/Failed to post member balance transfer: db down/);
+    const { service, qr } = build({ ...posting, failOn: /INSERT INTO transactions/ });
+    await expect(service.post(entries, 'L1003', 'L1004', 'L1002', 'clerk1', 500, '2026-08-25')).rejects.toThrow(/Failed to save member balance transfer: db down/);
     expect(qr.rollbackTransaction).toHaveBeenCalled();
     expect(qr.release).toHaveBeenCalled();
   });

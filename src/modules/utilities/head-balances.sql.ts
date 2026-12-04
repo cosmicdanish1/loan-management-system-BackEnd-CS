@@ -43,11 +43,17 @@ export const HEAD_BALANCES_SELECT = `
          ELSE 2 END AS maincd
   FROM headmaster hm
   LEFT JOIN (
+    -- Sum per (head, trans_type) first, then read the DR/CR kind from the few distinct trans_type values. Same totals as
+    -- normalising trans_type on every ledger row (that needed UPPER/TRIM on 1.6M rows, most of the time of this query).
     SELECT code,
-      SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('DR', 'P') THEN trans_amt::numeric ELSE 0 END) AS total_dr,
-      SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('CR', 'R') THEN trans_amt::numeric ELSE 0 END) AS total_cr
-    FROM ledger
-    /*AS_ON*/
+      SUM(CASE WHEN UPPER(TRIM(t)) IN ('DR', 'P') THEN s ELSE 0 END) AS total_dr,
+      SUM(CASE WHEN UPPER(TRIM(t)) IN ('CR', 'R') THEN s ELSE 0 END) AS total_cr
+    FROM (
+      SELECT code, trans_type AS t, SUM(trans_amt::numeric) AS s
+      FROM ledger
+      /*AS_ON*/
+      GROUP BY code, trans_type
+    ) per_type
     GROUP BY code
   ) lag ON lag.code = hm.code
   WHERE hm.code <> 'M1000'

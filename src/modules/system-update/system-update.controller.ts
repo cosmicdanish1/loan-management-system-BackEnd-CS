@@ -1,7 +1,7 @@
 import {
   BadRequestException, Controller, Delete, Get, Post, Req, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { mkdirSync } from 'fs';
@@ -48,6 +48,8 @@ export class SystemUpdateController {
 
   @ApiOperation({ summary: 'Upload a backend release zip. Validated and staged; nothing is changed yet.' })
   @Post('upload')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary', description: 'The backend release zip' } } } })
   @UseInterceptors(FileInterceptor('file', releaseUpload))
   async upload(@UploadedFile() file: Express.Multer.File, @Req() req: any) {
     if (!file) throw new BadRequestException('Attach the release zip as "file".');

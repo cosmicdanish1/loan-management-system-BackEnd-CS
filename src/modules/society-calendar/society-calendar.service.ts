@@ -143,7 +143,9 @@ export class SocietyCalendarService implements OnModuleInit {
   }
 
   async remove(id: number) {
-    const rows = await this.ds.query(`DELETE FROM society_events WHERE id = $1 RETURNING id`, [id]);
+    const result = await this.ds.query(`DELETE FROM society_events WHERE id = $1 RETURNING id`, [id]);
+    // ES-764: for DELETE ... RETURNING the pg driver answers [deletedRows, count], so result.length was always 2 and an unknown id never gave 404
+    const rows = Array.isArray(result?.[0]) ? result[0] : result;
     if (!rows.length) throw new NotFoundException(`Event ${id} not found`);
   }
 }

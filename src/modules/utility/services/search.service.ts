@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Like, Between, In, SelectQueryBuilder } from 'typeorm';
 import { Member } from '../../member/entities/member.entity';
@@ -59,51 +59,62 @@ export class SearchService {
     return result;
   }
 
-  async searchMembers(filters: SearchFiltersDto): Promise<SearchResult<Member>> {
-    const { page = 1, limit = 10 } = filters;
-    const skip = (page - 1) * limit;
-
-    const queryBuilder = this.memberRepository.createQueryBuilder('member');
-
-    this.applyMemberFilters(queryBuilder, filters);
-
-    const [data, total] = await queryBuilder
-      .skip(skip)
-      .take(limit)
-      .orderBy('member.memberNumber', 'ASC')
-      .getManyAndCount();
-
-    return {
-      data,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+  /** Reads and cleans paging values: page from 1, limit 1 to 100. */
+  private paging(filters: SearchFiltersDto) {
+    const page = Math.max(1, Math.floor(Number(filters.page)) || 1);
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(filters.limit)) || 10));
+    return { page, limit, skip: (page - 1) * limit };
   }
 
-  async searchLoans(filters: SearchFiltersDto): Promise<SearchResult<LoanAccount>> {
-    const { page = 1, limit = 10 } = filters;
-    const skip = (page - 1) * limit;
+  /** ES-760: members are searched in member_master, where the real members live (the members table is old demo data). */
+  async searchMembers(filters: SearchFiltersDto): Promise<SearchResult<any>> {
+    const { page, limit, skip } = this.paging(filters);
+    const where: string[] = [];
+    const args: any[] = [];
+    const q = (filters.query ?? '').trim();
+    if (q) {
+      args.push(`%${q}%`);
+      where.push(`(mbno::text ILIKE $${args.length} OR TRIM(COALESCE(f_name,'') || ' ' || COALESCE(m_name,'') || ' ' || COALESCE(l_name,'')) ILIKE $${args.length} OR phoneno ILIKE $${args.length} OR email ILIKE $${args.length})`);
+    }
+    const mn = (filters.memberNumber ?? '').trim();
+    if (mn) { args.push(`%${mn}%`); where.push(`mbno::text ILIKE $${args.length}`); }
+    if (filters.memberIds?.length) { args.push(filters.memberIds.filter((n) => Number.isFinite(Number(n)))); where.push(`mbno = ANY($${args.length}::numeric[])`); }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const m = this.memberRepository.manager;
+    const total = Number((await m.query(`SELECT COUNT(*)::int AS n FROM member_master ${w}`, args))[0].n);
+    const data = await m.query(
+      `SELECT mbno AS "memberNumber", TRIM(COALESCE(f_name,'') || ' ' || COALESCE(m_name,'') || ' ' || COALESCE(l_name,'')) AS name,
+              phoneno AS "phoneNumber", email, officeno AS "officeNo"
+         FROM member_master ${w} ORDER BY mbno LIMIT ${limit} OFFSET ${skip}`, args);
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
+  }
 
-    const queryBuilder = this.loanRepository.createQueryBuilder('loan')
-      .leftJoinAndSelect('loan.member', 'member');
-
-    this.applyLoanFilters(queryBuilder, filters);
-
-    const [data, total] = await queryBuilder
-      .skip(skip)
-      .take(limit)
-      .orderBy('loan.accountNumber', 'ASC')
-      .getManyAndCount();
-
-    return {
-      data,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+  /** ES-760: loans are searched in loan_master, where the real loans live (the loan_accounts table is old demo data). */
+  async searchLoans(filters: SearchFiltersDto): Promise<SearchResult<any>> {
+    const { page, limit, skip } = this.paging(filters);
+    const where: string[] = ['lm.loancaseno IS NOT NULL'];
+    const args: any[] = [];
+    const q = (filters.query ?? '').trim();
+    if (q) {
+      args.push(`%${q}%`);
+      where.push(`(lm.loancaseno::text ILIKE $${args.length} OR lm.mbno::text ILIKE $${args.length} OR TRIM(COALESCE(m.f_name,'') || ' ' || COALESCE(m.l_name,'')) ILIKE $${args.length})`);
+    }
+    const an = (filters.accountNumber ?? '').trim();
+    if (an) { args.push(`%${an}%`); where.push(`lm.loancaseno::text ILIKE $${args.length}`); }
+    const mn = (filters.memberNumber ?? '').trim();
+    if (mn) { args.push(`%${mn}%`); where.push(`lm.mbno::text ILIKE $${args.length}`); }
+    if (filters.loanType) { args.push(filters.loanType); where.push(`lm.loantype = $${args.length}`); }
+    if (filters.amountFrom !== undefined) { args.push(filters.amountFrom); where.push(`lm.loan_amt >= $${args.length}`); }
+    if (filters.amountTo !== undefined) { args.push(filters.amountTo); where.push(`lm.loan_amt <= $${args.length}`); }
+    const w = `WHERE ${where.join(' AND ')}`;
+    const from = `FROM loan_master lm LEFT JOIN member_master m ON m.mbno = lm.mbno`;
+    const mgr = this.loanRepository.manager;
+    const total = Number((await mgr.query(`SELECT COUNT(*)::int AS n ${from} ${w}`, args))[0].n);
+    const data = await mgr.query(
+      `SELECT lm.loancaseno AS "accountNumber", lm.mbno AS "memberNumber", TRIM(COALESCE(m.f_name,'') || ' ' || COALESCE(m.l_name,'')) AS "memberName",
+              lm.loantype AS "loanType", lm.loan_amt AS amount, lm.payment_date AS "paymentDate"
+         ${from} ${w} ORDER BY lm.loancaseno LIMIT ${limit} OFFSET ${skip}`, args);
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
   async searchDeposits(filters: SearchFiltersDto): Promise<SearchResult<FixedDeposit>> {
@@ -130,28 +141,41 @@ export class SearchService {
     };
   }
 
-  async searchTransactions(filters: SearchFiltersDto): Promise<SearchResult<Transaction>> {
-    const { page = 1, limit = 10 } = filters;
-    const skip = (page - 1) * limit;
-
-    const queryBuilder = this.transactionRepository.createQueryBuilder('transaction')
-      .leftJoinAndSelect('transaction.member', 'member');
-
-    this.applyTransactionFilters(queryBuilder, filters);
-
-    const [data, total] = await queryBuilder
-      .skip(skip)
-      .take(limit)
-      .orderBy('transaction.transactionDate', 'DESC')
-      .getManyAndCount();
-
-    return {
-      data,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+  /** ES-760: transactions are searched in the ledger, where every real posting lives (the transactions table is old demo data). */
+  async searchTransactions(filters: SearchFiltersDto): Promise<SearchResult<any>> {
+    const { page, limit, skip } = this.paging(filters);
+    const where: string[] = [];
+    const args: any[] = [];
+    const q = (filters.query ?? '').trim();
+    if (q) {
+      // A number is a member number or a voucher number, matched exactly so the indexes are used (trans_no has no index);
+      // text is looked up in the voucher number and narration
+      if (/^[0-9]{1,15}$/.test(q)) {
+        args.push(q);
+        where.push(`(mbno = $${args.length}::numeric OR receipt_vchr_no = $${args.length}::text)`);
+      } else {
+        args.push(`%${q}%`);
+        where.push(`(receipt_vchr_no ILIKE $${args.length} OR narration ILIKE $${args.length})`);
+      }
+    }
+    const mn = (filters.memberNumber ?? '').trim();
+    if (mn) {
+      if (!/^[0-9]{1,15}$/.test(mn)) throw new BadRequestException('memberNumber must be a number');
+      args.push(mn); where.push(`mbno = $${args.length}::numeric`);
+    }
+    if (filters.memberIds?.length) { args.push(filters.memberIds.filter((n) => Number.isFinite(Number(n)))); where.push(`mbno = ANY($${args.length}::numeric[])`); }
+    if (filters.amountFrom !== undefined) { args.push(filters.amountFrom); where.push(`trans_amt >= $${args.length}`); }
+    if (filters.amountTo !== undefined) { args.push(filters.amountTo); where.push(`trans_amt <= $${args.length}`); }
+    if (filters.dateFrom) { args.push(filters.dateFrom); where.push(`trans_date >= $${args.length}::date`); }
+    if (filters.dateTo) { args.push(filters.dateTo); where.push(`trans_date < ($${args.length}::date + 1)`); }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const mgr = this.transactionRepository.manager;
+    const total = Number((await mgr.query(`SELECT COUNT(*)::int AS n FROM ledger ${w}`, args))[0].n);
+    const data = await mgr.query(
+      `SELECT trans_no AS "transactionNumber", trans_date AS "transactionDate", trans_type AS "transType", code AS "headCode", mbno AS "memberNumber",
+              acc_no AS "accountNumber", trans_amt AS amount, receipt_vchr_no AS "voucherNumber", modeofpay AS "modeOfPay", narration AS description
+         FROM ledger ${w} ORDER BY trans_date DESC, ledgerid DESC LIMIT ${limit} OFFSET ${skip}`, args);
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
   private applyMemberFilters(queryBuilder: SelectQueryBuilder<Member>, filters: SearchFiltersDto): void {

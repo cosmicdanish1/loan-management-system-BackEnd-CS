@@ -10,6 +10,9 @@ import { parseSafeDate } from '../../shared/utils/date-utils';
  */
 @Injectable()
 export class DepositReportsService {
+    // member_master's email column does not change while running, so it is looked up once.
+    private static memberEmailColumn: string | null | undefined;
+
     constructor(private readonly dataSource: DataSource) { }
 
     /**
@@ -45,7 +48,7 @@ export class DepositReportsService {
         };
 
         const memberRows = await this.dataSource.query(
-            `SELECT TRIM(COALESCE(f_name, '') || ' ' || COALESCE(l_name, '')) as member_name FROM member_master WHERE CAST(mbno AS text) = $1 LIMIT 1`,
+            `SELECT TRIM(COALESCE(f_name, '') || ' ' || COALESCE(l_name, '')) as member_name FROM member_master WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END LIMIT 1`,
             [mbno],
         );
         const memberName = memberRows[0]?.member_name || '';
@@ -422,11 +425,14 @@ export class DepositReportsService {
         // 1. Member info
         // Email is optional: only select it when the member_master table actually has
         // an email column (name comes from this whitelist lookup, never from input).
-        const emailCol = (await this.dataSource.query(`
-            SELECT column_name FROM information_schema.columns
-            WHERE table_name = 'member_master' AND column_name IN ('email','email_id')
-            ORDER BY column_name LIMIT 1
-        `))[0]?.column_name as string | undefined;
+        if (DepositReportsService.memberEmailColumn === undefined) {
+            DepositReportsService.memberEmailColumn = (await this.dataSource.query(`
+                SELECT column_name FROM information_schema.columns
+                WHERE table_name = 'member_master' AND column_name IN ('email','email_id')
+                ORDER BY column_name LIMIT 1
+            `))[0]?.column_name ?? null;
+        }
+        const emailCol = DepositReportsService.memberEmailColumn;
         const memberRes = await this.dataSource.query(`
             SELECT CAST(mbno AS text) AS "memberNo",
               TRIM(COALESCE(f_name,'')||' '||COALESCE(m_name,'')||' '||COALESCE(l_name,'')) AS "memberName",
@@ -442,7 +448,7 @@ export class DepositReportsService {
               phoneno AS "contactNo",
               nominee_name AS "nomineeName",
               ${emailCol ? `${emailCol} AS "email"` : `NULL AS "email"`}
-            FROM member_master WHERE CAST(mbno AS text) = $1
+            FROM member_master WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
         `, [mbno]);
         const memberDetails = memberRes[0] || { memberNo: mbno, memberName: '', address: '', membershipDate: null, pfNo: '' };
 
@@ -493,7 +499,7 @@ export class DepositReportsService {
               COALESCE(SUM(CASE WHEN code='L1045' AND trans_type='CR'  THEN trans_amt END), 0) AS "FRS_Cr_Amt1",
               MAX(ledgerid) AS "maxLedgerId"
             FROM ledger
-            WHERE CAST(mbno AS text) = $1
+            WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
               AND ledgerid > $2
               AND code IN ('L1001','L1004','L1002','L1045')
             GROUP BY trans_date, receipt_vchr_no
@@ -513,7 +519,7 @@ export class DepositReportsService {
               COALESCE(MAX(CASE WHEN acc_type IN ('ALN','ELN')                  THEN pl_balance  END), 0) AS "ALN_Bal_Amt",
               MAX(ledgerid) AS "maxLedgerId"
             FROM ledger
-            WHERE CAST(mbno AS text) = $1
+            WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
               AND ledgerid > $2
               AND acc_type IN ('RLN','ALN','ELN')
             GROUP BY trans_date, receipt_vchr_no

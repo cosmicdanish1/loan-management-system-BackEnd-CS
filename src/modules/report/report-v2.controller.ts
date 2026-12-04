@@ -6,9 +6,13 @@ import {
     Query,
     Param,
     BadRequestException,
+    UseGuards,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { RoleGuard } from '../auth/guards/role.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { UserRole } from '../auth/entities/user.entity';
 import { assertSbEnabled } from '../shared/utils/sb-feature';
 import {
     CashBookReportsService,
@@ -122,6 +126,8 @@ export class ReportV2Controller {
     }
 
     @Get('member-balance-range')
+    @ApiQuery({ name: 'fromAccountNo', required: true, description: 'First member account number of the range' })
+    @ApiQuery({ name: 'toAccountNo', required: true, description: 'Last member account number of the range' })
     @ApiOperation({ summary: 'Get members by account number range' })
     async getMemberBalanceByMemberRange(@Query() dto: { fromAccountNo: string; toAccountNo: string }) {
         return this.memberReports.getAccountBalanceReport(dto);
@@ -184,12 +190,21 @@ export class ReportV2Controller {
     }
 
     @Get('loan-contributions-register')
+    @ApiQuery({ name: 'memberNo', required: true, description: 'Member number' })
+    @ApiQuery({ name: 'fromDate', required: true, description: 'Start date, YYYY-MM-DD' })
+    @ApiQuery({ name: 'toDate', required: true, description: 'End date, YYYY-MM-DD' })
     @ApiOperation({ summary: 'Get loan contributions register' })
     async getLoanContributionsRegister(@Query() dto: { memberNo: string; fromDate: string; toDate: string }) {
         return this.loanReports.getLoanContributionsRegister(dto);
     }
 
     @Get('adhoc-reports')
+    @ApiQuery({ name: 'reportType', required: true, description: 'Which report to run', enum: ['member_wise', 'account_wise', 'transaction_wise', 'balance_summary', 'custom'] })
+    @ApiQuery({ name: 'fromDate', required: false, description: 'Start date, YYYY-MM-DD' })
+    @ApiQuery({ name: 'toDate', required: false, description: 'End date, YYYY-MM-DD' })
+    @ApiQuery({ name: 'memberNo', required: false, description: 'Member number' })
+    @ApiQuery({ name: 'accountType', required: false, description: 'Account type' })
+    @ApiQuery({ name: 'customQuery', required: false, description: 'Only for reportType custom' })
     @ApiOperation({ summary: 'Get AdHoc reports' })
     async getAdHocReports(@Query() dto: any) {
         return this.utilityReports.getAdHocReports(dto);
@@ -313,6 +328,8 @@ export class ReportV2Controller {
     }
 
     @Get('share-certificate')
+    @ApiQuery({ name: 'memberNo', required: true, description: 'Member number' })
+    @ApiQuery({ name: 'certificateNo', required: false, description: 'Certificate number' })
     @ApiOperation({ summary: 'Get share certificate' })
     async getShareCertificate(@Query() dto: { memberNo: string; certificateNo?: string }) {
         return this.depositReports.getShareCertificate(dto);
@@ -336,6 +353,8 @@ export class ReportV2Controller {
         return this.depositReports.getPassBookPrinting(dto);
     }
 
+    // ES-772: resetting the print tracking needs the Pass Book Printing right
+    @RequireMenuAction('PASS_BOOK_PRINTING')
     @Post('passbook-reset')
     @ApiOperation({ summary: 'Reset passbook print tracking for a member' })
     async resetPassbookPrinting(@Body() body: { memberNo: string; accountType?: string }) {
@@ -368,6 +387,9 @@ export class ReportV2Controller {
         return this.financialStatements.getReportScheduleDetails(parseInt(id));
     }
 
+    // ES-765: changing or running a report schedule is administrator-only (no window uses these two routes)
+    @UseGuards(RoleGuard)
+    @Roles(UserRole.ADMIN)
     @Post('schedule')
     @ApiOperation({ summary: 'Create or update report schedule' })
     async createReportSchedule(@Body() dto: {
@@ -406,6 +428,8 @@ export class ReportV2Controller {
         return this.financialStatements.getProfitLoss(fromDate, toDate, includeZeroTransaction !== 'false');
     }
 
+    @UseGuards(RoleGuard)
+    @Roles(UserRole.ADMIN)
     @Post('schedule/execute')
     @ApiOperation({ summary: 'Execute report schedule' })
     async executeReportSchedule(@Body() dto: {
@@ -444,12 +468,19 @@ export class ReportV2Controller {
     }
 
     @Get('account-closing')
+    @ApiQuery({ name: 'month', required: true, description: 'Month, 1 to 12', type: Number })
+    @ApiQuery({ name: 'year', required: true, description: 'Year, for example 2026', type: Number })
+    @ApiQuery({ name: 'accountType', required: false, description: 'Account type' })
     @ApiOperation({ summary: 'Get account closing register' })
     async getAccountClosingRegister(@Query() dto: { month: number; year: number; accountType?: string }) {
         return this.utilityReports.getAccountClosingRegister(dto);
     }
 
     @Get('recovery-details')
+    @ApiQuery({ name: 'memberNo', required: true, description: 'Member number' })
+    @ApiQuery({ name: 'month', required: true, description: 'Month' })
+    @ApiQuery({ name: 'year', required: true, description: 'Year, for example 2026', type: Number })
+    @ApiQuery({ name: 'wingNo', required: false, description: 'Wing number' })
     @ApiOperation({ summary: 'Get recovery details' })
     async getRecoveryDetails(@Query() dto: { memberNo: string; month: string; year: number; wingNo?: string }) {
         return this.utilityReports.getRecoveryDetails(dto);

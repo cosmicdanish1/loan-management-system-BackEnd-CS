@@ -92,6 +92,10 @@ export class OfficeService {
      */
     async update(id: number, updateDto: UpdateOfficeDto): Promise<Office & { membersMoved: number }> {
         this.logger.log(`Updating office: ${id}`);
+        // ES-764: an update that sends nothing to change is a mistake, not a success
+        if (!updateDto || !['officeName', 'wingId', 'division', 'address', 'city'].some((k) => (updateDto as any)[k] !== undefined)) {
+            throw new BadRequestException('Send at least one field to change');
+        }
         const runner = this.dataSource.createQueryRunner();
         await runner.connect();
         await runner.startTransaction();

@@ -141,18 +141,41 @@ describe('VoucherService deleteVoucher', () => {
     await expect(service.deleteVoucher('V404')).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('refuses to delete a voucher that is not PENDING', async () => {
+  it('refuses to reject a voucher that is not PENDING', async () => {
     const { service, qr } = build({ deleteRows: [{ voucherNumber: 'V1', status: 'POSTED' }] });
     await expect(service.deleteVoucher('V1')).rejects.toThrow(/Only PENDING vouchers/);
     expect(qr.commitTransaction).not.toHaveBeenCalled();
   });
 
-  it('deletes the staged rows and the header for a pending voucher', async () => {
-    const { service, qr, calls } = build({ deleteRows: [{ voucherNumber: 'V1', status: 'PENDING' }] });
-    await expect(service.deleteVoucher('V1')).resolves.toEqual({ success: true, message: 'Voucher V1 deleted successfully' });
+  it('ES-635: rejects a pending voucher by keeping it as REJECTED, with an audit copy, and removes only the staged rows', async () => {
+    const { service, qr, calls } = build({ deleteRows: [{ voucherNumber: 'V1', status: 'PENDING', voucherType: 'JOURNAL', totalAmount: 500, remarks: '' }] });
+    const r = await service.deleteVoucher('V1', 'clerk1', 'wrong head');
+    expect(r.success).toBe(true);
+    expect(r.message).toMatch(/rejected/);
+    const audit = calls.find(({ sql }) => sql.includes('INSERT INTO voucher_reversal_audit'))!;
+    expect(audit.sql).toContain("'REJECTED'");
+    expect(audit.params).toEqual(expect.arrayContaining(['V1', 'clerk1', 'wrong head']));
     expect(calls.some(({ sql }) => sql.includes('DELETE FROM transactions'))).toBe(true);
-    expect(calls.some(({ sql }) => sql.includes('DELETE FROM vouchers'))).toBe(true);
+    expect(calls.some(({ sql }) => sql.includes('DELETE FROM vouchers'))).toBe(false);
+    const upd = calls.find(({ sql }) => sql.includes("UPDATE vouchers SET status = 'REJECTED'"))!;
+    expect(upd.params[1]).toContain('|REJECTED_BY:clerk1|');
+    expect(upd.params[1]).toContain('REJECT_REASON:wrong head|');
     expect(qr.commitTransaction).toHaveBeenCalled();
+  });
+});
+
+describe('VoucherService rejected list (ES-635)', () => {
+  it('lists the rejected vouchers from the audit copy, newest first, mapped for the screen', async () => {
+    const { service, dataSource } = build();
+    dataSource.query.mockImplementation(async (sql: string) => {
+      if (/FROM voucher_reversal_audit/.test(sql)) return [{ voucher_no: 'J00005', voucher_type: 'JOURNAL', voucher_date: '2026-12-01', total_amount: '750.50',
+        loan_case_no: null, rejected_by: 'clerk1', rejected_at: '2026-12-02T10:00:00Z', reason: 'wrong head', member_no: '1001', description: 'x', line_count: '3' }];
+      return [];
+    });
+    const out = await service.getRejectedVouchers();
+    expect(out).toEqual([expect.objectContaining({ voucherNo: 'J00005', amount: 750.5, rejectedBy: 'clerk1', reason: 'wrong head', lineCount: 3, loanCaseNo: '' })]);
+    const q = dataSource.query.mock.calls.map((c: any[]) => c[0]).find((x: string) => /FROM voucher_reversal_audit/.test(x));
+    expect(q).toContain("action = 'REJECTED'");
   });
 });
 

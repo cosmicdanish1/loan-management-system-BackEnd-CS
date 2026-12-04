@@ -14,8 +14,8 @@ export class PrintVoucherController {
     }
 
     @Get('list/by-date')
-    async getAllVoucherReferences() {
-        return this.printVoucherService.getAllVoucherReferences();
+    async getAllVoucherReferences(@Query('date') date?: string) {
+        return this.printVoucherService.getAllVoucherReferences(date);
     }
 
     @Get('journal/list/all')
@@ -24,8 +24,8 @@ export class PrintVoucherController {
     }
 
     @Get('journal/list/by-date')
-    async getAllJournalVoucherReferences() {
-        return this.printVoucherService.getAllJournalVoucherReferences();
+    async getAllJournalVoucherReferences(@Query('date') date?: string) {
+        return this.printVoucherService.getAllJournalVoucherReferences(date);
     }
 
     @Get('journal/:voucherNo')

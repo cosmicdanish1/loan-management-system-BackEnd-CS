@@ -91,3 +91,55 @@ describe('PrintVoucherService', () => {
     );
   });
 });
+
+describe('PrintVoucherService voucher lists (concurrent callers)', () => {
+  it('callers that ask while a list is still being built share that run, and a later call starts a fresh one', async () => {
+    const repo = { query: jest.fn(async () => [{ voucher_no: '7', voucher_date: '2026-11-23' }]) };
+    const service = new PrintVoucherService(repo as any, {} as any, {} as any, repo as any);
+    const [a, b, c] = await Promise.all([service.getAllVoucherReferences(), service.getAllVoucherReferences(), service.getAllVoucherReferences()]);
+    expect(b).toBe(a);
+    expect(c).toBe(a);
+    expect(a).toEqual([{ voucher_no: '7', voucher_date: '2026-11-23' }]);
+    const callsForOneRun = repo.query.mock.calls.length;
+    await service.getAllVoucherReferences();
+    expect(repo.query.mock.calls.length).toBe(callsForOneRun * 2);
+    // the journal list is a separate run
+    await service.getAllJournalVoucherReferences();
+    expect(repo.query.mock.calls.length).toBe(callsForOneRun * 3);
+  });
+});
+
+describe('PrintVoucherService voucher lists (one day)', () => {
+  it('a date limits both queries of each list to that day, as a bound parameter', async () => {
+    const repo = { query: jest.fn(async () => []) };
+    const service = new PrintVoucherService(repo as any, {} as any, {} as any, repo as any);
+    for (const run of [() => service.getAllVoucherReferences('2026-11-23'), () => service.getAllJournalVoucherReferences('2026-11-23')]) {
+      repo.query.mockClear();
+      await run();
+      expect(repo.query).toHaveBeenCalledTimes(2);
+      for (const [sql, params] of repo.query.mock.calls as any[]) {
+        expect(sql).toContain('trans_date >= CAST($1 AS date)');
+        expect(params).toEqual(['2026-11-23']);
+      }
+    }
+  });
+
+  it('without a date nothing is filtered, and a bad date is refused', async () => {
+    const repo = { query: jest.fn(async () => []) };
+    const service = new PrintVoucherService(repo as any, {} as any, {} as any, repo as any);
+    await service.getAllVoucherReferences();
+    for (const [sql, params] of repo.query.mock.calls as any[]) {
+      expect(sql).not.toContain('CAST($1');
+      expect(params).toEqual([]);
+    }
+    expect(() => service.getAllVoucherReferences('23-11-2026')).toThrow('YYYY-MM-DD');
+    expect(() => service.getAllJournalVoucherReferences("2026-11-23'; DROP")).toThrow('YYYY-MM-DD');
+  });
+
+  it('a day list and the full list are separate runs', async () => {
+    const repo = { query: jest.fn(async () => []) };
+    const service = new PrintVoucherService(repo as any, {} as any, {} as any, repo as any);
+    await Promise.all([service.getAllVoucherReferences('2026-11-23'), service.getAllVoucherReferences()]);
+    expect(repo.query).toHaveBeenCalledTimes(4);
+  });
+});

@@ -593,7 +593,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/members/{id}` | Get member by ID |
 | `PATCH` | `/api/v1/members/{id}` | Retired - change a member in Member Master |
 | `DELETE` | `/api/v1/members/{id}/signature` | Delete member signature |
-| `GET` | `/api/v1/members/{id}/signature` | Get member signature image |
+| `GET` | `/api/v1/members/{id}/signature` | Get member signature image (id = member number) |
 | `POST` | `/api/v1/members/{id}/signature` | Upload member signature |
 | `GET` | `/api/v1/members/balance/{memberNo}` | Get comprehensive member balance |
 | `GET` | `/api/v1/members/balance/{memberNo}/quick` | Get quick balance summary |

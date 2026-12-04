@@ -22,7 +22,7 @@ export class MemberBalanceTransferController {
 
     @Post('post')
     @RequireMenuAction('MEMBER_BALANCE_TRANSFER')
-    @ApiOperation({ summary: 'Post the member-wise transfer to the ledger (amounts are recomputed on the server)' })
+    @ApiOperation({ summary: 'Save the member-wise transfer as a PENDING journal voucher (ES-695). Nothing moves until it is passed in Pass Transactions, where it can also be reversed or rejected. Amounts are recomputed on the server.' })
     async post(@Body() dto: PostMemberBalanceTransferDto, @Request() req: any) {
         // The acting user comes from the token, never from the request body.
         const postedBy = req.user?.username || 'admin';

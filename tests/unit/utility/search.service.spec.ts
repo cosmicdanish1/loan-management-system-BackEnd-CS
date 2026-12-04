@@ -1,231 +1,69 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { BadRequestException } from '@nestjs/common';
 import { SearchService } from '../../../src/modules/utility/services/search.service';
-import { Member } from '../../../src/modules/member/entities/member.entity';
-import { LoanAccount } from '../../../src/modules/loan/entities/loan-account.entity';
-import { FixedDeposit } from '../../../src/modules/deposit/entities/fixed-deposit.entity';
-import { Transaction } from '../../../src/modules/transaction/entities/transaction.entity';
 import { SearchEntityType } from '../../../src/modules/utility/dto/search.dto';
 
-describe('SearchService', () => {
-  let service: SearchService;
-  let memberRepository: Repository<Member>;
-  let loanRepository: Repository<LoanAccount>;
-  let depositRepository: Repository<FixedDeposit>;
-  let transactionRepository: Repository<Transaction>;
+// ES-760: members, loans and transactions are read from member_master, loan_master and ledger with plain SQL.
+// Every query goes through one shared manager, so the test can read the SQL and the values it was sent.
+const build = (rowsFor: (sql: string) => any[] = (sql) => (/COUNT\(\*\)/.test(sql) ? [{ n: 0 }] : [])) => {
+  const query = jest.fn(async (sql: string, _args?: any[]) => rowsFor(sql));
+  const repo: any = { manager: { query }, createQueryBuilder: jest.fn() };
+  const deposits: any = { manager: { query }, createQueryBuilder: jest.fn(() => { throw new Error('deposits are on hold and not searched here'); }) };
+  return { svc: new SearchService(repo, repo, deposits, repo), query };
+};
+const sqls = (q: jest.Mock) => q.mock.calls.map((c) => String(c[0]));
 
-  const mockQueryBuilder = {
-    andWhere: jest.fn().mockReturnThis(),
-    skip: jest.fn().mockReturnThis(),
-    take: jest.fn().mockReturnThis(),
-    orderBy: jest.fn().mockReturnThis(),
-    addOrderBy: jest.fn().mockReturnThis(),
-    leftJoinAndSelect: jest.fn().mockReturnThis(),
-    getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
-    getMany: jest.fn().mockResolvedValue([]),
-  };
-
-  const mockRepository = {
-    createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
-    find: jest.fn(),
-    findOne: jest.fn(),
-  };
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        SearchService,
-        {
-          provide: getRepositoryToken(Member),
-          useValue: mockRepository,
-        },
-        {
-          provide: getRepositoryToken(LoanAccount),
-          useValue: mockRepository,
-        },
-        {
-          provide: getRepositoryToken(FixedDeposit),
-          useValue: mockRepository,
-        },
-        {
-          provide: getRepositoryToken(Transaction),
-          useValue: mockRepository,
-        },
-      ],
-    }).compile();
-
-    service = module.get<SearchService>(SearchService);
-    memberRepository = module.get<Repository<Member>>(getRepositoryToken(Member));
-    loanRepository = module.get<Repository<LoanAccount>>(getRepositoryToken(LoanAccount));
-    depositRepository = module.get<Repository<FixedDeposit>>(getRepositoryToken(FixedDeposit));
-    transactionRepository = module.get<Repository<Transaction>>(getRepositoryToken(Transaction));
+describe('utility SearchService reads the real tables (ES-760)', () => {
+  it('searchTransactions reads the ledger and never the old transactions table', async () => {
+    const { svc, query } = build();
+    await svc.searchTransactions({ limit: 5 } as any);
+    expect(sqls(query).every((s) => /FROM ledger/.test(s) && !/\btransactions\b/.test(s))).toBe(true);
+    expect(sqls(query)[1]).toMatch(/LIMIT 5 OFFSET 0/);
   });
-
-  afterEach(() => {
-    jest.clearAllMocks();
+  it('a number searches member and voucher number; text searches voucher and narration', async () => {
+    const a = build(); await a.svc.searchTransactions({ query: '610000040' } as any);
+    expect(sqls(a.query)[0]).toMatch(/mbno = \$1::numeric OR receipt_vchr_no = \$1::text/);
+    expect(a.query.mock.calls[0][1]).toEqual(['610000040']);
+    const b = build(); await b.svc.searchTransactions({ query: 'cash' } as any);
+    expect(sqls(b.query)[0]).toMatch(/receipt_vchr_no ILIKE \$1 OR narration ILIKE \$1/);
+    expect(b.query.mock.calls[0][1]).toEqual(['%cash%']);
   });
-
-  it('should be defined', () => {
-    expect(service).toBeDefined();
+  it('filters are bound as parameters, never put into the SQL text', async () => {
+    const { svc, query } = build();
+    await svc.searchTransactions({ memberNumber: '5', amountFrom: 10, amountTo: 99, dateFrom: '2026-04-01', dateTo: '2026-04-30' } as any);
+    expect(query.mock.calls[0][1]).toEqual(['5', 10, 99, '2026-04-01', '2026-04-30']);
+    expect(sqls(query)[0]).not.toMatch(/2026|99/);
   });
-
-  describe('globalSearch', () => {
-    it('should perform global search across all entities', async () => {
-      const searchDto = {
-        query: 'test',
-        entityType: SearchEntityType.ALL,
-        page: 1,
-        limit: 10,
-      };
-
-      const result = await service.globalSearch(searchDto);
-
-      expect(result).toHaveProperty('members');
-      expect(result).toHaveProperty('loans');
-      expect(result).toHaveProperty('deposits');
-      expect(result).toHaveProperty('transactions');
-      expect(result).toHaveProperty('totalResults');
-      expect(memberRepository.createQueryBuilder).toHaveBeenCalled();
-      expect(loanRepository.createQueryBuilder).toHaveBeenCalled();
-      expect(depositRepository.createQueryBuilder).toHaveBeenCalled();
-      expect(transactionRepository.createQueryBuilder).toHaveBeenCalled();
-    });
-
-    it('should search only members when entityType is MEMBER', async () => {
-      const searchDto = {
-        query: 'test',
-        entityType: SearchEntityType.MEMBER,
-        page: 1,
-        limit: 10,
-      };
-
-      const result = await service.globalSearch(searchDto);
-
-      expect(result.members.data).toBeDefined();
-      expect(result.loans.total).toBe(0);
-      expect(result.deposits.total).toBe(0);
-      expect(result.transactions.total).toBe(0);
-      expect(memberRepository.createQueryBuilder).toHaveBeenCalled();
-    });
+  it('a member number that is not a number is 400', async () => {
+    await expect(build().svc.searchTransactions({ memberNumber: "1' OR 1=1" } as any)).rejects.toThrow(BadRequestException);
   });
-
-  describe('searchMembers', () => {
-    it('should search members with filters', async () => {
-      const filters = {
-        query: 'John',
-        page: 1,
-        limit: 10,
-      };
-
-      const result = await service.searchMembers(filters);
-
-      expect(result).toHaveProperty('data');
-      expect(result).toHaveProperty('total');
-      expect(result).toHaveProperty('page', 1);
-      expect(result).toHaveProperty('limit', 10);
-      expect(memberRepository.createQueryBuilder).toHaveBeenCalledWith('member');
-    });
-
-    it('should apply member number filter', async () => {
-      const filters = {
-        memberNumber: 'M001',
-        page: 1,
-        limit: 10,
-      };
-
-      await service.searchMembers(filters);
-
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        'member.memberNumber ILIKE :memberNumber',
-        { memberNumber: '%M001%' }
-      );
-    });
+  it('page and limit are cleaned: junk gives the defaults, limit is at most 100', async () => {
+    const { svc, query } = build(); await svc.searchTransactions({ page: -3, limit: 100000 } as any);
+    expect(sqls(query)[1]).toMatch(/LIMIT 100 OFFSET 0/);
+    const b = build(); await b.svc.searchTransactions({ page: 'x', limit: 'y' } as any);
+    expect(sqls(b.query)[1]).toMatch(/LIMIT 10 OFFSET 0/);
   });
-
-  describe('searchLoans', () => {
-    it('should search loans with member join', async () => {
-      const filters = {
-        query: 'loan',
-        page: 1,
-        limit: 10,
-      };
-
-      const result = await service.searchLoans(filters);
-
-      expect(result).toHaveProperty('data');
-      expect(result).toHaveProperty('total');
-      expect(loanRepository.createQueryBuilder).toHaveBeenCalledWith('loan');
-      expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith('loan.member', 'member');
-    });
-
-    it('should apply loan type filter', async () => {
-      const filters = {
-        loanType: 'PERSONAL',
-        page: 1,
-        limit: 10,
-      };
-
-      await service.searchLoans(filters);
-
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        'loan.loanType = :loanType',
-        { loanType: 'PERSONAL' }
-      );
-    });
+  it('searchMembers reads member_master and searchLoans reads loan_master', async () => {
+    const m = build(); await m.svc.searchMembers({ query: 'ram' } as any);
+    expect(sqls(m.query).every((s) => /FROM member_master/.test(s))).toBe(true);
+    const l = build(); await l.svc.searchLoans({ loanType: 'EL' } as any);
+    expect(sqls(l.query).every((s) => /FROM loan_master/.test(s))).toBe(true);
+    expect(l.query.mock.calls[0][1]).toEqual(['EL']);
   });
-
-  describe('searchDeposits', () => {
-    it('should search deposits with member join', async () => {
-      const filters = {
-        query: 'deposit',
-        page: 1,
-        limit: 10,
-      };
-
-      const result = await service.searchDeposits(filters);
-
-      expect(result).toHaveProperty('data');
-      expect(result).toHaveProperty('total');
-      expect(depositRepository.createQueryBuilder).toHaveBeenCalledWith('deposit');
-      expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith('deposit.member', 'member');
-    });
+  it('returns the page shape with totalPages', async () => {
+    const { svc } = build((s) => (/COUNT\(\*\)/.test(s) ? [{ n: 25 }] : [{ memberNumber: 1 }]));
+    expect(await svc.searchMembers({ page: 2, limit: 10 } as any)).toEqual({ data: [{ memberNumber: 1 }], total: 25, page: 2, limit: 10, totalPages: 3 });
   });
-
-  describe('searchTransactions', () => {
-    it('should search transactions with member join', async () => {
-      const filters = {
-        query: 'payment',
-        page: 1,
-        limit: 10,
-      };
-
-      const result = await service.searchTransactions(filters);
-
-      expect(result).toHaveProperty('data');
-      expect(result).toHaveProperty('total');
-      expect(transactionRepository.createQueryBuilder).toHaveBeenCalledWith('transaction');
-      expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith('transaction.member', 'member');
-    });
-
-    it('should apply amount range filters', async () => {
-      const filters = {
-        amountFrom: 1000,
-        amountTo: 5000,
-        page: 1,
-        limit: 10,
-      };
-
-      await service.searchTransactions(filters);
-
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        'transaction.amount >= :amountFrom',
-        { amountFrom: 1000 }
-      );
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        'transaction.amount <= :amountTo',
-        { amountTo: 5000 }
-      );
-    });
+  it('globalSearch with ALL answers from members, loans and transactions and sums the totals', async () => {
+    const { svc } = build((s) => (/COUNT\(\*\)/.test(s) ? [{ n: 2 }] : []));
+    const spy = jest.spyOn(svc, 'searchDeposits').mockResolvedValue({ data: [], total: 0, page: 1, limit: 10, totalPages: 0 });
+    const r = await svc.globalSearch({ query: 'a', entityType: SearchEntityType.ALL } as any);
+    expect(r.members.total + r.loans.total + r.transactions.total).toBe(6);
+    expect(r.totalResults).toBe(6);
+    expect(spy).toHaveBeenCalled();
+  });
+  it('globalSearch with MEMBER runs only the member lookup', async () => {
+    const { svc, query } = build();
+    await svc.globalSearch({ query: 'a', entityType: SearchEntityType.MEMBER } as any);
+    expect(sqls(query).every((s) => /member_master/.test(s))).toBe(true);
   });
 });

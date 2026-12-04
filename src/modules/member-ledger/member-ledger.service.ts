@@ -243,7 +243,7 @@ export class MemberLedgerService {
           ELSE 0
         END), 0) AS opening
         FROM ledger
-        WHERE CAST(mbno AS text) = $1 AND trans_date < $2
+        WHERE mbno = $1::numeric AND trans_date < $2
         GROUP BY code
       `, [memberNumberStr, startOfDay]);
       const openingByCode: Record<string, number> = Object.fromEntries(
@@ -341,7 +341,7 @@ export class MemberLedgerService {
     const raw = await this.dataSource.query(`
       SELECT to_char(trans_date::date, 'YYYY-MM-DD') AS date_key, trans_type, trans_amt, acc_type, code
       FROM ledger
-      WHERE CAST(mbno AS text) = $1 AND trans_date::date <= $2::date
+      WHERE mbno = $1::numeric AND trans_date::date <= $2::date
       ORDER BY trans_date ASC, ledgerid ASC
     `, [memberNo, end]);
     // This is an account ledger report: its running loan balances must follow
@@ -544,14 +544,14 @@ export class MemberLedgerService {
       WITH member_ledger AS (
         SELECT code, COUNT(*)::int AS transaction_count
         FROM ledger
-        WHERE CAST(mbno AS text) = $1
+        WHERE mbno = $1::numeric
         GROUP BY code
       ),
       member_bounds AS (
         SELECT to_char(MIN(trans_date)::date, 'YYYY-MM-DD') AS min_date,
                to_char(MAX(trans_date)::date, 'YYYY-MM-DD') AS max_date
         FROM ledger
-        WHERE CAST(mbno AS text) = $1
+        WHERE mbno = $1::numeric
       ),
       all_codes AS (
         SELECT code FROM headmaster

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Post,
   Get,
@@ -101,6 +102,10 @@ export class BackupController {
   async validateDestination(
     @Body() body: { destinationPath: string },
   ): Promise<{ valid: boolean; message: string }> {
+    // An empty body used to be accepted and answered with a result about "undefined"; the folder must be named.
+    if (typeof body?.destinationPath !== 'string' || body.destinationPath.trim() === '') {
+      throw new BadRequestException('destinationPath is required');
+    }
     return this.backupService.validateDestination(body.destinationPath);
   }
 
@@ -171,6 +176,15 @@ export class BackupController {
   async cleanupOldBackups(
     @Body() body: { backupPath?: string; retentionDays?: number },
   ): Promise<{ deletedCount: number; message: string }> {
+    // No body still means "use the configured folder and retention" (the Database Backup window's Clean up button
+    // sends none). A value that IS sent must make sense: a negative or non-numeric retention put the cut-off in the
+    // future and would have deleted every backup.
+    if (body?.retentionDays !== undefined && (!Number.isInteger(body.retentionDays) || body.retentionDays < 1 || body.retentionDays > 3650)) {
+      throw new BadRequestException('retentionDays must be a whole number from 1 to 3650');
+    }
+    if (body?.backupPath !== undefined && (typeof body.backupPath !== 'string' || body.backupPath.trim() === '')) {
+      throw new BadRequestException('backupPath must be a folder path');
+    }
     const deletedCount = await this.backupService.cleanupOldBackups(
       body.backupPath,
       body.retentionDays,
