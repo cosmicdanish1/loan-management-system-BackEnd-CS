@@ -101,3 +101,17 @@ describe('DataCorrectionService (switched off)', () => {
     await expect((run as any)()).rejects.toThrow('switched off');
   });
 });
+
+describe('DataConsistencyService (concurrent callers)', () => {
+  it('callers that ask at the same time share one run instead of starting their own', async () => {
+    const ds = dsFor([[/count\(\*\) AS n/, [{ n: '0' }]], [/SUM\(CASE/, [{ dr: '10', cr: '10' }]]]);
+    const svc = new DataConsistencyService(ds);
+    const [a, b, c] = await Promise.all([svc.runConsistencyChecks(), svc.runConsistencyChecks(), svc.runConsistencyChecks()]);
+    expect(b).toBe(a);
+    expect(c).toBe(a);
+    const callsForOneRun = ds.query.mock.calls.length;
+    // a later call (nobody running) starts a new run
+    await svc.runConsistencyChecks();
+    expect(ds.query.mock.calls.length).toBe(callsForOneRun * 2);
+  });
+});

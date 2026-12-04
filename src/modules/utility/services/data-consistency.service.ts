@@ -53,7 +53,22 @@ export class DataConsistencyService {
 
   constructor(private dataSource: DataSource) { }
 
-  async runConsistencyChecks(): Promise<DataConsistencyReport> {
+  private inflight?: Promise<DataConsistencyReport>;
+
+  /**
+   * One run at a time. The report reads the whole ledger (about 25 queries); when several callers ask at once (a test
+   * loop, two browser tabs, health status + diagnostics) they all wait for the same run and get the same report
+   * instead of each starting their own. 66 parallel runs used up the whole connection pool and made the server slow
+   * for everyone, which also looked like "database down" to the alerts.
+   */
+  runConsistencyChecks(): Promise<DataConsistencyReport> {
+    if (!this.inflight) {
+      this.inflight = this.buildConsistencyReport().finally(() => { this.inflight = undefined; });
+    }
+    return this.inflight;
+  }
+
+  private async buildConsistencyReport(): Promise<DataConsistencyReport> {
     this.logger.log('Starting data consistency checks');
     const checks: ConsistencyCheckResult[] = [];
     checks.push(await this.checkOrphanedRecords());

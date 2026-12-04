@@ -104,9 +104,33 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
     }
 
     /** Two failed pings in a row = down; one alert on the way down, one on recovery. */
+    /**
+     * The ping uses its own short-lived connection, not the application's pool. A busy server (many heavy reports at once)
+     * can use up every pooled connection, so a ping through the pool waits and "fails" while the database is perfectly
+     * fine, which sent false "Database not reachable" alerts. A dedicated connection only fails when the database does.
+     */
+    private async pingDatabase(): Promise<void> {
+        const o: any = this.ds.options;
+        if (!o || o.type !== 'postgres' || !o.host) { await this.ds.query('SELECT 1'); return; }
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { Client } = require('pg');
+        const client = new Client({
+            host: o.host, port: o.port, user: o.username, password: o.password, database: o.database,
+            ssl: o.ssl, connectionTimeoutMillis: 8000, statement_timeout: 8000, query_timeout: 8000,
+        });
+        // A client that errors after connecting (server restart) must not crash the process.
+        client.on('error', () => undefined);
+        try {
+            await client.connect();
+            await client.query('SELECT 1');
+        } finally {
+            await client.end().catch(() => undefined);
+        }
+    }
+
     private async pingDb() {
         try {
-            await this.ds.query('SELECT 1');
+            await this.pingDatabase();
             if (this.dbDownSince) {
                 const mins = Math.max(1, Math.round((Date.now() - this.dbDownSince.getTime()) / 60000));
                 if (this.settings.isEnabled('system.db')) this.alerts.send('system.db', 'errors', `✅ <b>Database reachable again</b>\nIt was down for about ${mins} min.`);

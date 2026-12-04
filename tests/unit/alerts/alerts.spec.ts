@@ -500,6 +500,14 @@ describe('SlowCallInterceptor', () => {
   it('ignores jobs that are slow by design', async () => {
     for (const p of ['/backup/create', '/day-end/run', '/demand/import']) expect(await run(p, 9000)).not.toHaveBeenCalled();
   });
+  it('reports slow health and data-consistency calls too: any slow API is worth a notification', async () => {
+    for (const p of ['/api/v1/utilities/health/status', '/api/v1/utilities/health/diagnostics', '/api/v1/utilities/data-consistency/check']) {
+      expect(await run(p, 9000)).toHaveBeenCalled();
+    }
+  });
+  it('reports a slow call on an ordinary utilities screen', async () => {
+    expect(await run('/api/v1/utilities/head-master', 9000)).toHaveBeenCalled();
+  });
   it('does nothing for non-HTTP contexts', () => {
     const h = { handle: jest.fn(() => of(1)) };
     new SlowCallInterceptor().intercept({ getType: () => 'rpc' } as any, h as any);

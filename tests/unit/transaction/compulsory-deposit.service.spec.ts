@@ -12,6 +12,8 @@ const build = (opts: { rows?: any[]; failOn?: string; heads?: string[]; members?
       calls.push({ sql, params });
       if (opts.failOn && sql.includes(opts.failOn)) throw new Error('db down');
       if (/FROM headmaster WHERE UPPER\(TRIM\(code\)\)/.test(sql)) return (opts.heads ?? ['I1002']).includes(params?.[0]) ? [{ '?column?': 1 }] : [];
+      // ES-699: the closed-day check (SELECT 1 FROM getworkingdate ...) also contains the text of the working-date query, so answer it first
+      if (/SELECT 1 FROM getworkingdate/.test(sql)) return [];
       if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return [{ d: '2026-08-25' }]; // ES-615: the open Day-End working date
       if (/SELECT mbno FROM member_master/.test(sql)) {
         return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001, 1002]).includes(Number(m))).map((m: number) => ({ mbno: m }));

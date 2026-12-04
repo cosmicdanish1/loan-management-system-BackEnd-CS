@@ -35,6 +35,8 @@ const build = (o: Fake = {}) => {
         return Object.entries(ledger[head] ?? {}).filter(([m]) => !only || only.includes(m)).map(([m, v]) => ({ mbno: m, dr: v.dr, cr: v.cr }));
       }
       if (/FROM member_master m/.test(sql)) return (params[0] as string[]).filter(m => members.includes(m)).map(m => ({ mbno: m, name: `Member ${m}` }));
+      // ES-699: the closed-day check (SELECT 1 FROM getworkingdate ...) also contains the text of the working-date query, so answer it first
+      if (/SELECT 1 FROM getworkingdate/.test(sql)) return o.closed ? [{ x: 1 }] : [];
       if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return [{ d: o.working ?? '2026-08-25' }];
       if (/dayend_flag = 'Y'/.test(sql)) return o.closed ? [{ x: 1 }] : [];
       if (/to_regclass/.test(sql)) return [{ t: null }];

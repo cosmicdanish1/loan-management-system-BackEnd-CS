@@ -71,6 +71,8 @@ describe('transaction/VoucherService.generateLoanVoucher and deleteVoucher', () 
   afterEach(() => jest.restoreAllMocks());
   const mk = (o: { loan?: any[]; existing?: any[]; voucher?: any[]; working?: string; closed?: boolean } = {}) => {
     const r = runner((sql) => {
+      // ES-699: the closed-day check (SELECT 1 FROM getworkingdate ...) also contains the text of the working-date query, so answer it first
+      if (/SELECT 1 FROM getworkingdate/.test(sql)) return o.closed ? [{ '?column?': 1 }] : [];
       if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return o.working ? [{ d: o.working }] : [];
       if (/dayend_flag = 'Y'/.test(sql)) return o.closed ? [{ '?column?': 1 }] : [];
       if (/FROM loan_pending/.test(sql)) return o.loan ?? [{ loancaseno: 7, mbno: 5, sanctioned_amt: '100000', loantype: 'RLN' }];

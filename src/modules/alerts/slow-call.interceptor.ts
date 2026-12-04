@@ -4,6 +4,8 @@ import { finalize } from 'rxjs/operators';
 import { AlertBridge } from './alert-bridge';
 
 // Long-running jobs that are slow by design are not worth an alert.
+// The health and data-consistency calls are NOT exempt: a slow one is worth knowing about (repeats on the same route
+// are grouped by AlertService, so a loop of slow calls is one card plus a summary every 10 minutes, not a flood).
 const SLOW_EXEMPT = /backup|restore|day-?end|migrat|import|export|generate|interest|consolidat/i;
 
 /**
