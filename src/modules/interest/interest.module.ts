@@ -21,6 +21,8 @@ import { GroupInsuranceModule } from '../group-insurance/group-insurance.module'
       FundsMaster,
     ]),
     AdminModule,
+    RdModule, // ES-781: InterestService injects RdFinancialYearClosingService (it is @Optional, so a missing import fails silently)
+    GroupInsuranceModule, // ES-781: and GroupInsuranceService
   ],
   controllers: [InterestController],
   providers: [InterestService],

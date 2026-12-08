@@ -90,7 +90,7 @@ function inferFields(fn: Function, name: string): string[] {
 
 /** Behaviour found by the 2026-12 API test sweep that the code alone does not make obvious. Appended to the operation description. */
 const NOTES: Record<string, string> = {
-  'post /transactions/reverse/{voucherNo}': 'Reverses a posted voucher. A reason is expected but is not enforced yet (ES-762).',
+  'post /transactions/reverse/{voucherNo}': 'Reverses a posted voucher. The body must carry a reason of 5 to 500 characters; it is saved in the reversal audit (ES-762).',
   'post /admin/financial-year/pl-year-end-process': 'Closes the current financial year; it takes no year code and can run once per year. It has no confirmation step yet (ES-771).',
   'post /admin/financial-year/transfer-entries': 'Archives head and member balances for the year. Needs a year code; an empty body is not rejected yet (ES-771).',
   'post /utilities/financial-year/transfer-entries': 'Needs a financial year code; an empty body currently returns 500 (ES-771).',

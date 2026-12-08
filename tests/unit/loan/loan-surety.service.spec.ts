@@ -84,8 +84,8 @@ describe('loan/LoanSuretyService.changeLoanSurety', () => {
 describe('loan/LoanSuretyService reads', () => {
   beforeEach(() => { jest.spyOn(console, 'log').mockImplementation(() => undefined); jest.spyOn(console, 'error').mockImplementation(() => undefined); });
   afterEach(() => jest.restoreAllMocks());
-  it('getLoanSureties: null for an unknown case; empty strings for missing sureties', async () => {
-    const t = mk(); t.ds.query.mockResolvedValueOnce([]); expect(await t.svc.getLoanSureties('1')).toBeNull();
+  it('getLoanSureties: 404 for an unknown case (ES-778); empty strings for missing sureties', async () => {
+    const t = mk(); t.ds.query.mockResolvedValueOnce([]); await expect(t.svc.getLoanSureties('1')).rejects.toThrow(/not found/i);
     t.ds.query.mockResolvedValueOnce([{ loancaseno: 1, mbno: 5, surety1: null, surety2: null, surety1_name: null, surety2_name: null }]);
     expect(await t.svc.getLoanSureties('1')).toMatchObject({ surety1: '', surety2: '', surety1Name: '' });
   });

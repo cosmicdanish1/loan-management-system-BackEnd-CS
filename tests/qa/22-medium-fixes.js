@@ -95,14 +95,14 @@ const is4 = (r) => r.status >= 400 && r.status < 500;
     if (ps.status < 300) {
       const ps2 = await call('POST', `/transactions/pass/${gno}`, { postedBy: 'QA' });
       s.check('M-314-8', 'Passing the same voucher again -> 400 (was 500)', ps2.status === 400, `${ps2.status} ${(ps2.text || '').slice(0, 90)}`);
-      const rv = await call('POST', `/transactions/reverse/${gno}`, { reversedBy: 'QA' });
-      const rv2 = await call('POST', `/transactions/reverse/${gno}`, {});
+      const rv = await call('POST', `/transactions/reverse/${gno}`, { reason: 'QA reversal test' });
+      const rv2 = await call('POST', `/transactions/reverse/${gno}`, { reason: 'QA reversal test' });
       s.check('M-314-9', 'Reverse works once, second reverse -> 400 (was 500)', rv.status < 300 && rv2.status === 400, `${rv.status}/${rv2.status}`);
     }
     await call('DELETE', `/transactions/voucher/${gno}`);
   }
   s.check('M-314-10', 'Pass of an unknown voucher -> 400/404', [400, 404].includes((await call('POST', '/transactions/pass/VCH-NOT-THERE', {})).status));
-  s.check('M-314-11', 'Reverse of an unknown voucher -> 400/404', [400, 404].includes((await call('POST', '/transactions/reverse/VCH-NOT-THERE', {})).status));
+  s.check('M-314-11', 'Reverse of an unknown voucher -> 400/404', [400, 404].includes((await call('POST', '/transactions/reverse/VCH-NOT-THERE', { reason: 'QA reversal test' })).status));
   s.check('M-314-12', 'Delete of an unknown voucher -> 404', (await call('DELETE', '/transactions/voucher/VCH-NOT-THERE')).status === 404);
 
   // ---------- ES-326 wing / office in use

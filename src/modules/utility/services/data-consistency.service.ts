@@ -41,6 +41,11 @@ export interface BalanceDiscrepancy {
 
 const SAMPLE = 20;
 
+interface LedgerMemberSummary { mbno: string | null; n: string; dr: string; cr: string; net: string; nonpos: string }
+// ledger amounts arrive in ten-thousandths (see ledgerSummary)
+const fromTenThousandths = (v: unknown) => (Number(v) || 0) / 10000;
+const round2 = (x: number) => Math.round(x * 100) / 100;
+
 // How many of the nine checks run at once (see buildConsistencyReport).
 const CHECK_CONCURRENCY = 4;
 
@@ -71,8 +76,30 @@ export class DataConsistencyService {
     return this.inflight;
   }
 
+  private summary?: Promise<LedgerMemberSummary[]>;
+
+  /**
+   * ES-773: the ledger has about 1.6 million rows, and four checks used to read all of it on their own (debit/credit
+   * totals, rows posted to a missing member, the L1004 balance, zero or negative amounts). This reads it ONCE per report,
+   * grouped by member (about 7,000 rows), and those four checks work from the result. Amounts are summed as whole
+   * ten-thousandths (bigint; trans_amt has 4 decimals), which is exact and about twice as fast as summing numerics.
+   */
+  private ledgerSummary(): Promise<LedgerMemberSummary[]> {
+    if (!this.summary) {
+      this.summary = this.dataSource.query(
+        `SELECT mbno::text AS mbno, count(*) AS n,
+                SUM(CASE WHEN trans_type = 'DR' THEN (trans_amt * 10000)::bigint ELSE 0 END) AS dr,
+                SUM(CASE WHEN trans_type = 'CR' THEN (trans_amt * 10000)::bigint ELSE 0 END) AS cr,
+                SUM(CASE WHEN code = 'L1004' THEN CASE WHEN trans_type = 'CR' THEN (trans_amt * 10000)::bigint WHEN trans_type = 'DR' THEN -(trans_amt * 10000)::bigint ELSE 0 END ELSE 0 END) AS net,
+                count(*) FILTER (WHERE trans_amt <= 0) AS nonpos
+           FROM ledger GROUP BY mbno`);
+    }
+    return this.summary;
+  }
+
   private async buildConsistencyReport(): Promise<DataConsistencyReport> {
     this.logger.log('Starting data consistency checks');
+    this.summary = undefined;
     // The nine checks are independent, so a few run side by side (the report was about 4.5 s one after another).
     // Only CHECK_CONCURRENCY at a time, so one report can never take the whole connection pool; the order of the
     // result list stays the same.
@@ -119,7 +146,7 @@ export class DataConsistencyService {
   private async runCheck(
     checkName: string,
     issueStatus: 'FAIL' | 'WARNING',
-    parts: Array<{ label: string; countSql: string; sampleSql: string }>,
+    parts: Array<{ label: string; countSql: string; sampleSql: string } | { label: string; allSql: string | (() => Promise<any[]>); countBy?: string }>,
     passMessage: string,
   ): Promise<ConsistencyCheckResult> {
     try {
@@ -127,6 +154,17 @@ export class DataConsistencyService {
       let total = 0;
       const found: string[] = [];
       for (const p of parts) {
+        if ('allSql' in p) {
+          // ES-773: one query returns every problem row (a few hundred at most), so the big table is read once, not twice
+          const rows: any[] = typeof p.allSql === 'function' ? await p.allSql() : await this.dataSource.query(p.allSql);
+          const count: number = (rows as any).total ?? (p.countBy ? rows.reduce((a, r) => a + (Number(r[p.countBy as string]) || 0), 0) : rows.length);
+          if (count > 0) {
+            total += count;
+            found.push(`${count} ${p.label}`);
+            details.push({ issue: p.label, count, sample: rows.slice(0, SAMPLE) });
+          }
+          continue;
+        }
         const count = Number((await this.dataSource.query(p.countSql))[0]?.n) || 0;
         if (count > 0) {
           total += count;
@@ -163,8 +201,16 @@ export class DataConsistencyService {
       },
       {
         label: 'ledger rows posted to a member that does not exist',
-        countSql: `SELECT count(*) AS n FROM ledger g WHERE g.mbno IS NOT NULL AND g.mbno > 0 AND NOT EXISTS (SELECT 1 FROM member_master m WHERE m.mbno = g.mbno)`,
-        sampleSql: `SELECT g.mbno::text AS member_no, count(*) AS rows FROM ledger g WHERE g.mbno IS NOT NULL AND g.mbno > 0 AND NOT EXISTS (SELECT 1 FROM member_master m WHERE m.mbno = g.mbno) GROUP BY g.mbno ORDER BY count(*) DESC LIMIT ${SAMPLE}`,
+        // ES-773: group the ledger by member first (about 7,000 members) and look each member up once, instead of one
+        // member lookup for each of the 1.6 million ledger rows (3.7 s -> 0.45 s).
+        allSql: async () => {
+          const members = new Set<number>((await this.dataSource.query(`SELECT mbno::text AS mbno FROM member_master`)).map((r: any) => Number(r.mbno)));
+          return (await this.ledgerSummary())
+            .filter(r => r.mbno !== null && Number(r.mbno) > 0 && !members.has(Number(r.mbno)))
+            .map(r => ({ member_no: r.mbno, rows: Number(r.n) || 0 }))
+            .sort((a, b) => b.rows - a.rows);
+        },
+        countBy: 'rows',
       },
     ], 'No loans, balances or postings point to a missing member');
   }
@@ -172,11 +218,8 @@ export class DataConsistencyService {
   /** Books must balance: total debits equal total credits across the whole ledger. */
   async checkBalanceConsistency(): Promise<ConsistencyCheckResult> {
     try {
-      const r = await this.dataSource.query(
-        `SELECT COALESCE(SUM(CASE WHEN trans_type = 'DR' THEN trans_amt ELSE 0 END), 0) AS dr,
-                COALESCE(SUM(CASE WHEN trans_type = 'CR' THEN trans_amt ELSE 0 END), 0) AS cr
-           FROM ledger`);
-      const dr = Number(r[0].dr), cr = Number(r[0].cr);
+      const rows = await this.ledgerSummary();
+      const dr = round2(rows.reduce((a, r) => a + fromTenThousandths(r.dr), 0)), cr = round2(rows.reduce((a, r) => a + fromTenThousandths(r.cr), 0));
       const diff = Math.round((dr - cr) * 100) / 100;
       return {
         checkName: 'Balance Consistency Check',
@@ -200,19 +243,28 @@ export class DataConsistencyService {
    * reached the ledger without reaching the stored balance (or the other way round), or the balance was never derived.
    */
   async checkRdCdBalanceDrift(): Promise<ConsistencyCheckResult> {
-    const base = `
-      FROM member_balances b
-      LEFT JOIN fundsmaster f ON f.mbno::numeric = b.mbno::numeric
-      LEFT JOIN (SELECT mbno::numeric AS mbno,
-                        SUM(CASE WHEN trans_type = 'CR' THEN trans_amt WHEN trans_type = 'DR' THEN -trans_amt ELSE 0 END) AS net
-                   FROM ledger WHERE code = 'L1004' GROUP BY mbno::numeric) l ON l.mbno = b.mbno::numeric
-      WHERE ROUND(COALESCE(b.compulsory_deposit, 0)::numeric, 2) <> ROUND(COALESCE(f.cdopbal, 0)::numeric + COALESCE(l.net, 0)::numeric, 2)`;
     return this.runCheck('RD / CD Balance Check', 'WARNING', [
       {
         label: 'members whose RD/CD balance is not opening balance plus the L1004 ledger',
-        countSql: `SELECT count(*) AS n ${base}`,
-        sampleSql: `SELECT b.mbno::text AS member_no, b.compulsory_deposit AS stored_balance,
-                           ROUND(COALESCE(f.cdopbal, 0)::numeric + COALESCE(l.net, 0)::numeric, 2) AS opening_plus_ledger ${base} ORDER BY b.mbno LIMIT ${SAMPLE}`,
+        // ES-773: the L1004 net per member comes from the shared one-pass ledger summary; opening balances and stored
+        // balances are small tables (about 7,000 rows each) and are matched here.
+        allSql: async () => {
+          const net = new Map<number, number>();
+          for (const r of await this.ledgerSummary()) if (r.mbno !== null) net.set(Number(r.mbno), fromTenThousandths(r.net));
+          const open = new Map<number, number>();
+          for (const f of await this.dataSource.query(`SELECT mbno::text AS mbno, cdopbal FROM fundsmaster`)) {
+            if (!open.has(Number(f.mbno))) open.set(Number(f.mbno), Number(f.cdopbal) || 0);
+          }
+          const out: any[] = [];
+          for (const b of await this.dataSource.query(`SELECT mbno::text AS mbno, compulsory_deposit FROM member_balances ORDER BY mbno`)) {
+            const key = Number(b.mbno);
+            const expected = round2((open.get(key) ?? 0) + (net.get(key) ?? 0));
+            if (round2(Number(b.compulsory_deposit) || 0) !== expected) {
+              out.push({ member_no: b.mbno, stored_balance: b.compulsory_deposit, opening_plus_ledger: expected });
+            }
+          }
+          return out;
+        },
       },
     ], 'Every member\'s RD/CD balance equals the opening balance plus the L1004 ledger');
   }
@@ -301,8 +353,12 @@ export class DataConsistencyService {
     return this.runCheck('Numerical Consistency Check', 'FAIL', [
       {
         label: 'ledger rows with an amount of zero or less',
-        countSql: `SELECT count(*) AS n FROM ledger WHERE trans_amt <= 0`,
-        sampleSql: `SELECT trans_no::text AS trans_no, trans_date, trans_type, trans_amt, mbno::text AS member_no, narration FROM ledger WHERE trans_amt <= 0 ORDER BY trans_date DESC LIMIT ${SAMPLE}`,
+        allSql: async () => {
+          const count = (await this.ledgerSummary()).reduce((a, r) => a + (Number(r.nonpos) || 0), 0);
+          if (count === 0) return [];
+          const sample = await this.dataSource.query(`SELECT trans_no::text AS trans_no, trans_date, trans_type, trans_amt, mbno::text AS member_no, narration FROM ledger WHERE trans_amt <= 0 ORDER BY trans_date DESC LIMIT ${SAMPLE}`);
+          return Object.assign(sample, { total: count });
+        },
       },
       {
         label: 'loans with a negative balance',

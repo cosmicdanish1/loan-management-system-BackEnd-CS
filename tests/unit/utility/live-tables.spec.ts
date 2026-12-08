@@ -11,6 +11,12 @@ const dsFor = (answers: Array<[RegExp, any[]]>) => ({
   }),
 }) as any;
 
+// ES-773: four checks share one pass over the ledger, grouped by member
+const summaryRule = (rows: any[]): [RegExp, any[]] => [/FROM ledger GROUP BY mbno/, rows];
+const MEMBER_LIST: [RegExp, any[]] = [/^SELECT mbno::text AS mbno FROM member_master$/, [{ mbno: '1' }]];
+const MEMBER_LIST_9: [RegExp, any[]] = [/^SELECT mbno::text AS mbno FROM member_master$/, [{ mbno: '9' }]];
+const CLEAN_SUMMARY = [{ mbno: '1', n: '5', dr: '100000', cr: '100000', net: '0', nonpos: '0' }];
+
 const MEMBER = { mbno: '610026924', name: 'HEMOO YADAV', shares: '51700', compulsory_deposit: '100000', rd_amt: '75131' };
 
 describe('BalanceService (live tables)', () => {
@@ -58,13 +64,26 @@ describe('BalanceService (live tables)', () => {
 
 describe('DataConsistencyService (live tables)', () => {
   it('is HEALTHY only when every check finds nothing', async () => {
-    const r = await new DataConsistencyService(dsFor([[/count\(\*\) AS n/, [{ n: '0' }]], [/SUM\(CASE/, [{ dr: '10', cr: '10' }]]])).runConsistencyChecks();
+    const r = await new DataConsistencyService(dsFor([summaryRule(CLEAN_SUMMARY), MEMBER_LIST, [/count\(\*\) AS n/, [{ n: '0' }]], [/SUM\(CASE/, [{ dr: '10', cr: '10' }]]])).runConsistencyChecks();
     expect(r.overallStatus).toBe('HEALTHY');
     expect(r.passedChecks).toBe(9);
   });
 
+  it('ES-773: a ledger row posted to a missing member is counted from the single grouped query', async () => {
+    const ds = dsFor([
+      summaryRule([{ mbno: '1', n: '5', dr: '50000', cr: '50000', net: '0', nonpos: '0' }, { mbno: '2', n: '2', dr: '20000', cr: '20000', net: '0', nonpos: '0' }]),
+      MEMBER_LIST_9,
+      [/count\(\*\) AS n/, [{ n: '0' }]],
+      [/SUM\(CASE/, [{ dr: '10', cr: '10' }]],
+    ]);
+    const r = await new DataConsistencyService(ds).runConsistencyChecks();
+    expect(r.checks.find(c => c.checkName.startsWith('Orphaned'))).toMatchObject({ status: 'WARNING', affectedRecords: 7 });
+  });
+
   it('reports a real problem instead of PASS (a ledger row with a zero or negative amount)', async () => {
     const ds = dsFor([
+      summaryRule([{ mbno: '1', n: '5', dr: '100000', cr: '100000', net: '0', nonpos: '3' }]),
+      MEMBER_LIST,
       [/trans_amt <= 0/, [{ n: '3' }]],
       [/count\(\*\) AS n/, [{ n: '0' }]],
       [/SUM\(CASE/, [{ dr: '10', cr: '10' }]],
@@ -75,7 +94,7 @@ describe('DataConsistencyService (live tables)', () => {
   });
 
   it('a ledger whose debits and credits differ is a warning with the difference', async () => {
-    const ds = dsFor([[/SUM\(CASE/, [{ dr: '100', cr: '160.5' }]]]);
+    const ds = dsFor([[/SUM\(CASE/, [{ dr: '1000000', cr: '1605000' }]]]);
     const r = await new DataConsistencyService(ds).checkBalanceConsistency();
     expect(r.status).toBe('WARNING');
     expect(r.message).toContain('credits higher');

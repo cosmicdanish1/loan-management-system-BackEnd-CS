@@ -542,6 +542,8 @@ export class LoanReagreementService {
         r.payroll_lag_watch_until::text AS payroll_lag_watch_until_s`;
 
     async getRowById(runner: QueryRunner | DataSource, id: number | string, lock = false) {
+        // ES-778: a non-numeric id must be a clean 400, not a database error leaking through
+        if (!/^\d{1,15}$/.test(String(id))) throw new BadRequestException('Invalid re-agreement id');
         const rows = await runner.query(`SELECT ${this.rowSelect} FROM loan_reagreements r WHERE r.id = $1 ${lock ? 'FOR UPDATE OF r' : ''}`, [id]);
         return rows[0] || null;
     }
@@ -1218,6 +1220,8 @@ export class LoanReagreementService {
     }
 
     async getLog(id: number | string) {
+        // ES-778: the log of an unknown re-agreement is a 404, not an empty list
+        if (!(await this.getRowById(this.dataSource, id))) throw new NotFoundException('Re-agreement not found');
         return this.dataSource.query(
             `SELECT id, event, old_status, new_status, actor, at, details, remarks FROM loan_reagreement_log WHERE reagreement_id = $1 ORDER BY at, id`, [id]);
     }

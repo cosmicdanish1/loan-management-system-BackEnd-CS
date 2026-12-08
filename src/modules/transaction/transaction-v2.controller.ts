@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Controller,
     Get,
     Post,
@@ -13,6 +14,24 @@ import { VoucherService, PassTransactionService } from './services-v2';
 import { RequireAuthCode } from '../auth/twofa/require-auth-code';
 import { RequirePassAuthority } from '../auth/guards/pass-authority.guard';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+
+export const REVERSAL_REASON_MIN = 5;
+export const REVERSAL_REASON_MAX = 500;
+
+/**
+ * ES-762: a reversal always carries a reason in the audit trail (voucher_reversal_audit.reason).
+ * A missing, blank, non-text or too short reason is a 400 before anything is touched.
+ */
+export function requireReversalReason(raw: unknown): string {
+    const reason = typeof raw === 'string' ? raw.trim() : '';
+    if (reason.length < REVERSAL_REASON_MIN) {
+        throw new BadRequestException(`A reason of at least ${REVERSAL_REASON_MIN} characters is required to reverse a posted voucher.`);
+    }
+    if (reason.length > REVERSAL_REASON_MAX) {
+        throw new BadRequestException(`The reason can have at most ${REVERSAL_REASON_MAX} characters (this one has ${reason.length}).`);
+    }
+    return reason;
+}
 
 /**
  * Transaction V2 Controller - Restructured endpoints using separated services.
@@ -101,11 +120,11 @@ export class TransactionV2Controller {
     @RequireAuthCode('reverse_transactions')
     @ApiOperation({ summary: 'Reverse a posted transaction' })
     @ApiResponse({ status: 200, description: 'Transaction reversed successfully' })
+    @ApiResponse({ status: 400, description: 'The reason is missing or shorter than 5 characters' })
     async reverseTransaction(
         @Param('voucherNo') voucherNo: string,
         @Req() req: any,
     ) {
-        const reason = typeof req?.body?.reason === 'string' ? req.body.reason : undefined; // ES-749: optional, kept in the audit row
-        return this.passTransactionService.reverseTransaction(voucherNo, req?.user?.username || 'system', reason);
+        return this.passTransactionService.reverseTransaction(voucherNo, req?.user?.username || 'system', requireReversalReason(req?.body?.reason));
     }
 }

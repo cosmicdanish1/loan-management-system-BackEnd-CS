@@ -58,6 +58,11 @@ export class LoanReagreementController {
     @HttpCode(HttpStatus.OK)
     @ApiOperation({ summary: 'Read-only quote: all figures of the new agreement (nothing is saved)' })
     quote(@Body() body: any) {
+        // ES-778: a missing body or a body without the loan identity is a bad request, not a validation report.
+        // (An unknown case still answers 200 with valid:false: the Re-agreement and Loan Sanction windows read that shape.)
+        if (!body || typeof body !== 'object' || !String(body.mbno ?? '').trim() || !String(body.loancaseno ?? '').trim()) {
+            throw new BadRequestException('mbno and loancaseno are required');
+        }
         return this.service.buildQuote({
             mbno: String(body.mbno || ''), loancaseno: String(body.loancaseno || ''), loantype: body.loantype || undefined,
             newInstallments: Number(body.newInstallments), newRate: Number(body.newRate), applicationDate: body.applicationDate || undefined,

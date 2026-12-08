@@ -80,18 +80,18 @@ const member = () => ({
     s.check('VC-22', 'Passing the same voucher a second time is refused (4xx) and adds no ledger rows', p2.status >= 400 && p2.status < 500, `${p2.status} ${(p2.text || '').slice(0, 100)}`);
     const led2 = (await pg.query(`select count(*) n from ledger where receipt_vchr_no=$1`, [a.no])).rows[0];
     s.check('VC-23', 'No duplicate ledger rows after the second pass attempt', Number(led2.n) === Number(led.n), `${led.n} -> ${led2.n}`);
-    const rev = await call('POST', `/transactions/reverse/${a.no}`, { reversedBy: 'QA' });
+    const rev = await call('POST', `/transactions/reverse/${a.no}`, { reason: 'QA reversal test' });
     s.check('VC-24', 'Reverse the QA voucher: accepted or requires approval code (no 5xx)', rev.status < 500, `${rev.status} ${(rev.text || '').slice(0, 140)}`);
     if (rev.status < 300) {
       const net = (await pg.query(`select sum(case when trans_type in ('DR','D') then trans_amt else -trans_amt end) s from ledger where receipt_vchr_no=$1`, [a.no])).rows[0];
       s.check('VC-25', 'After reversal the voucher nets to zero in the ledger', Math.abs(Number(net.s || 0)) < 0.01, JSON.stringify(net));
-      const rev2 = await call('POST', `/transactions/reverse/${a.no}`, {});
+      const rev2 = await call('POST', `/transactions/reverse/${a.no}`, { reason: 'QA reversal test' });
       s.check('VC-26', 'Reversing twice is refused', rev2.status >= 400 && rev2.status < 500, rev2.status);
     }
   }
   const np = await call('POST', '/transactions/pass/VCH-NOT-THERE', {});
   s.check('VC-27', 'Pass of a voucher that does not exist -> 404/400', [400, 404].includes(np.status), `${np.status} ${(np.text || '').slice(0, 100)}`);
-  const nr = await call('POST', '/transactions/reverse/VCH-NOT-THERE', {});
+  const nr = await call('POST', '/transactions/reverse/VCH-NOT-THERE', { reason: 'QA reversal test' });
   s.check('VC-28', 'Reverse of a voucher that does not exist -> 404/400', [400, 404, 401, 403].includes(nr.status), nr.status);
 
   // reject (delete) only my own PENDING vouchers

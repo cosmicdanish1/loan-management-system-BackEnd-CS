@@ -57,7 +57,7 @@ const mem = () => ({ prefix: 'MR', f_name: 'QATEST', m_name: '', l_name: 'T' + D
   const p3 = await adm('POST', `/transactions/pass/${v2}`, { postedBy: 'QA' });
   s.check('PA-08', 'Administrator with the flag ON can pass', p3.status < 300 && p3.status > 0, `${p3.status} ${(p3.text || '').slice(0, 90)}`);
   s.check('PA-09', 'Passing posted ledger rows', (await ledgerRows(v2)) >= 2, await ledgerRows(v2));
-  const r3 = await adm('POST', `/transactions/reverse/${v2}`, { reversedBy: 'QA' });
+  const r3 = await adm('POST', `/transactions/reverse/${v2}`, { reason: 'QA reversal test' });
   s.check('PA-10', 'Administrator with the flag ON can reverse', r3.status < 300 && r3.status > 0, `${r3.status} ${(r3.text || '').slice(0, 90)}`);
   const v3 = await newVoucher();
   const d3 = await adm('DELETE', `/transactions/voucher/${v3}`);
@@ -72,7 +72,7 @@ const mem = () => ({ prefix: 'MR', f_name: 'QATEST', m_name: '', l_name: 'T' + D
   const v5 = await newVoucher();
   const p5 = await http('POST', `/transactions/pass/${v5}`, { token: adminOff.token, body: {} });
   s.check('PA-13', 'After the flag is switched OFF again, the same token is refused at once', off.status < 300 && p5.status === 403, `${off.status} / ${p5.status}`);
-  await adm('POST', `/transactions/reverse/${v4}`, { reversedBy: 'QA' });
+  await adm('POST', `/transactions/reverse/${v4}`, { reason: 'QA reversal test' });
   await adm('DELETE', `/transactions/voucher/${v5}`);
 
   // ---- other endpoints unaffected for a user without the flag

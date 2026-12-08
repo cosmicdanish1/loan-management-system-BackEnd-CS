@@ -93,7 +93,7 @@ require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env'
   const dr = lg.filter(l => l.trans_type === 'DR').reduce((a, l) => a + Number(l.trans_amt), 0);
   const cr = lg.filter(l => l.trans_type === 'CR').reduce((a, l) => a + Number(l.trans_amt), 0);
   s.check('JT-36', 'Pass Transactions posts 2 ledger rows with debit = credit', pass.status > 0 && pass.status < 300 && lg.length === 2 && dr === cr && dr === 100, `${pass.status} rows ${lg.length} dr ${dr} cr ${cr} ${(pass.text || '').slice(0, 100)}`);
-  const rev = await call('POST', '/transactions/reverse/' + good.v, {});
+  const rev = await call('POST', '/transactions/reverse/' + good.v, { reason: 'QA reversal test' });
   const lg2 = (await pg.query('select trans_type, trans_amt from ledger where receipt_vchr_no=$1', [good.v])).rows;
   const net = lg2.reduce((a, l) => a + (l.trans_type === 'CR' ? 1 : -1) * Number(l.trans_amt), 0);
   const st = (await pg.query('select status from vouchers where "voucherNumber"=$1', [good.v])).rows[0];
@@ -108,7 +108,7 @@ require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env'
     const lj = await post(ok({ transferType: 'memberToMember', narration: 'QA JT loan head', rows: [{ mbno: M1, code: 'A1002', debit: 100, credit: 0 }, { mbno: M1, code: H1, debit: 0, credit: 100 }] }));
     const p = await call('POST', '/transactions/pass/' + lj.v, {});
     const b1 = await bal();
-    const rv = await call('POST', '/transactions/reverse/' + lj.v, {});
+    const rv = await call('POST', '/transactions/reverse/' + lj.v, { reason: 'QA reversal test' });
     const b2 = await bal();
     s.check('JT-38', 'loan-head journal: Pass raises regularloan by 100, Reverse restores it', p.status > 0 && p.status < 300 && rv.status > 0 && rv.status < 300 && b1 === b0 + 100 && b2 === b0, `before ${b0} passed ${b1} reversed ${b2}; pass ${p.status} reverse ${rv.status}`);
   }
@@ -123,7 +123,7 @@ require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env'
     const p2 = await call('POST', '/transactions/pass/' + refund.v, {});
     const e1 = await ebal();
     const lgr = (await pg.query('select code, mbno, trans_type, trans_amt from ledger where receipt_vchr_no=$1 order by trans_no', [refund.v])).rows;
-    const r2 = await call('POST', '/transactions/reverse/' + refund.v, {});
+    const r2 = await call('POST', '/transactions/reverse/' + refund.v, { reason: 'QA reversal test' });
     const e2 = await ebal();
     s.check('JT-40', 'refund: staged loan row is ALN with the member, cash row has none; Pass posts DR A1047 / CR A1001 and moves the emergency-loan balance by 5000; Reverse restores it',
       rl[0].acc_type === 'ALN' && Number(rl[0].mbno) === M2 && rl[1].mbno === null && p2.status > 0 && p2.status < 300 && lgr.length === 2 && e1 === e0 + 5000 && r2.status > 0 && r2.status < 300 && e2 === e0,
@@ -144,7 +144,7 @@ require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env'
   const pst = await call('POST', '/transactions/pass/' + stl.v, {});
   const s1 = await snap();
   const types = (await pg.query('select code, acc_type, mbno, modeofpay from ledger where receipt_vchr_no=$1 order by trans_no', [stl.v])).rows;
-  const rst = await call('POST', '/transactions/reverse/' + stl.v, {});
+  const rst = await call('POST', '/transactions/reverse/' + stl.v, { reason: 'QA reversal test' });
   const s2 = await snap();
   const near = (a, b) => Math.abs(a - b) < 0.005;
   s.check('JT-41', 'settlement posts SHR / ALN / CD ledger rows (mode J) and moves shares -1000, emergency loan -700, CD +300',
@@ -158,7 +158,7 @@ require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env'
   const hh = await post(ok({ narration: 'QA JT legacy head transfer', rows: [{ code: H1, debit: 100, credit: 0 }, { code: H2, debit: 100 === 0 ? 0 : 0, credit: 100 }] }));
   const phh = await call('POST', '/transactions/pass/' + hh.v, {});
   const hrows = (await pg.query('select mbno, acc_no, modeofpay, vchr_type from ledger where receipt_vchr_no=$1', [hh.v])).rows;
-  await call('POST', '/transactions/reverse/' + hh.v, {});
+  await call('POST', '/transactions/reverse/' + hh.v, { reason: 'QA reversal test' });
   s.check('JT-44', 'head-to-head posts member 0, acc_no 0, mode J (not cash)',
     phh.status > 0 && phh.status < 300 && hrows.length === 2 && hrows.every(r => Number(r.mbno) === 0 && r.mbno !== null && Number(r.acc_no) === 0 && r.modeofpay === 'J'), JSON.stringify(hrows));
 

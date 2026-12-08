@@ -353,7 +353,7 @@ async function main() {
 
     // ---------------- reverse ----------------
     console.log('\n=== I. reverse from the History window');
-    const rev = await http('POST', `/transactions/reverse/${VNO3}`, { reversedBy: 'live-approver' });
+    const rev = await http('POST', `/transactions/reverse/${VNO3}`, { reason: 'live test reversal' });
     check('reverse succeeds', rev.status === 200 || rev.status === 201, `${rev.status} ${rev.body?.message}`);
     const hist2 = await http('GET', `/loans/reagreement/history/${MB}/${OLD}?loantype=RLN`);
     const p2 = hist2.data.reagreements.find((r: any) => r.id === RID2);

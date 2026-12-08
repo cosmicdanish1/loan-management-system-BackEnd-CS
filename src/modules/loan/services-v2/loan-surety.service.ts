@@ -179,7 +179,8 @@ export class LoanSuretyService {
             const result = await this.dataSource.query(query, [caseNo]);
 
             if (result.length === 0) {
-                return null;
+                // ES-778: an unknown case is a 404, not 200 with null
+                throw new NotFoundException(`Loan case ${caseNo} not found`);
             }
 
             const loan = result[0];
@@ -192,7 +193,7 @@ export class LoanSuretyService {
                 surety2Name: loan.surety2_name || ''
             };
         } catch (error) {
-            console.error('[LoanSurety] Error getting loan sureties:', error);
+            if (!(error instanceof HttpException)) console.error('[LoanSurety] Error getting loan sureties:', error);
             throw error;
         }
     }

@@ -38,7 +38,7 @@ const fs = require('fs'), path = require('path');
     ['business-rules-write', 'POST', '/utilities/business-rules', rules0],
     ['role-rights', 'GET', '/admin/roles', undefined],
     ['pass-voucher', 'POST', '/transactions/pass/NOPE-VCH', {}],
-    ['reverse-voucher', 'POST', '/transactions/reverse/NOPE-VCH', {}],
+    ['reverse-voucher', 'POST', '/transactions/reverse/NOPE-VCH', { reason: 'QA reversal test' }],
     ['early-closure', 'POST', '/loans/early-closure/execute/99999999', { mbno: '1' }],
   ];
   const adminSt = {};

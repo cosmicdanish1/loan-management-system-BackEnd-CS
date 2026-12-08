@@ -116,7 +116,11 @@ async function bootstrap() {
   app.useGlobalInterceptors(app.get(HttpAccessLogInterceptor), new TransformInterceptor());
 
   // Log every DB query's full result (db-queries file + service_log), not just the SQL text.
-  await patchQueryResultLogging(app.get(DataSource), app.get(ServiceLogService));
+  // IMPORTANT: gate this behind DB_LOGGING. When off, do NOT patch — otherwise every query
+  // (and its full result set) is inserted into service_log, which ballooned to 20GB+.
+  if (String(configService.get('DB_LOGGING', 'false')).toLowerCase() === 'true') {
+    await patchQueryResultLogging(app.get(DataSource), app.get(ServiceLogService));
+  }
 
   // Swagger documentation
   const config = new DocumentBuilder()
