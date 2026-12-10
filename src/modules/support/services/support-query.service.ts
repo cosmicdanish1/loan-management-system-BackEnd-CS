@@ -1,10 +1,11 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, LessThan, Repository } from 'typeorm';
+import { In, LessThan, MoreThan, Repository } from 'typeorm';
+import { CreateGuestSupportQueryDto } from '../dto/create-guest-support-query.dto';
 import { SupportQuery, SupportStatus } from '../entities/support-query.entity';
 import { SupportQueryStatusHistory } from '../entities/support-query-status-history.entity';
 import { CreateSupportQueryDto } from '../dto/create-support-query.dto';
-import { JiraClientService } from './jira-client.service';
+import { JiraClientService, queryLabel, toJiraLabel } from './jira-client.service';
 import { TelegramClientService } from '../../alerts/telegram-client.service';
 import { AlertSettingsService, JIRA_CREATE } from '../../alerts/alert-settings.service';
 import { AlertService, esc } from '../../alerts/alert.service';
@@ -17,6 +18,20 @@ const TYPE_LABEL: Record<string, string> = {
     DB_UPDATE: 'Database update request',
     FEATURE_REQUEST: 'Feature request',
     OTHER: 'Other',
+};
+
+export const SUPPORT_STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
+
+/** Most guest (before-login) requests accepted in one hour, whoever sends them. */
+export const GUEST_HOURLY_CAP = 40;
+
+const GUEST_SITUATION_LABEL: Record<string, string> = {
+    CANNOT_LOGIN: 'cannot sign in',
+    FORGOT_PASSWORD: 'forgot password',
+    LICENSE: 'license problem',
+    SERVER_UNREACHABLE: 'server not reachable',
+    APP_WILL_NOT_OPEN: 'app will not open',
+    OTHER: 'other',
 };
 
 const MAX_ATTEMPTS = 5;
@@ -110,12 +125,70 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
         return saved;
     }
 
+    /**
+     * A query from someone who cannot sign in (login page, locked license). Nothing is trusted: the person's name and
+     * contact go into the text, the role is fixed to GUEST, and the same clientRef never makes a second ticket.
+     * A server-wide cap stops a flood from one script that rotates addresses.
+     */
+    async createGuest(dto: CreateGuestSupportQueryDto, ip: string): Promise<{ query: SupportQuery; duplicate: boolean }> {
+        const ref = `guest:${dto.clientRef}`;
+        const existing = await this.repo.findOne({ where: { route: ref } });
+        if (existing) return { query: existing, duplicate: true };
+
+        const recent = await this.repo.count({ where: { reporterRole: 'GUEST', createdAt: MoreThan(new Date(Date.now() - 60 * 60 * 1000)) } });
+        if (recent >= GUEST_HOURLY_CAP) {
+            throw new HttpException('Too many support requests were received just now. Please call the support team.', HttpStatus.TOO_MANY_REQUESTS);
+        }
+
+        const name = dto.reporterName.trim();
+        const type = dto.situation === 'FORGOT_PASSWORD' || dto.situation === 'CANNOT_LOGIN' ? 'QUESTION' : 'BUG';
+        const description = [
+            `RAISED BEFORE LOGIN (${GUEST_SITUATION_LABEL[dto.situation]})`,
+            `Name: ${name}`,
+            `Contact: ${dto.contact.trim()}`,
+            dto.society?.trim() ? `Society / branch: ${dto.society.trim()}` : '',
+            dto.raisedAt ? `Pressed Submit on the PC at: ${dto.raisedAt}` : '',
+            ip ? `From address: ${ip}` : '',
+            '',
+            dto.description.trim(),
+        ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n').slice(0, 5000);
+
+        const saved = await this.repo.save(
+            this.repo.create({
+                subject: dto.subject.trim(),
+                description,
+                module: null,
+                queryType: type,
+                priority: dto.priority || 'MEDIUM',
+                reporterUserId: null,
+                reporterUsername: `Guest: ${name}`.slice(0, 100),
+                reporterRole: 'GUEST',
+                route: ref,
+                appVersion: dto.appVersion || null,
+                clientInfo: dto.clientInfo || null,
+                screenshotPath: null,
+            }),
+        );
+        await this.history?.save(this.history.create({ queryId: saved.id, status: saved.status || 'OPEN', jiraStatusName: null, source: 'CREATED', changedAt: saved.createdAt }));
+        void this.deliver(saved.id);
+        return { query: saved, duplicate: false };
+    }
+
     listMine(username: string) {
         return this.repo.find({ where: { reporterUsername: username }, order: { createdAt: 'DESC' }, take: 100 });
     }
 
-    listAll(status?: string) {
-        return this.repo.find({ where: status ? { status: status as any } : {}, order: { createdAt: 'DESC' }, take: 500 });
+    /** ES-994: an unknown status is refused (it used to answer an empty 200), and the list can be paged. */
+    listAll(status?: string, limit = 500, offset = 0) {
+        let where: any = {};
+        if (status !== undefined && status !== '') {
+            const s = String(status).toUpperCase();
+            if (!SUPPORT_STATUSES.includes(s)) throw new BadRequestException(`status must be one of ${SUPPORT_STATUSES.join(', ')}`);
+            where = { status: s };
+        }
+        if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new BadRequestException('limit must be a whole number from 1 to 500');
+        if (!Number.isInteger(offset) || offset < 0) throw new BadRequestException('offset must be 0 or more');
+        return this.repo.find({ where, order: { createdAt: 'DESC', id: 'DESC' }, take: limit, skip: offset });
     }
 
     async getOne(id: number, reporter: Reporter): Promise<SupportQuery> {
@@ -211,16 +284,18 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
                     try {
                         // Create the issue once; keep the key if a later step (attachment) fails.
                         if (!q.jiraKey) {
-                            q.jiraKey = await this.jira.createIssue({
+                            // ES-994: a create whose answer was lost may still have made the ticket: look for it before creating again.
+                            q.jiraKey = (await this.jira.findIssueByQueryLabel(q.id)) ?? (await this.jira.createIssue({
                                 summary: `[Query #${q.id}] [${TYPE_LABEL[q.queryType] || 'Other'}] ${q.subject}`,
                                 description: this.jiraBody(q),
                                 priority: q.priority,
-                                labels: ['support-query', `type-${q.queryType.toLowerCase().replace(/_/g, '-')}`, ...(q.module ? [q.module.replace(/\s+/g, '-')] : [])],
-                            });
+                                labels: ['support-query', queryLabel(q.id), `type-${q.queryType.toLowerCase().replace(/_/g, '-')}`, ...(q.module && toJiraLabel(q.module) ? [toJiraLabel(q.module)] : [])],
+                            }));
                             await this.repo.update(id, { jiraKey: q.jiraKey });
                         }
-                        if (q.screenshotPath) await this.jira.attachFile(q.jiraKey, q.screenshotPath).catch((e) =>
-                            this.logger.warn(`Screenshot attach failed for #${id}: ${e.message}`));
+                        // ES-994: a failed screenshot upload keeps the ticket FAILED (key is saved, so the retry only re-attaches);
+                        // it used to be logged and the ticket was marked SENT with the screenshot lost.
+                        if (q.screenshotPath) await this.jira.attachFile(q.jiraKey, q.screenshotPath);
                         await this.repo.update(id, { jiraStatus: 'SENT', jiraError: null });
                     } catch (e: any) {
                         await this.repo.update(id, { jiraStatus: 'FAILED', jiraAttempts: q.jiraAttempts + 1, jiraError: String(e.message).slice(0, 1000) });

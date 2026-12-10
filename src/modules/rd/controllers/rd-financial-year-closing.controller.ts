@@ -1,8 +1,8 @@
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards, ParseIntPipe } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
-import { RdFinancialYearClosingService, AuthorityOverride } from '../services/rd-financial-year-closing.service';
+import { RdFinancialYearClosingService, AuthorityOverride, ClosingFilter } from '../services/rd-financial-year-closing.service';
 
 interface CloseMemberBody {
     closedBy: string;
@@ -40,12 +40,22 @@ export class RdFinancialYearClosingController {
         @Param('yearcode', ParseIntPipe) yearcode: number,
         @Query('limit') limit?: string,
         @Query('offset') offset?: string,
+        @Query('filter') filter?: string,
     ) {
+        const f = (filter ?? 'all').toLowerCase();
+        if (!['all', 'needs', 'decided', 'regular'].includes(f)) throw new BadRequestException('filter must be all, needs, decided or regular');
         return this.service.previewFinancialYearClosing(
             yearcode,
             limit ? Number(limit) : 200,
             offset ? Number(offset) : 0,
+            f as ClosingFilter,
         );
+    }
+
+    @Get(':yearcode/summary')
+    @ApiOperation({ summary: 'Counts of the whole year for the review screen: regular, need a decision, decided' })
+    async summary(@Param('yearcode', ParseIntPipe) yearcode: number) {
+        return this.service.closingSummary(yearcode);
     }
 
     @Get(':mbno/:yearcode/preview')

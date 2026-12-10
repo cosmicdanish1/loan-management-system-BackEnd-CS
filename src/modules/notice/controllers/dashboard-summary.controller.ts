@@ -1,6 +1,16 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { DashboardSummaryService } from '../services/dashboard-summary.service';
+
+/** ES-798: `days` must be a whole number from 1 to 31; anything else is refused instead of being quietly changed. */
+export function parseTrendDays(raw?: string): number {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return 7;
+    const text = String(raw).trim();
+    if (!/^\d+$/.test(text)) throw new BadRequestException('days must be a whole number from 1 to 31');
+    const n = Number(text);
+    if (n < 1 || n > 31) throw new BadRequestException('days must be a whole number from 1 to 31');
+    return n;
+}
 
 @ApiTags('Dashboard Summary')
 @Controller('dashboard-summary')
@@ -16,6 +26,6 @@ export class DashboardSummaryController {
     @ApiOperation({ summary: 'Cash-In-Hand opening / receipts / payments / closing per day for the last N days (default 7), in one query' })
     @Get('cash-trend')
     async getCashTrend(@Query('days') days?: string) {
-        return this.summary.getCashTrend(days ? Number(days) : 7);
+        return this.summary.getCashTrend(parseTrendDays(days));
     }
 }

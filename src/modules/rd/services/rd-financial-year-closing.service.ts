@@ -57,6 +57,18 @@ export interface MemberYearClosingPreview {
     decision: RdDecisionInfo;
 }
 
+export type ClosingFilter = 'all' | 'needs' | 'decided' | 'regular';
+
+/** The three review groups of the closing window, defined once so the list filter and the counts always agree. */
+export function closingFilterMatches(filter: ClosingFilter, m: Pick<MemberYearClosingPreview, 'decision'>): boolean {
+    switch (filter) {
+        case 'needs': return !!m.decision?.needsDecision;
+        case 'decided': return m.decision?.source === 'SAVED';
+        case 'regular': return m.decision?.source === 'AUTO';
+        default: return true;
+    }
+}
+
 /**
  * Financial-year closing — the orchestrator that runs the Step 7 pattern
  * engine and both Step 8 interest calculators for one member+year, then
@@ -185,15 +197,45 @@ export class RdFinancialYearClosingService {
         return { cleared: n > 0 };
     }
 
+    /** Every member's preview, a few at a time so the database is not asked for hundreds of things at once. */
+    private async previewEveryMember(yearcode: number): Promise<MemberYearClosingPreview[]> {
+        const allMbnos = await this.listMembersWithActivity(yearcode);
+        const out: MemberYearClosingPreview[] = [];
+        for (let i = 0; i < allMbnos.length; i += 20) {
+            out.push(...await Promise.all(allMbnos.slice(i, i + 20).map((mbno) => this.previewMemberClosing(mbno, yearcode))));
+        }
+        return out;
+    }
+
+    /**
+     * ES-1008: `filter` ('needs' | 'decided' | 'regular') is applied to the WHOLE year before the page is cut, so a filter
+     * no longer looks only at the 100 members on the current page.
+     */
     async previewFinancialYearClosing(
         yearcode: number,
         limit = 200,
         offset = 0,
+        filter: ClosingFilter = 'all',
     ): Promise<{ total: number; members: MemberYearClosingPreview[] }> {
+        if (filter !== 'all') {
+            const rows = (await this.previewEveryMember(yearcode)).filter((m) => closingFilterMatches(filter, m));
+            return { total: rows.length, members: rows.slice(offset, offset + limit) };
+        }
         const allMbnos = await this.listMembersWithActivity(yearcode);
         const page = allMbnos.slice(offset, offset + limit);
         const members = await Promise.all(page.map((mbno) => this.previewMemberClosing(mbno, yearcode)));
         return { total: allMbnos.length, members };
+    }
+
+    /** ES-1008: the counts of the whole year (regular / need a decision / decided), not of one page. */
+    async closingSummary(yearcode: number): Promise<{ total: number; regular: number; needs: number; decided: number }> {
+        const rows = await this.previewEveryMember(yearcode);
+        return {
+            total: rows.length,
+            regular: rows.filter((m) => closingFilterMatches('regular', m)).length,
+            needs: rows.filter((m) => closingFilterMatches('needs', m)).length,
+            decided: rows.filter((m) => closingFilterMatches('decided', m)).length,
+        };
     }
 
     /** Closes one member's financial year: computes both independent

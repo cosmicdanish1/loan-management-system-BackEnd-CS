@@ -85,7 +85,10 @@ export class GroupInsuranceService {
   // ── the calculation (single source for preview and post) ────────────────────
   private validate(o: RunOptions) {
     if (!Number.isInteger(o.yearcode)) throw new BadRequestException('Choose a financial year');
-    if (!(Number(o.lumpSum) > 0) || Number(o.lumpSum) > 1e9) throw new BadRequestException('Enter the lump sum insurance amount for the year');
+    // ES-1008: 0.01 used to pass. The lump sum is a real yearly premium: at least 1 rupee, at most 2 decimals.
+    const lump = Number(o.lumpSum);
+    if (!(lump >= 1) || lump > 1e9) throw new BadRequestException('Enter the lump sum insurance amount for the year (at least 1 rupee)');
+    if (Math.abs(lump * 100 - Math.round(lump * 100)) > 1e-6) throw new BadRequestException('The lump sum can have at most 2 decimal places');
   }
 
   /** CTE that yields one row per member who will be charged. Params: $1 fyStart, $2 fyEnd, $3 lumpSum, $4 postingDate. Retired members are never charged. */

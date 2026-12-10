@@ -424,15 +424,15 @@ export class NotificationService {
 
     // ── Queries ──────────────────────────────────────────────
 
-    async getHistory(limit = 200) {
+    async getHistory(limit = 200, offset = 0) {
         try {
             const rows = await this.dataSource.query(`
                 SELECT id, mbno::text as "memberNo", channel, type, message, recipient, status,
                        "errorMessage", "sentAt", metadata, "createdAt", "updatedAt"
                 FROM notification_logs
-                ORDER BY "createdAt" DESC
-                LIMIT $1
-            `, [limit]);
+                ORDER BY "createdAt" DESC, id DESC
+                LIMIT $1 OFFSET $2
+            `, [limit, offset]);
             return rows;
         } catch (e) {
             this.logger.error('getHistory failed:', e);

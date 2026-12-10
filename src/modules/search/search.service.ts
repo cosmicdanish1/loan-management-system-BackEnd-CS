@@ -55,7 +55,8 @@ export class SearchService {
       console.log(`🔍 [SEARCH] Limit: ${limit}`);
       
       const results: SearchResult[] = [];
-      const searchTerm = `%${query.toLowerCase()}%`;
+      // ES-1010: % _ and \ typed by the user are escaped so they mean themselves and are not LIKE wildcards
+      const searchTerm = `%${query.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`;
       console.log(`🔍 [SEARCH] Search term: ${searchTerm}`);
 
       if (type === 'all' || type === 'member') {
@@ -502,7 +503,8 @@ export class SearchService {
         return [];
       }
 
-      const searchTerm = `%${query.toLowerCase()}%`;
+      // ES-1010: % _ and \ typed by the user are escaped so they mean themselves and are not LIKE wildcards
+      const searchTerm = `%${query.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`;
       console.log(`🔍 [SUGGESTIONS] Search term: ${searchTerm}`);
       
       // Get member name and member number suggestions (fixed PostgreSQL DISTINCT issue)

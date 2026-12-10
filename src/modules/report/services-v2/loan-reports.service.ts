@@ -635,8 +635,9 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Get surety register
    */
-  async getSuretyRegister(dto: { memberFrom?: string; memberTo?: string; memberNo?: string; loanType?: string; limit?: number; offset?: number }) {
+  async getSuretyRegister(dto: { memberFrom?: string; memberTo?: string; memberNo?: string; loanType?: string; limit?: number; offset?: number; includeClosed?: boolean | string }) {
     const { limit, offset, memberFrom, memberTo, memberNo, loanType } = dto;
+    const includeClosed = dto.includeClosed === true || String(dto.includeClosed).toLowerCase() === 'true';
     const MAX_MEMBERS = 1000; // the legacy window: "Select Upto 1000 Members"
 
     const baseQuery = `
@@ -649,7 +650,10 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
     `;
 
     const params: any[] = [];
-    let whereClause = '';
+    // ES-1009: a loan that is already closed (balance paid to zero) no longer has a live surety, so it is left out
+    // unless the caller asks for it. A loan with no loan_master row yet (sanctioned, not paid out) stays listed
+    // and is marked "Not disbursed".
+    let whereClause = includeClosed ? '' : ' AND (lm.loancaseno IS NULL OR COALESCE(lm.balance, 0) > 0)';
 
     // Handle member range filter
     if (memberFrom && memberTo) {
@@ -691,7 +695,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
         ${fullName('s1')} as surety_name,
         lp.g2mbno as surety2_mbno,
         ${fullName('s2')} as surety2_name,
-        CAST(COALESCE(lm.balance, 0) AS numeric) as outstanding_balance
+        CAST(COALESCE(lm.balance, 0) AS numeric) as outstanding_balance,
+        CASE WHEN lm.loancaseno IS NULL THEN 'Not disbursed' WHEN COALESCE(lm.balance, 0) > 0 THEN 'Running' ELSE 'Closed' END as loan_status
       ${baseQuery} ${whereClause}
       ORDER BY lp.mbno, lp.loancaseno DESC
     `;
@@ -723,7 +728,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       suretyName: has(r.surety_mbno) ? (r.surety_name || '') : '',
       surety2Mbno: has(r.surety2_mbno) ? String(r.surety2_mbno) : '',
       surety2Name: has(r.surety2_mbno) ? (r.surety2_name || '') : '',
-      outstandingBalance: parseFloat(r.outstanding_balance) || 0
+      outstandingBalance: parseFloat(r.outstanding_balance) || 0,
+      loanStatus: r.loan_status,
     }));
   }
 

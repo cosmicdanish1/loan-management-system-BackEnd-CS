@@ -29,7 +29,7 @@ describe('search/SearchService.globalSearch', () => {
   });
   it('the search text is passed as a bound parameter, lower-cased, never put in the SQL', async () => {
     const { svc, ds } = mk(); await svc.globalSearch("X'; DROP TABLE member_master;--", 'member');
-    expect(ds.query.mock.calls[0][0]).not.toContain('DROP TABLE'); expect(ds.query.mock.calls[0][1][0]).toBe("%x'; drop table member_master;--%");
+    expect(ds.query.mock.calls[0][0]).not.toContain('DROP TABLE'); expect(ds.query.mock.calls[0][1][0]).toBe("%x'; drop table member\\_master;--%");
   });
   it('the limit is a bound parameter and the merged result is cut to the limit', async () => {
     const { svc, ds } = mk(() => [member({ mbno: 1 }), member({ mbno: 2 }), member({ mbno: 3 })]);

@@ -11,6 +11,7 @@ import { Roles } from '../../auth/decorators/roles.decorator';
 import { UserRole } from '../../auth/entities/user.entity';
 import { SupportQueryService, Reporter } from '../services/support-query.service';
 import { CreateSupportQueryDto } from '../dto/create-support-query.dto';
+import { RemoveUploadOnErrorInterceptor, assertUploadIsImage } from '../upload-cleanup';
 
 const screenshotUpload = {
     storage: diskStorage({
@@ -51,8 +52,10 @@ export class SupportQueryController {
 
     @ApiOperation({ summary: 'Raise a query (optional screenshot); saved, then sent to Jira + Telegram' })
     @Post()
-    @UseInterceptors(FileInterceptor('screenshot', screenshotUpload))
+    // ES-994: RemoveUploadOnErrorInterceptor must come after FileInterceptor so a refused request deletes its saved file
+    @UseInterceptors(FileInterceptor('screenshot', screenshotUpload), RemoveUploadOnErrorInterceptor)
     async create(@Body() dto: CreateSupportQueryDto, @UploadedFile() file: Express.Multer.File, @Req() req: any) {
+        await assertUploadIsImage(file?.path);
         const q = await this.service.create(dto, reporterOf(req), file?.path);
         return { id: q.id, ticketNo: `SQ-${String(q.id).padStart(5, '0')}`, status: q.status, createdAt: q.createdAt };
     }
@@ -64,8 +67,13 @@ export class SupportQueryController {
 
     @Get('admin/all')
     @Roles(UserRole.ADMIN)
-    all(@Query('status') status?: string) {
-        return this.service.listAll(status);
+    all(@Query('status') status?: string, @Query('limit') limit?: string, @Query('offset') offset?: string) {
+        const num = (v: string | undefined, fallback: number, name: string) => {
+            if (v === undefined || v === '') return fallback;
+            if (!/^-?\d+$/.test(v)) throw new BadRequestException(`${name} must be a whole number`);
+            return Number(v);
+        };
+        return this.service.listAll(status, num(limit, 500, 'limit'), num(offset, 0, 'offset'));
     }
 
     @Get(':id/history')

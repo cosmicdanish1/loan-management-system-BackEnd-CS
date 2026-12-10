@@ -24,9 +24,10 @@ export class AnalyticsTrackingController {
 
   // Session tracking endpoints
   @Post('session/start')
-  async startSession(@Body() dto: TrackSessionDto) {
+  async startSession(@Body() dto: TrackSessionDto, @Request() req?: any) {
     try {
-      const result = await this.analyticsService.trackSession(dto);
+      // ES-916: identity comes from the signed-in token, not from the body
+      const result = await this.analyticsService.trackSession(dto, req?.user);
       return {
         success: result.success,
         session_id: result.session_id,
@@ -42,12 +43,13 @@ export class AnalyticsTrackingController {
   }
 
   @Post('track/session')
-  async trackSession(@Body() dto: TrackSessionDto) {
-    return this.startSession(dto);
+  async trackSession(@Body() dto: TrackSessionDto, @Request() req?: any) {
+    return this.startSession(dto, req);
   }
 
   @Post('session/end')
-  async endSession(@Body() dto: EndSessionDto) {
+  async endSession(@Body() dto: EndSessionDto, @Request() req?: any) {
+    await this.analyticsService.assertOwnsSession(dto.session_id, req?.user?.username);
     try {
       const result = await this.analyticsService.endSession(dto);
       return {
@@ -65,7 +67,8 @@ export class AnalyticsTrackingController {
 
   // Page visit tracking endpoints
   @Post('page/visit')
-  async trackPageVisit(@Body() dto: TrackPageVisitDto) {
+  async trackPageVisit(@Body() dto: TrackPageVisitDto, @Request() req?: any) {
+    await this.analyticsService.assertOwnsSession(dto.session_id, req?.user?.username);
     try {
       const result = await this.analyticsService.trackPageVisit(dto);
       return {
@@ -83,7 +86,8 @@ export class AnalyticsTrackingController {
   }
 
   @Post('page/end')
-  async endPageVisit(@Body() dto: EndPageVisitDto) {
+  async endPageVisit(@Body() dto: EndPageVisitDto, @Request() req?: any) {
+    await this.analyticsService.assertOwnsSession(dto.session_id, req?.user?.username);
     try {
       const result = await this.analyticsService.endPageVisit(dto);
       return {
@@ -101,7 +105,8 @@ export class AnalyticsTrackingController {
 
   // Feature usage tracking endpoint
   @Post('feature/usage')
-  async trackFeatureUsage(@Body() dto: TrackFeatureUsageDto) {
+  async trackFeatureUsage(@Body() dto: TrackFeatureUsageDto, @Request() req?: any) {
+    await this.analyticsService.assertOwnsSession(dto.session_id, req?.user?.username);
     try {
       const result = await this.analyticsService.trackFeatureUsage(dto);
       return {
@@ -120,7 +125,8 @@ export class AnalyticsTrackingController {
 
   // Error tracking endpoints
   @Post('error/track')
-  async trackError(@Body() dto: TrackErrorDto) {
+  async trackError(@Body() dto: TrackErrorDto, @Request() req?: any) {
+    await this.analyticsService.assertOwnsSession(dto.session_id, req?.user?.username);
     try {
       const result = await this.analyticsService.trackError(dto);
       return {
@@ -138,8 +144,8 @@ export class AnalyticsTrackingController {
   }
 
   @Post('track/error')
-  async trackErrorAlias(@Body() dto: TrackErrorDto) {
-    return this.trackError(dto);
+  async trackErrorAlias(@Body() dto: TrackErrorDto, @Request() req?: any) {
+    return this.trackError(dto, req);
   }
 
   @adminOnly()

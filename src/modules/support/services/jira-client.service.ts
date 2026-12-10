@@ -35,6 +35,19 @@ export function parseJiraTime(v: unknown): number {
     return Number.isNaN(t) ? 0 : t;
 }
 
+/**
+ * ES-994: Jira rejects labels that hold spaces or odd characters, and one bad label fails the whole create.
+ * Keeps letters, digits and _ . : - ; everything else becomes "-". Returns '' when nothing usable is left.
+ */
+export function toJiraLabel(text: string): string {
+    return String(text || '').trim().replace(/[^A-Za-z0-9_.:-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+}
+
+/** The label that ties a Jira ticket to one support query, so a lost response never makes a second ticket. */
+export function queryLabel(queryId: number): string {
+    return `sq-${queryId}`;
+}
+
 /** The plain text of a Jira rich-text (ADF) body. */
 export function adfToText(node: any): string {
     if (!node) return '';
@@ -130,6 +143,23 @@ export class JiraClientService {
         if (!res.ok) throw new Error(`Jira ${res.status}: ${(await res.text()).slice(0, 500)}`);
         const body: any = await res.json();
         return body.key;
+    }
+
+    /** ES-994: the ticket already created for this query (found by its sq-<id> label), or null. Throws when Jira cannot be asked. */
+    async findIssueByQueryLabel(queryId: number): Promise<string | null> {
+        const res = await fetch(`${this.baseUrl}/rest/api/3/search/jql`, {
+            method: 'POST',
+            headers: { Authorization: this.authHeader, 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+                jql: `project = "${this.projectKey}" AND labels = "${queryLabel(queryId)}" ORDER BY created ASC`,
+                fields: ['summary'],
+                maxResults: 1,
+            }),
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) throw new Error(`Jira ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        const body: any = await res.json();
+        return body.issues?.[0]?.key ? String(body.issues[0].key) : null;
     }
 
     async attachFile(issueKey: string, filePath: string): Promise<void> {

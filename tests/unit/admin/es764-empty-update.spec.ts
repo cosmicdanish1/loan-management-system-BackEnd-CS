@@ -16,7 +16,7 @@ describe('ES-764 empty update is a 400, not a silent success', () => {
     await expect(new CastCategoryService(repo).update(1, { name: 'B' } as any)).resolves.toMatchObject({ name: 'B' });
   });
   it('cast category: delete of an unknown id is 404', async () => {
-    const repo: any = { delete: jest.fn().mockResolvedValue({ affected: 0 }) };
+    const repo: any = { findOne: jest.fn().mockResolvedValue(null), delete: jest.fn().mockResolvedValue({ affected: 0 }) };
     await expect(new CastCategoryService(repo).remove(9)).rejects.toThrow(NotFoundException);
   });
   it('office: {} is 400 before any transaction starts', async () => {

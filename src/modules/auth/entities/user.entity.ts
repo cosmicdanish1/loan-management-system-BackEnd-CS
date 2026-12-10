@@ -71,7 +71,8 @@ export enum UserPermission {
   MANAGE_TWO_FACTOR = 'manage_two_factor',
 }
 
-@Entity('users')
+// ES-899: this used to be @Entity('users'), but no `users` table exists (accounts live in usermaster). It is kept only as the
+// shape of req.user plus the UserRole / UserPermission enums, so it is no longer registered as a database entity.
 export class User {
   @PrimaryColumn()
   id: number;

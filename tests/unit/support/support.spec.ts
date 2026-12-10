@@ -29,6 +29,8 @@ function build(opts: { rows?: any[]; jiraOk?: boolean; jiraConfigured?: boolean;
   };
   const jira: any = {
     isConfigured: () => opts.jiraConfigured ?? true,
+    // ES-994: the service looks for a ticket already made for this query (by its sq-<id> label) before creating one
+    findIssueByQueryLabel: jest.fn(async () => null),
     createIssue: jest.fn(async () => { if (opts.jiraOk === false) throw new Error('Jira 500'); return 'SPT-1'; }),
     attachFile: jest.fn(async () => undefined),
     browseUrl: (k: string) => `https://x/browse/${k}`,
@@ -88,11 +90,13 @@ describe('SupportQueryService', () => {
       await (svc as any).deliver(1);
       expect(jira.createIssue).not.toHaveBeenCalled();
     });
-    it('a screenshot that fails to attach does not fail the query', async () => {
+    // ES-994: this used to be marked SENT with the screenshot lost; it now stays FAILED, with the key kept, so the retry only re-attaches
+    it('a screenshot that fails to attach keeps the query FAILED and retryable, with the ticket key saved', async () => {
       const { svc, jira, store } = build({ rows: [row({ screenshotPath: 'a.png' })] });
       jira.attachFile.mockRejectedValue(new Error('too big'));
       await (svc as any).deliver(1);
-      expect(store.get(1).jiraStatus).toBe('SENT');
+      expect(store.get(1)).toMatchObject({ jiraStatus: 'FAILED', jiraAttempts: 1, jiraKey: 'SPT-1' });
+      expect(store.get(1).jiraError).toContain('too big');
     });
     it('a Jira error is stored and the attempt count goes up', async () => {
       const { svc, store } = build({ jiraOk: false });
@@ -119,7 +123,7 @@ describe('SupportQueryService', () => {
     it('labels carry the type and the module (spaces turned into dashes)', async () => {
       const { svc, jira } = build({ rows: [row({ queryType: 'DATA_CORRECTION', module: 'Loan Repayment' })] });
       await (svc as any).deliver(1);
-      expect(jira.createIssue.mock.calls[0][0].labels).toEqual(['support-query', 'type-data-correction', 'Loan-Repayment']);
+      expect(jira.createIssue.mock.calls[0][0].labels).toEqual(['support-query', 'sq-1', 'type-data-correction', 'Loan-Repayment']);
     });
     it('the same query is never delivered twice at the same time', async () => {
       const { svc, jira } = build();

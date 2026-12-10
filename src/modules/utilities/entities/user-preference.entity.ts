@@ -1,17 +1,14 @@
-import { Entity, PrimaryGeneratedColumn, Column, OneToOne, JoinColumn, CreateDateColumn, UpdateDateColumn } from 'typeorm';
-import { User } from '../../auth/entities/user.entity';
+import { Entity, PrimaryGeneratedColumn, Column, Unique, CreateDateColumn, UpdateDateColumn } from 'typeorm';
 
+// ES-899: one preference row per user (unique key added by migration LockDownKeylessTables).
 @Entity('user_preferences')
+@Unique('UQ_user_preferences_userId', ['userId'])
 export class UserPreference {
     @PrimaryGeneratedColumn()
     id: number;
 
     @Column()
     userId: number;
-
-    @OneToOne(() => User)
-    @JoinColumn({ name: 'userId' })
-    user: User;
 
     @Column({ default: 'light' })
     interfaceMode: 'light' | 'dark' | 'system';

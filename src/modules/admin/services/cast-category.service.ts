@@ -45,6 +45,19 @@ export class CastCategoryService {
     }
 
     async remove(id: number): Promise<void> {
+        const category = await this.castCategoryRepository.findOne({ where: { id } });
+        if (!category) {
+            throw new NotFoundException(`Cast Category with ID ${id} not found`);
+        }
+        // ES-1009: members store the category NAME, so a category that members still use cannot be deleted
+        // (offices, wings and designations already refuse this).
+        const used = await this.castCategoryRepository.manager.query(
+            `SELECT COUNT(*)::int AS n FROM member_master WHERE upper(trim(cast_category)) = upper(trim($1))`,
+            [category.name],
+        );
+        if (Number(used[0]?.n) > 0) {
+            throw new ConflictException(`Cast category "${category.name}" cannot be deleted: ${used[0].n} member(s) use it.`);
+        }
         const result = await this.castCategoryRepository.delete(id);
         if (result.affected === 0) {
             throw new NotFoundException(`Cast Category with ID ${id} not found`);

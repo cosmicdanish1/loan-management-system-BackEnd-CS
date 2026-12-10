@@ -15,11 +15,14 @@ export class NotificationController {
 
     @ApiOperation({ summary: 'List recent notification log entries (default last 100)' })
     @Get('history')
-    async getHistory(@Query('limit') limit?: string) {
+    async getHistory(@Query('limit') limit?: string, @Query('offset') offset?: string) {
         // ES-360: a limit that is not a number used to reach the SQL as NaN; it is now checked and clamped to 1..1000 (default 100)
         const n = limit === undefined || limit === '' ? 100 : Number(limit);
         if (!Number.isInteger(n)) throw new BadRequestException('limit must be a whole number');
-        return this.notificationService.getHistory(Math.min(1000, Math.max(1, n)));
+        // ES-1010: offset lets the Communication Hub reach messages older than the first page
+        const off = offset === undefined || offset === '' ? 0 : Number(offset);
+        if (!Number.isInteger(off) || off < 0) throw new BadRequestException('offset must be a whole number, 0 or more');
+        return this.notificationService.getHistory(Math.min(1000, Math.max(1, n)), off);
     }
 
     @ApiOperation({ summary: 'Notification counts/stats (sent, failed, pending)' })

@@ -7,10 +7,11 @@ import { JiraWatchService } from './services/jira-watch.service';
 import { SupportQueryService } from './services/support-query.service';
 import { JiraClientService } from './services/jira-client.service';
 import { SupportQueryController } from './controllers/support-query.controller';
+import { PublicSupportController } from './controllers/public-support.controller';
 
 @Module({
     imports: [TypeOrmModule.forFeature([SupportQuery, SupportQueryStatusHistory, JiraTicketWatch])],
-    controllers: [SupportQueryController],
+    controllers: [SupportQueryController, PublicSupportController],
     providers: [SupportQueryService, JiraClientService, JiraWatchService],
     exports: [SupportQueryService],
 })

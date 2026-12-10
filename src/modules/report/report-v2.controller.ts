@@ -212,7 +212,7 @@ export class ReportV2Controller {
 
     @Get('surety-register')
     @ApiOperation({ summary: 'Get surety register' })
-    async getSuretyRegister(@Query() dto: { memberFrom?: string; memberTo?: string; memberNo?: string; loanType?: string; limit?: number; offset?: number }) {
+    async getSuretyRegister(@Query() dto: { memberFrom?: string; memberTo?: string; memberNo?: string; loanType?: string; limit?: number; offset?: number; includeClosed?: boolean | string }) {
         return this.loanReports.getSuretyRegister(dto);
     }
 

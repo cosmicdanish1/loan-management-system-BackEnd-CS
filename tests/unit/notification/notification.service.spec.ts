@@ -254,7 +254,7 @@ describe('NotificationService', () => {
     it('history uses a bound limit and returns [] on error', async () => {
       const { svc, ds } = build();
       await svc.getHistory(50);
-      expect(ds.query.mock.calls[0][1]).toEqual([50]);
+      expect(ds.query.mock.calls[0][1]).toEqual([50, 0]);
       ds.query.mockRejectedValue(new Error('x'));
       expect(await svc.getHistory()).toEqual([]);
     });

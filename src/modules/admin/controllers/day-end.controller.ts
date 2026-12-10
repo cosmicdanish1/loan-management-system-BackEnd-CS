@@ -197,6 +197,11 @@ export class DayEndController {
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
   ) {
+    // ES-916: page 0 / negative values used to reach TypeORM as a negative skip and came back as "Database Error";
+    // limit was unbounded. Refuse bad paging with a plain 400 and cap the page size.
+    if (page < 1) throw new BadRequestException('page must be 1 or more');
+    if (limit < 1) throw new BadRequestException('limit must be 1 or more');
+    if (limit > 100) throw new BadRequestException('limit must be 100 or less');
     return this.dayEndService.getDayEndProcesses(page, limit);
   }
 

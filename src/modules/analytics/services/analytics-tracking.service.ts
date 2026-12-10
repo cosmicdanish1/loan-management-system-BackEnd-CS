@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UserSession } from '../entities/user-session.entity';
@@ -61,14 +61,25 @@ export class AnalyticsTrackingService {
   }
 
   // Session tracking
-  async trackSession(dto: TrackSessionDto): Promise<{ success: boolean; session_id?: string }> {
+  /**
+   * ES-916: who the caller is comes from the signed-in token, never from the request body.
+   * `identity` is `req.user`; the body's user_id / username / user_role are ignored when it is given.
+   */
+  async trackSession(
+    dto: TrackSessionDto,
+    identity?: { id?: number; username?: string; role?: string },
+  ): Promise<{ success: boolean; session_id?: string }> {
     try {
       if (!this.shouldTrack('minimal')) {
         return { success: false };
       }
 
+      const trusted = identity
+        ? { user_id: identity.id, username: identity.username, user_role: identity.role as string }
+        : {};
       const session = this.userSessionRepository.create({
         ...dto,
+        ...trusted,
         login_time: new Date(),
         is_active: true,
       });
@@ -80,6 +91,18 @@ export class AnalyticsTrackingService {
     } catch (error) {
       this.logger.error('Failed to track session:', error);
       return { success: false };
+    }
+  }
+
+  /**
+   * ES-916: a session id may only be used by the user who started it. A session that does not exist yet is left alone
+   * (tracking may have been off when it started); a session owned by someone else is refused.
+   */
+  async assertOwnsSession(sessionId: string | undefined, username: string | undefined): Promise<void> {
+    if (!sessionId || !username) return;
+    const session = await this.userSessionRepository.findOne({ where: { session_id: sessionId } });
+    if (session && session.username && session.username !== username) {
+      throw new ForbiddenException('This session belongs to another user');
     }
   }
 

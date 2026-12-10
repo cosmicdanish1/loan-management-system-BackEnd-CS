@@ -350,6 +350,8 @@ export class CashBookReportsService {
             WHERE code = $1 AND trans_date::date < $2::date
         `, [head_code, String(from_date).slice(0, 10)]);
         let runningBalance = parseFloat(obResult[0]?.balance || '0');
+        // ES-1009: the balance the period starts from is sent too, so the window can show where the running balance begins
+        const openingBalance = runningBalance;
 
         // For paginated pages, add the balance of rows skipped by offset
         if (offset && offset > 0) {
@@ -403,6 +405,7 @@ export class CashBookReportsService {
             headName: headName,
             fromDate: from_date,
             toDate: to_date,
+            openingBalance,
             transactions: ledgerData
         };
     }
