@@ -2,7 +2,9 @@ import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AppService } from './app.service';
 import { Public } from './modules/auth/decorators';
+import { SkipLicenseCheck } from './modules/license/license.guard';
 
+@SkipLicenseCheck() // health check must answer even when the license is locked
 @ApiTags('Application')
 @Controller()
 export class AppController {

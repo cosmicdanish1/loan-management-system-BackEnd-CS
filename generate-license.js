@@ -29,7 +29,7 @@ const fs     = require('fs');
 })();
 
 const keyLib = require('./license-key-lib');
-const GRACE_DAYS      = 30;
+const DEFAULT_GRACE_DAYS = 30;
 
 // ── Stdin line queue ──────────────────────────────────────────────────────────
 // Buffers incoming lines so sequential prompt() calls never miss a line,
@@ -113,15 +113,16 @@ function readPassword(label) {
 
 // ── Key generation ────────────────────────────────────────────────────────────
 
-function addMonths(date, months) {
+/** Adds a duration in days / weeks / months / years (calendar-aware for months and years). */
+function addDuration(date, amount, unit) {
   const d = new Date(date);
-  d.setMonth(d.getMonth() + months);
+  if (unit === 'd') d.setDate(d.getDate() + amount);
+  else if (unit === 'w') d.setDate(d.getDate() + amount * 7);
+  else if (unit === 'm') d.setMonth(d.getMonth() + amount);
+  else if (unit === 'y') d.setFullYear(d.getFullYear() + amount);
   return d;
 }
-
-function generateKey(privateKey, customerCode, expiryDate) {
-  return keyLib.signKeyV2(privateKey, customerCode, expiryDate);
-}
+const UNIT_NAMES = { d: 'day', w: 'week', m: 'month', y: 'year' };
 
 // ── Display ───────────────────────────────────────────────────────────────────
 function printBox(lines) {
@@ -157,26 +158,49 @@ async function main() {
   }
   console.log('   ✓ Private key loaded.\n');
 
-  // 3. Duration in months
-  const monthsRaw = await readLine('3. License duration (months, e.g. 1 / 3 / 6 / 12): ');
-  const months    = parseInt(monthsRaw, 10);
-  if (isNaN(months) || months <= 0) {
-    console.error('Duration must be a positive whole number of months.');
+  // 3. Duration: a number and a unit (7 d, 2 w, 10 m, 5 y)
+  const durRaw = await readLine('3. License duration (number + d/w/m/y, e.g. 7d / 2w / 10m / 1y / 5y): ');
+  const dm = durRaw.trim().toLowerCase().match(/^(\d+)\s*([dwmy])$/);
+  if (!dm || parseInt(dm[1], 10) <= 0) {
+    console.error('Duration must be a positive whole number followed by d, w, m or y, for example 10m.');
     process.exit(1);
   }
+  const amount = parseInt(dm[1], 10);
+  const unit   = dm[2];
 
   // 4. Company name
   const companyName = await readLine('4. Company name: ');
   if (!companyName) { console.error('Company name is required.'); process.exit(1); }
+
+  // 5. License type
+  const typeRaw  = (await readLine('5. License type (T=Trial, S=Standard, A=Annual, M=Multi-year, C=Custom) [S]: ')).toUpperCase() || 'S';
+  const typeCode = typeRaw.charAt(0);
+  if (!keyLib.LICENSE_TYPES[typeCode]) { console.error('Unknown license type.'); process.exit(1); }
+
+  // 6. Grace days after expiry
+  const graceRaw  = await readLine(`6. Grace days after expiry [${DEFAULT_GRACE_DAYS}]: `);
+  const graceDays = graceRaw === '' ? DEFAULT_GRACE_DAYS : parseInt(graceRaw, 10);
+  if (isNaN(graceDays) || graceDays < 0 || graceDays > 1295) { console.error('Grace days must be 0 to 1295.'); process.exit(1); }
+
+  // 7. Server ID shown on the customer's activation screen (blank = key works on any server)
+  const serverRaw = await readLine('7. Server ID from the activation screen (XXXXX-XXXXX, blank = not bound to a server): ');
+  let serverId = null;
+  if (serverRaw) {
+    serverId = keyLib.normalizeServerId(serverRaw);
+    if (!serverId) { console.error('Server ID must be 10 letters/digits like ABCDE-FGHIJ.'); process.exit(1); }
+  }
 
   process.stdin.destroy();
 
   // ── Compute key ──────────────────────────────────────────────────────────
   const customerCode = companyName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4).padEnd(4, '0');
   const now          = new Date();
-  const expiryDate   = addMonths(now, months);
-  const graceEnds    = new Date(expiryDate.getTime() + GRACE_DAYS * 24 * 60 * 60 * 1000);
-  const licenseKey   = generateKey(privateKey, customerCode, expiryDate);
+  const expiryDate   = addDuration(now, amount, unit);
+  const graceEnds    = new Date(expiryDate.getTime() + graceDays * 24 * 60 * 60 * 1000);
+  const durationText = `${amount} ${UNIT_NAMES[unit]}${amount === 1 ? '' : 's'}`;
+  // duration_months is informational (whole months, rounded); the key itself holds the exact expiry date
+  const months = Math.max(0, Math.round((expiryDate.getTime() - now.getTime()) / (30.44 * 86400000)));
+  const licenseKey   = keyLib.signKeyV3(privateKey, { customerCode, expiryDate, issuedDate: now, graceDays, typeCode, serverId });
 
   // ── Save to DB ───────────────────────────────────────────────────────────
   process.stdout.write('Saving to database... ');
@@ -192,13 +216,17 @@ async function main() {
 
   try {
     await client.connect();
-    // signed keys are about 120 characters; the column used to hold 50
+    // signed keys are about 120-150 characters; the column used to hold 50
     await client.query('ALTER TABLE license_keys ALTER COLUMN "key" TYPE VARCHAR(200)');
+    await client.query(`ALTER TABLE license_keys
+      ADD COLUMN IF NOT EXISTS license_type VARCHAR(1), ADD COLUMN IF NOT EXISTS grace_days INTEGER,
+      ADD COLUMN IF NOT EXISTS server_id VARCHAR(10), ADD COLUMN IF NOT EXISTS issued_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP`);
     await client.query(
       `INSERT INTO license_keys
          (key, customer_name, company_name, generated_by, duration_months,
-          status, expires_at, grace_ends_at, notes, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,'generated',$6,$7,$8,NOW(),NOW())
+          status, expires_at, grace_ends_at, notes, license_type, grace_days, server_id, issued_at, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,'generated',$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
        ON CONFLICT (key) DO UPDATE SET
          company_name    = EXCLUDED.company_name,
          generated_by    = EXCLUDED.generated_by,
@@ -213,7 +241,11 @@ async function main() {
         months,
         expiryDate,
         graceEnds,
-        `Generated by ${generatedBy} for ${companyName} | ${months} month(s)`,
+        `Generated by ${generatedBy} for ${companyName} | ${durationText} | ${keyLib.LICENSE_TYPES[typeCode]}`,
+        typeCode,
+        graceDays,
+        serverId,
+        now,
       ]
     );
     console.log('✓ Saved.\n');
@@ -231,9 +263,11 @@ async function main() {
     '',
     `Key:      ${licenseKey}`,
     `Company:  ${companyName}`,
-    `Duration: ${months} month(s)`,
+    `Type:     ${keyLib.LICENSE_TYPES[typeCode]}`,
+    `Duration: ${durationText}`,
+    `Server:   ${serverId ? serverId.slice(0,5)+'-'+serverId.slice(5) : 'not bound (works on any server)'}`,
     `Expires:  ${expiryDate.toISOString().slice(0, 10)}`,
-    `Grace:    ${graceEnds.toISOString().slice(0, 10)}  (+${GRACE_DAYS} days)`,
+    `Grace:    ${graceEnds.toISOString().slice(0, 10)}  (+${graceDays} days)`,
     `By:       ${generatedBy}`,
   ]);
 }

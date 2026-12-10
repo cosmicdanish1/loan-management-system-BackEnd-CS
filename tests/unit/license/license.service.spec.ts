@@ -23,6 +23,8 @@ function load() {
     createQueryBuilder: jest.fn().mockReturnValue(qb), findOne: jest.fn().mockResolvedValue(null),
     create: jest.fn((x) => ({ ...x })), save: jest.fn(async (x) => x), find: jest.fn().mockResolvedValue([]),
   };
+  repo.update = jest.fn().mockResolvedValue({});
+  repo.manager = { transaction: async (fn: any) => fn({ getRepository: () => repo }) }; // activation runs in one transaction (ES-1019)
   return { svc: new LicenseService(repo), repo, qb, LicenseStatus };
 }
 const inDays = (n: number) => new Date(Date.now() + n * DAY);
@@ -68,7 +70,9 @@ describe('license/activate', () => {
     repo.findOne.mockResolvedValue({ key: 'x', status: 'revoked' });
     await svc.activate({ key: makeKey('ACME', inDays(100)), machine_id: 'M1' });
     expect(repo.create).not.toHaveBeenCalled();
-    expect(repo.save.mock.calls[0][0]).toMatchObject({ status: 'active', machine_id: 'M1' });
+    // the PC's machine id is ignored now: licenses bind to the server (ES-1058)
+    expect(repo.save.mock.calls[0][0]).toMatchObject({ status: 'active', grace_days: 30, server_id: null });
+    expect(repo.save.mock.calls[0][0].machine_id).toBeUndefined();
   });
   it('sets the grace period to expiry + 30 days', async () => {
     const { svc } = load();
@@ -138,7 +142,7 @@ describe('license/getStatus', () => {
     qb.getOne.mockResolvedValue({ status: 'active', expires_at: inDays(-5), grace_ends_at: inDays(25), customer_name: 'A', activated_at: new Date() });
     const r = await svc.getStatus();
     expect(r.status).toBe('grace'); expect(r.days_remaining).toBe(0); expect(r.grace_days_remaining).toBeGreaterThan(20);
-    expect(repo.save.mock.calls[0][0].status).toBe('expired');
+    expect(repo.update).toHaveBeenCalledWith(undefined, { status: 'expired' });
   });
   it('expired after the grace period: software locked', async () => {
     const { svc, qb } = load();

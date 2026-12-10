@@ -25,6 +25,8 @@ function load() {
     createQueryBuilder: jest.fn().mockReturnValue(qb), findOne: jest.fn().mockResolvedValue(null),
     create: jest.fn((x) => ({ ...x })), save: jest.fn(async (x) => x), find: jest.fn().mockResolvedValue([]), query: jest.fn().mockResolvedValue([]),
   };
+  repo.update = jest.fn().mockResolvedValue({});
+  repo.manager = { transaction: async (fn: any) => fn({ getRepository: () => repo }) }; // activation runs in one transaction (ES-1019)
   return { svc: new LicenseService(repo), repo };
 }
 const inDays = (n: number) => new Date(Date.now() + n * DAY);

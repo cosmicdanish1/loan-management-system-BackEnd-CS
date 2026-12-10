@@ -14,7 +14,10 @@ import { Public } from '../auth/decorators';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RoleGuard } from '../auth/guards/role.guard';
 import { UserRole } from '../auth/entities/user.entity';
+import { SkipLicenseCheck } from './license.guard';
 
+// Status and activation must work while the license is locked, otherwise a locked server could never be re-activated
+@SkipLicenseCheck()
 @Controller('license')
 export class LicenseController {
   private readonly logger = new Logger(LicenseController.name);
