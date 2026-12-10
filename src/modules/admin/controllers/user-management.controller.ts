@@ -1,3 +1,4 @@
+import { ParseOptionalBoolPipe, IntRangePipe, ParseIdPipe } from '../../../common/pipes/query-parse.pipes';
 import {
   BadRequestException,
   Controller,
@@ -8,6 +9,7 @@ import {
   Body,
   Param,
   Query,
+  Req,
   UseGuards,
   ParseIntPipe,
   DefaultValuePipe,
@@ -34,7 +36,6 @@ import { UserManagementService } from '../services/user-management.service';
 import {
   CreateUserDto,
   UpdateUserDto,
-  ChangePasswordDto,
   AdminChangePasswordDto,
   UserActivityDto,
   UserActivityResponseDto,
@@ -42,6 +43,15 @@ import {
   UpdateUserRoleDto,
 } from '../dto';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
+
+/** ES-942: days is a whole number from 1 to 365; it used to fall back to 30 or 1 silently. */
+const daysOrThrow = (raw?: string): number => {
+  if (raw === undefined || raw === '') return 30;
+  if (!/^\d+$/.test(raw.trim())) throw new BadRequestException('days must be a whole number from 1 to 365');
+  const n = Number(raw);
+  if (n < 1 || n > 365) throw new BadRequestException('days must be a whole number from 1 to 365');
+  return n;
+};
 
 @ApiTags('User Management')
 @ApiBearerAuth()
@@ -52,8 +62,8 @@ export class UserManagementController {
 
   @RequireMenuAction('USER_MANAGEMENT')
   @Post()
-  @Roles(UserRole.ADMIN, UserRole.USER, UserRole.DATA_OPERATOR, 'sample_1' as any)
-  @RequirePermissions(UserPermission.MANAGE_USERS)
+  // ES-787: the Create / Modify Users window right is the gate; a fixed role list used to overrule it (the service still
+  // refuses to hand out the SYSTEM / ADMINISTRATOR levels to anyone but an administrator).
   @ApiOperation({ summary: 'Create a new user' })
   @ApiResponse({
     status: HttpStatus.CREATED,
@@ -72,9 +82,8 @@ export class UserManagementController {
     return created;
   }
 
+  @RequireMenuAction('USER_MANAGEMENT')
   @Get()
-  @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER, UserRole.USER, UserRole.DATA_OPERATOR, 'sample_1' as any)
-  @RequirePermissions(UserPermission.MANAGE_USERS)
   @ApiOperation({ summary: 'Get all users with pagination and filtering' })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page' })
@@ -88,18 +97,17 @@ export class UserManagementController {
   // 5.4 fix: same DefaultValuePipe+ParseIntPipe fix as day-end/processes —
   // plain JS default parameters don't reliably apply to @Query() here.
   async findAllUsers(
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe, new IntRangePipe('page', 1, 1000000)) page: number,
+    @Query('limit', new DefaultValuePipe(10), ParseIntPipe, new IntRangePipe('limit', 1, 100)) limit: number,
     @Query('role') role?: UserRole,
-    @Query('isActive') isActive?: boolean,
+    @Query('isActive', ParseOptionalBoolPipe) isActive?: boolean | string,
     @Query('username') username?: string,
   ) {
-    return this.userManagementService.findAllUsers(page, limit, role, isActive, username);
+    return this.userManagementService.findAllUsers(page, limit, role, isActive as boolean | undefined, username);
   }
 
+  @RequireMenuAction('USER_MANAGEMENT')
   @Get('roles/permissions')
-  @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER, 'sample_1' as any)
-  @RequirePermissions(UserPermission.MANAGE_USERS)
   @ApiOperation({ summary: 'Get role permissions mapping' })
   @ApiResponse({
     status: HttpStatus.OK,
@@ -122,29 +130,26 @@ export class UserManagementController {
   })
   // 5.4 fix: same DefaultValuePipe+ParseIntPipe fix as day-end/processes.
   async getAllUserActivities(
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe, new IntRangePipe('page', 1, 1000000)) page: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe, new IntRangePipe('limit', 1, 100)) limit: number,
   ) {
     return this.userManagementService.getAllUserActivities(page, limit);
   }
 
+  @RequireMenuAction('USER_MANAGEMENT')
   @Get(':id/menu-rights')
-  @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER)
-  @RequirePermissions(UserPermission.MANAGE_USERS)
   @ApiOperation({ summary: "One user's window rights: granted, level defaults and every window (ES-645)" })
   @ApiParam({ name: 'id', type: Number, description: 'User ID' })
-  async getUserMenuRights(@Param('id', ParseIntPipe) id: number) {
+  async getUserMenuRights(@Param('id', ParseIdPipe) id: number) {
     return this.userManagementService.getUserMenuRights(id);
   }
 
   @RequireMenuAction('USER_MANAGEMENT')
   @Put(':id/menu-rights')
-  @Roles(UserRole.ADMIN)
-  @RequirePermissions(UserPermission.MANAGE_USERS)
   @ApiOperation({ summary: "Set one user's own window rights (ES-645)" })
   @ApiParam({ name: 'id', type: Number, description: 'User ID' })
   async setUserMenuRights(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() body: { menuIds: number[] },
     @CurrentUser() actor: any,
   ) {
@@ -156,9 +161,8 @@ export class UserManagementController {
     return result;
   }
 
+  @RequireMenuAction('USER_MANAGEMENT')
   @Get(':id')
-  @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER)
-  @RequirePermissions(UserPermission.MANAGE_USERS)
   @ApiOperation({ summary: 'Get user by ID' })
   @ApiParam({ name: 'id', type: Number, description: 'User ID' })
   @ApiResponse({
@@ -170,14 +174,12 @@ export class UserManagementController {
     status: HttpStatus.NOT_FOUND,
     description: 'User not found',
   })
-  async findUserById(@Param('id', ParseIntPipe) id: number): Promise<UserResponseDto> {
+  async findUserById(@Param('id', ParseIdPipe) id: number): Promise<UserResponseDto> {
     return this.userManagementService.findUserById(id);
   }
 
   @RequireMenuAction('USER_MANAGEMENT')
   @Put(':id')
-  @Roles(UserRole.ADMIN)
-  @RequirePermissions(UserPermission.MANAGE_USERS)
   @ApiOperation({ summary: 'Update user information' })
   @ApiParam({ name: 'id', type: Number, description: 'User ID' })
   @ApiResponse({
@@ -190,7 +192,7 @@ export class UserManagementController {
     description: 'User not found',
   })
   async updateUser(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() updateUserDto: UpdateUserDto,
     @CurrentUser() actor: any,
   ): Promise<UserResponseDto> {
@@ -225,7 +227,7 @@ export class UserManagementController {
     status: HttpStatus.NOT_FOUND,
     description: 'User not found',
   })
-  async deleteUser(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: any): Promise<{ message: string }> {
+  async deleteUser(@Param('id', ParseIdPipe) id: number, @CurrentUser() actor: any): Promise<{ message: string }> {
     // The name is gone once the user is deleted, so read it first.
     const target: any = await this.userManagementService.findUserById(id).catch(() => null);
     const result = await this.userManagementService.deleteUser(id, Number(actor?.id ?? actor?.userid));
@@ -250,7 +252,7 @@ export class UserManagementController {
     description: 'User not found',
   })
   async adminChangeUserPassword(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() adminChangePasswordDto: AdminChangePasswordDto,
     @CurrentUser() actor: any,
   ): Promise<{ message: string }> {
@@ -278,7 +280,7 @@ export class UserManagementController {
     description: 'User not found',
   })
   async updateUserRole(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() updateUserRoleDto: UpdateUserRoleDto,
     @CurrentUser() actor: any,
   ): Promise<UserResponseDto> {
@@ -308,10 +310,13 @@ export class UserManagementController {
     description: 'User not found',
   })
   async logUserActivity(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() activityDto: UserActivityDto,
+    @Req() req?: any,
   ): Promise<UserActivityResponseDto> {
-    return this.userManagementService.logUserActivity(id, activityDto);
+    // ES-992: the address and browser are what the server saw, not what the body claims
+    const seen = { ...activityDto, ipAddress: req?.ip ?? undefined, userAgent: req?.headers?.['user-agent'] ?? undefined };
+    return this.userManagementService.logUserActivity(id, seen);
   }
 
   @Get(':id/activities')
@@ -327,9 +332,9 @@ export class UserManagementController {
   })
   // 5.4 fix: same DefaultValuePipe+ParseIntPipe fix as day-end/processes.
   async getUserActivities(
-    @Param('id', ParseIntPipe) id: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe, new IntRangePipe('page', 1, 1000000)) page: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe, new IntRangePipe('limit', 1, 100)) limit: number,
   ) {
     return this.userManagementService.getUserActivities(id, page, limit);
   }
@@ -351,29 +356,15 @@ export class UserManagementController {
   })
   // 5.4 fix: same DefaultValuePipe+ParseIntPipe fix as day-end/processes.
   async getUserLoginHistory(
-    @Param('id', ParseIntPipe) id: number,
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe, new IntRangePipe('page', 1, 1000000)) page: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe, new IntRangePipe('limit', 1, 100)) limit: number,
   ) {
     return this.userManagementService.getUserLoginHistory(id, page, limit);
   }
 
-  @Put('change-password')
-  @ApiOperation({ summary: 'Change own password' })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Password changed successfully',
-  })
-  @ApiResponse({
-    status: HttpStatus.BAD_REQUEST,
-    description: 'Current password is incorrect',
-  })
-  async changePassword(
-    @CurrentUser() user: any,
-    @Body() changePasswordDto: ChangePasswordDto,
-  ): Promise<{ message: string }> {
-    return this.userManagementService.changeUserPassword(user.id, changePasswordDto);
-  }
+  // ES-793: PUT /admin/users/change-password was declared after PUT :id and could never be reached; the screens use
+  // /auth/change-password, so the dead handler is gone.
 
   @RequireMenuAction('LOGOUT_USER', 'USER_MANAGEMENT')
   @Post('active-sessions/terminate')
@@ -386,6 +377,9 @@ export class UserManagementController {
   async forceLogout(@Body('username') username: string): Promise<{ message: string }> {
     if (!username) {
       throw new BadRequestException('username is required');
+    }
+    if (typeof username !== 'string') {
+      throw new BadRequestException('username must be a text'); // ES-958: a number or object reached username.trim() and answered 500
     }
     return this.userManagementService.forceLogoutUser(username);
   }
@@ -403,7 +397,7 @@ export class UserManagementController {
   @RequirePermissions(UserPermission.MANAGE_USERS)
   @ApiOperation({ summary: 'Sign-in analytics over the last N days (Logout User, Analytics)' })
   async getSessionAnalytics(@Query('days') days?: string) {
-    return this.userManagementService.getSessionAnalytics(days ? Number(days) : 30);
+    return this.userManagementService.getSessionAnalytics(daysOrThrow(days));
   }
 
   @Get('active-sessions/matrix')

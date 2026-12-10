@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { UserLevelMaster, MenuMaster, UserLevelDefaultRights } from '../../auth/entities';
@@ -154,6 +154,24 @@ export class RoleManagementService {
         });
     }
 
+    /** ES-961: the "Create new level" button of Configure UserLevel Default Rights (no rights yet; set them with Save). */
+    async createUserLevel(roleName: unknown) {
+        const name = String(roleName ?? '').trim();
+        if (!name) throw new BadRequestException('Level name is required.');
+        if (name.length > 30) throw new BadRequestException('Level name can be at most 30 characters.');
+        if (!/^[A-Za-z0-9 _-]+$/.test(name)) throw new BadRequestException('Level name can contain only letters, digits, space, underscore and hyphen.');
+        const norm = name.replace(/_/g, ' ').toUpperCase();
+        return this.dataSource.transaction(async (manager) => {
+            await manager.query(`SELECT pg_advisory_xact_lock(hashtext('userlevelmaster.id'))`);
+            const all = await manager.find(UserLevelMaster);
+            if (all.some((l) => String(l.userlevel).replace(/_/g, ' ').toUpperCase() === norm)) {
+                throw new ConflictException('A user level with this name already exists.');
+            }
+            const nextId = all.length ? Math.max(...all.map((l) => Number(l.userlevelid))) + 1 : 0;
+            return manager.save(UserLevelMaster, manager.create(UserLevelMaster, { userlevelid: nextId, userlevel: name.toUpperCase() }));
+        });
+    }
+
     async findAllMenus() {
         return this.menuRepository.find({
             order: { menuid: 'ASC' }
@@ -169,6 +187,8 @@ export class RoleManagementService {
 
     async updateDefaultRights(updateDto: UpdateDefaultRightsDto) {
         const { userlevelid } = updateDto;
+        // ES-961: a missing / non-numeric level is a 400, not a database error
+        if (!Number.isInteger(userlevelid) || userlevelid < 0) throw new BadRequestException('userlevelid must be a whole number');
         // A missing or malformed list is a client mistake (400), not a crash; duplicates are stored once (ES-302)
         if (!Array.isArray(updateDto.menuIds) || updateDto.menuIds.some((m) => !Number.isInteger(m) || m < 0)) {
             throw new BadRequestException('menuIds must be a list of menu ids');

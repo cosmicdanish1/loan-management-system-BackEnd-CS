@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RdBalanceEventsService } from '../../rd/services/rd-balance-events.service';
 import { RdRulesService } from '../../rd/rd-rules.service';
@@ -250,6 +250,28 @@ export class LoanEligibilityService {
      *      NEVER added to the loan, and nothing is deducted when both
      *      requirements are already met.
      */
+    /**
+     * ES-937: the read-only eligibility panel. A text member number is a 400, a member that does not exist is a 404, and a
+     * missing / unknown loan type is a 400 - it used to be answered "eligible" ("rule switched off"). Saves keep calling
+     * checkEligibility directly: they have their own checks.
+     */
+    async checkEligibilityForPanel(
+        memberNo: string,
+        loanAmount: number,
+        loanType?: string,
+        limitOptions?: { countSanctionedNotPaid?: boolean; excludeCaseNo?: string },
+    ): Promise<EligibilityStatus> {
+        const m = String(memberNo ?? '').trim();
+        if (!/^\d{1,12}$/.test(m)) throw new BadRequestException('memberNo must be a number');
+        const type = String(loanType ?? '').trim().toUpperCase();
+        if (!['RLN', 'ALN', 'ELN'].includes(type)) {
+            throw new BadRequestException('loanType is required: RLN (Regular), ALN (Emergency) or ELN (Loan Against RD)');
+        }
+        const found = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno = $1::numeric LIMIT 1`, [m]);
+        if (found.length === 0) throw new NotFoundException(`Member ${m} not found`);
+        return this.checkEligibility(m, loanAmount, type, undefined, limitOptions);
+    }
+
     async checkEligibility(
         memberNo: string,
         loanAmount: number,

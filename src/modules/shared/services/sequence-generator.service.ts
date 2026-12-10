@@ -61,10 +61,13 @@ export class SequenceGeneratorService {
      * the QA runs (above 9,999,999,999) and the old series (3xxxxxxx, 61xxxxxxx) are not part of the block. The database
      * also refuses a duplicate member number (migration 1794960000000), so a lost race can only ever ask the user to save again.
      */
-    async generateNextMemberNumber(): Promise<string> {
+    async generateNextMemberNumber(runner?: { query: (sql: string, params?: any[]) => Promise<any> }): Promise<string> {
+        // ES-887: when the caller passes its open transaction, the counter moves inside it, so a save that fails and rolls
+        // back gives the number back instead of leaving a gap.
+        const db: { query: (sql: string, params?: any[]) => Promise<any> } = runner ?? this.dataSource;
         const year = new Date().getFullYear();
         for (let attempt = 0; attempt < 10000; attempt++) {
-            const rows = await this.dataSource.query(
+            const rows = await db.query(
                 `INSERT INTO sequence_master (sequence_key, last_value, prefix, reset_yearly, last_year)
                  VALUES ('MEMBER_NO_NEW',
                          COALESCE((SELECT MAX(mbno) FROM member_master WHERE mbno BETWEEN $1 AND $2), $1 - 1)::bigint + 1, '', false, $3)
@@ -79,7 +82,7 @@ export class SequenceGeneratorService {
             if (value > SequenceGeneratorService.MEMBER_BLOCK_LAST) {
                 throw new Error('The new-member number block is full. Please contact support.');
             }
-            const used = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno = $1::numeric LIMIT 1`, [value.toString()]);
+            const used = await db.query(`SELECT 1 FROM member_master WHERE mbno = $1::numeric LIMIT 1`, [value.toString()]);
             if (used.length === 0) return value.toString();
         }
         throw new Error('Could not find a free member number. Please contact support.');

@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Put, Body, Query, UseGuards, Request } from '@nestjs/common';
+import { Controller, Post, Get, Put, Body, Query, UseGuards, Request, InternalServerErrorException, Logger } from '@nestjs/common';
 import { AnalyticsTrackingService } from '../services/analytics-tracking.service';
 import { TrackSessionDto, EndSessionDto } from '../dto/track-session.dto';
 import { TrackPageVisitDto, EndPageVisitDto } from '../dto/track-page-visit.dto';
@@ -20,6 +20,8 @@ const adminOnly = (): MethodDecorator => (target, key, descriptor) => {
 
 @Controller('analytics')
 export class AnalyticsTrackingController {
+  private readonly logger = new Logger(AnalyticsTrackingController.name);
+
   constructor(private readonly analyticsService: AnalyticsTrackingService) {}
 
   // Session tracking endpoints
@@ -34,10 +36,11 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Session started successfully' : 'Session tracking disabled',
       };
     } catch (error) {
+      // tracking posts must never break the app, so they still answer 200; the raw error text is no longer sent back
+      this.logger.warn(`startSession: ${error?.message}`);
       return {
         success: false,
         message: 'Failed to start session tracking',
-        error: error.message,
       };
     }
   }
@@ -57,10 +60,11 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Session ended successfully' : 'Session tracking disabled',
       };
     } catch (error) {
+      // tracking posts must never break the app, so they still answer 200; the raw error text is no longer sent back
+      this.logger.warn(`endSession: ${error?.message}`);
       return {
         success: false,
         message: 'Failed to end session tracking',
-        error: error.message,
       };
     }
   }
@@ -77,10 +81,11 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Page visit tracked successfully' : 'Page tracking disabled',
       };
     } catch (error) {
+      // tracking posts must never break the app, so they still answer 200; the raw error text is no longer sent back
+      this.logger.warn(`trackPageVisit: ${error?.message}`);
       return {
         success: false,
         message: 'Failed to track page visit',
-        error: error.message,
       };
     }
   }
@@ -95,10 +100,11 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Page visit ended successfully' : 'Page tracking disabled',
       };
     } catch (error) {
+      // tracking posts must never break the app, so they still answer 200; the raw error text is no longer sent back
+      this.logger.warn(`endPageVisit: ${error?.message}`);
       return {
         success: false,
         message: 'Failed to end page visit',
-        error: error.message,
       };
     }
   }
@@ -115,10 +121,11 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Feature usage tracked successfully' : 'Feature tracking disabled',
       };
     } catch (error) {
+      // tracking posts must never break the app, so they still answer 200; the raw error text is no longer sent back
+      this.logger.warn(`trackFeatureUsage: ${error?.message}`);
       return {
         success: false,
         message: 'Failed to track feature usage',
-        error: error.message,
       };
     }
   }
@@ -135,10 +142,11 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Error tracked successfully' : 'Error tracking failed',
       };
     } catch (error) {
+      // tracking posts must never break the app, so they still answer 200; the raw error text is no longer sent back
+      this.logger.warn(`trackError: ${error?.message}`);
       return {
         success: false,
         message: 'Failed to track error',
-        error: error.message,
       };
     }
   }
@@ -158,11 +166,9 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Error resolved successfully' : 'Failed to resolve error',
       };
     } catch (error) {
-      return {
-        success: false,
-        message: 'Failed to resolve error',
-        error: error.message,
-      };
+      // ES-942: a failure is an error answer (HTTP 500), not a 200 with success:false; the raw message (it can hold SQL text) stays in the log
+      this.logger.error(`resolveError: ${error?.message}`);
+      throw new InternalServerErrorException('Failed to resolve error');
     }
   }
 
@@ -177,10 +183,11 @@ export class AnalyticsTrackingController {
         message: 'Analytics configuration retrieved successfully',
       };
     } catch (error) {
+      // tracking posts must never break the app, so they still answer 200; the raw error text is no longer sent back
+      this.logger.warn(`getAnalyticsConfig: ${error?.message}`);
       return {
         success: false,
         message: 'Failed to get analytics configuration',
-        error: error.message,
       };
     }
   }
@@ -195,11 +202,9 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Configuration updated successfully' : 'Failed to update configuration',
       };
     } catch (error) {
-      return {
-        success: false,
-        message: 'Failed to update analytics configuration',
-        error: error.message,
-      };
+      // ES-942: a failure is an error answer (HTTP 500), not a 200 with success:false; the raw message (it can hold SQL text) stays in the log
+      this.logger.error(`updateAnalyticsConfig: ${error?.message}`);
+      throw new InternalServerErrorException('Failed to update analytics configuration');
     }
   }
 
@@ -214,11 +219,9 @@ export class AnalyticsTrackingController {
         message: result.success ? 'Settings updated successfully' : 'Failed to update settings',
       };
     } catch (error) {
-      return {
-        success: false,
-        message: 'Failed to update analytics settings',
-        error: error.message,
-      };
+      // ES-942: a failure is an error answer (HTTP 500), not a 200 with success:false; the raw message (it can hold SQL text) stays in the log
+      this.logger.error(`updateAnalyticsSettings: ${error?.message}`);
+      throw new InternalServerErrorException('Failed to update analytics settings');
     }
   }
 
@@ -234,11 +237,9 @@ export class AnalyticsTrackingController {
         message: 'Analytics status retrieved successfully',
       };
     } catch (error) {
-      return {
-        success: false,
-        message: 'Failed to get analytics status',
-        error: error.message,
-      };
+      // ES-942: a failure is an error answer (HTTP 500), not a 200 with success:false; the raw message (it can hold SQL text) stays in the log
+      this.logger.error(`getAnalyticsStatus: ${error?.message}`);
+      throw new InternalServerErrorException('Failed to get analytics status');
     }
   }
 
@@ -264,11 +265,9 @@ export class AnalyticsTrackingController {
         message: result.message,
       };
     } catch (error) {
-      return {
-        success: false,
-        message: 'Failed to get user analytics',
-        error: error.message,
-      };
+      // ES-942: a failure is an error answer (HTTP 500), not a 200 with success:false; the raw message (it can hold SQL text) stays in the log
+      this.logger.error(`getUserAnalytics: ${error?.message}`);
+      throw new InternalServerErrorException('Failed to get user analytics');
     }
   }
 
@@ -284,11 +283,9 @@ export class AnalyticsTrackingController {
         message: result.message,
       };
     } catch (error) {
-      return {
-        success: false,
-        message: 'Failed to get all users analytics',
-        error: error.message,
-      };
+      // ES-942: a failure is an error answer (HTTP 500), not a 200 with success:false; the raw message (it can hold SQL text) stays in the log
+      this.logger.error(`getAllUsersAnalytics: ${error?.message}`);
+      throw new InternalServerErrorException('Failed to get all users analytics');
     }
   }
 
@@ -333,11 +330,9 @@ export class AnalyticsTrackingController {
         export_format: 'json',
       };
     } catch (error) {
-      return {
-        success: false,
-        message: 'Failed to export user analytics',
-        error: error.message,
-      };
+      // ES-942: a failure is an error answer (HTTP 500), not a 200 with success:false; the raw message (it can hold SQL text) stays in the log
+      this.logger.error(`exportUserAnalytics: ${error?.message}`);
+      throw new InternalServerErrorException('Failed to export user analytics');
     }
   }
 }

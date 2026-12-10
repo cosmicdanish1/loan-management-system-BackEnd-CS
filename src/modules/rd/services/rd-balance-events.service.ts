@@ -5,6 +5,7 @@ import { toDateOnlyString } from '../rd-date-math';
 import { SequenceGeneratorService } from '../../shared/services';
 import { postRdCdPayment } from '../rd-cd-receipt';
 import { postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
+import { assertTwoDecimals } from '../../shared/utils/money';
 
 export type RdBalanceEventType =
     | 'OPENING'
@@ -387,10 +388,22 @@ export class RdBalanceEventsService {
         if (!this.sequenceGenerator) throw new Error('Voucher numbering is not available.');
         if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Withdrawal amount must be a number greater than zero.');
         if (amount > 9_999_999.99) throw new BadRequestException('Withdrawal amount is too large.');
+        assertTwoDecimals(amount, 'Withdrawal amount'); // ES-846
         // ES-615: the withdrawal is dated on the Day-End working date (or today when Day End > Date settings says so for
         // RD/CD Withdrawal); a date sent by the screen is ignored.
         asOfDate = postingDateAsDate((await resolvePostingDate(this.dataSource, 'RD_WITHDRAWAL')).date);
         const dateStr = toDateOnlyString(asOfDate);
+
+        // ES-848: the withdrawal belongs to the financial year that holds the posting date. Any other (unknown, future
+        // or old) yearcode used to skip the closed-year check and leave the instalment ledger untouched.
+        const yr = await this.dataSource.query(
+            `SELECT yearcode FROM yearend WHERE start_date <= $1::date AND end_date >= $1::date ORDER BY start_date DESC LIMIT 1`,
+            [dateStr],
+        );
+        if (!yr[0]) throw new BadRequestException(`No financial year covers ${dateStr}.`);
+        if (Number(yr[0].yearcode) !== Number(yearcode)) {
+            throw new BadRequestException(`Withdrawal is posted in financial year ${yr[0].yearcode} (the year of ${dateStr}), not ${yearcode}.`);
+        }
 
         const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();
         const qr = this.dataSource.createQueryRunner();

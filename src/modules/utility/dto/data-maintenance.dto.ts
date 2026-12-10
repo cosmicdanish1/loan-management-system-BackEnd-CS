@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsBoolean, IsOptional, IsArray, IsEnum, IsDateString } from 'class-validator';
+import { IsString, IsNumber, IsBoolean, IsOptional, IsArray, IsEnum, IsDateString , Min, Max, ArrayMaxSize} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export enum InterestRateType {
@@ -14,7 +14,9 @@ export class InterestRateUpdateDto {
   rateType: InterestRateType;
 
   @ApiProperty({ description: 'New interest rate percentage' })
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(100)
   newRate: number;
 
   @ApiProperty({ description: 'Effective date for the new rate' })
@@ -28,6 +30,7 @@ export class InterestRateUpdateDto {
   @ApiPropertyOptional({ description: 'Specific account IDs to update', type: [Number] })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(1000)
   accountIds?: number[];
 
   @ApiPropertyOptional({ description: 'Minimum amount for rate application' })
@@ -71,6 +74,7 @@ export class RecalculateInterestDto {
 
   @ApiProperty({ description: 'Account IDs to recalculate', type: [Number] })
   @IsArray()
+  @ArrayMaxSize(1000)
   accountIds: number[];
 
   @ApiProperty({ description: 'Effective date for recalculation' })
@@ -113,7 +117,9 @@ export class BalanceCorrectionRequestDto {
   accountId: number;
 
   @ApiProperty({ description: 'Corrected balance amount' })
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(-99999999999.99)
+  @Max(99999999999.99)
   correctedBalance: number;
 
   @ApiProperty({ description: 'Reason for correction' })

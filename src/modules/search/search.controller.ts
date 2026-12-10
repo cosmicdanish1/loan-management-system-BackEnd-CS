@@ -1,3 +1,4 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { SearchService, SearchResult } from './search.service';
@@ -7,6 +8,8 @@ import { SearchService, SearchResult } from './search.service';
 export class SearchController {
   constructor(private readonly searchService: SearchService) {}
 
+  // ES-987: the Find window's own right is checked (the global guard reads this)
+  @RequireMenuAction('FIND')
   @Get('global')
   @ApiOperation({ summary: 'Global search across all data types' })
   @ApiQuery({ name: 'q', type: 'string', description: 'Search query' })
@@ -42,47 +45,10 @@ export class SearchController {
     @Query('type') type: string = 'all',
     @Query('limit') limit: number = 50
   ): Promise<{ success: boolean; data: SearchResult[] }> {
-    try {
-      console.log(`🔍 [CONTROLLER] Search API called`);
-      console.log(`🔍 [CONTROLLER] Query: "${query}"`);
-      console.log(`🔍 [CONTROLLER] Type: "${type}"`);
-      console.log(`🔍 [CONTROLLER] Limit: ${limit}`);
-      
-      if (!query || query.trim().length === 0) {
-        console.log(`🔍 [CONTROLLER] Empty query, returning empty results`);
-        return { success: true, data: [] };
-      }
-
-      console.log(`🔍 [CONTROLLER] Calling searchService.globalSearch...`);
-      const results = await this.searchService.globalSearch(query.trim(), type, limit);
-      
-      console.log(`✅ [CONTROLLER] SearchService returned ${results.length} results`);
-      console.log(`✅ [CONTROLLER] Sample result:`, results[0]);
-      
-      const response = {
-        success: true,
-        data: results
-      };
-      
-      console.log(`✅ [CONTROLLER] Final API response:`, {
-        success: response.success,
-        dataLength: response.data.length,
-        dataType: typeof response.data,
-        isArray: Array.isArray(response.data)
-      });
-      
-      return response;
-    } catch (error) {
-      console.error('❌ [CONTROLLER] Error in search controller:', error);
-      console.error('❌ [CONTROLLER] Error details:', {
-        message: error.message,
-        stack: error.stack,
-        query,
-        type,
-        limit
-      });
-      return { success: false, data: [] };
-    }
+    // ES-1024: no debug logging of the query or of member rows; a failure is an HTTP error, not "no results"
+    if (!query || query.trim().length === 0) return { success: true, data: [] };
+    const results = await this.searchService.globalSearch(query.trim(), type, limit);
+    return { success: true, data: results };
   }
 
   @Get('suggestions')
@@ -93,32 +59,8 @@ export class SearchController {
     @Query('q') query: string,
     @Query('limit') limit: number = 5
   ): Promise<{ success: boolean; data: string[] }> {
-    try {
-      console.log(`🔍 [CONTROLLER] Suggestions API called for: "${query}"`);
-      
-      if (!query || query.trim().length < 2) {
-        console.log(`🔍 [CONTROLLER] Query too short for suggestions`);
-        return { success: true, data: [] };
-      }
-
-      console.log(`🔍 [CONTROLLER] Calling searchService.getSearchSuggestions...`);
-      const suggestions = await this.searchService.getSearchSuggestions(query.trim(), limit);
-      
-      console.log(`✅ [CONTROLLER] SearchService returned ${suggestions.length} suggestions`);
-      
-      return {
-        success: true,
-        data: suggestions
-      };
-    } catch (error) {
-      console.error('❌ [CONTROLLER] Error getting search suggestions:', error);
-      console.error('❌ [CONTROLLER] Error details:', {
-        message: error.message,
-        stack: error.stack,
-        query,
-        limit
-      });
-      return { success: false, data: [] };
-    }
+    if (!query || query.trim().length < 2) return { success: true, data: [] };
+    const suggestions = await this.searchService.getSearchSuggestions(query.trim(), limit);
+    return { success: true, data: suggestions };
   }
 }

@@ -1,4 +1,5 @@
 import { Controller, Get, Post, Body, Query, Logger } from '@nestjs/common';
+import { wholeNumber, isoDate } from '../report/report-input';
 import { CashBookService } from './cashbook.service';
 import { 
   GetCashBookDto, 
@@ -118,6 +119,8 @@ export class CashBookController {
     data: { balance: number };
     message: string;
   }> {
+    // ES-954: bad input is a 400 naming the field, not a 200 with balance 0
+    wholeNumber(memberCode, 'memberCode');
     try {
       const balance = await this.cashBookService.getMemberBalance(memberCode);
       
@@ -145,6 +148,8 @@ export class CashBookController {
     data: any[];
     message: string;
   }> {
+    isoDate(startDate, 'startDate');
+    isoDate(endDate, 'endDate');
     try {
       const transactions = await this.cashBookService.getTransactionsByDateRange(startDate, endDate);
       

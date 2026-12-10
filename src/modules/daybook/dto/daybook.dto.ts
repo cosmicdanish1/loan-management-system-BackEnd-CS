@@ -1,4 +1,4 @@
- import { IsString, IsOptional, IsDateString, IsEnum, IsNumber } from 'class-validator';
+ import { IsString, IsOptional, IsDateString, IsEnum, IsNumber, IsIn, Min, Max} from 'class-validator';
 
 export class GetDayBookDto {
   @IsDateString()
@@ -9,7 +9,7 @@ export class GetDayBookDto {
   outputType?: 'screen' | 'printer' = 'screen';
 
   @IsOptional()
-  @IsString()
+  @IsIn(['all', 'sb', 'savings', 'cd'])
   filterType?: 'all' | 'sb' | 'savings' | 'cd' = 'all';
 }
 
@@ -93,7 +93,9 @@ export class InterestPaymentDto {
   @IsString()
   memberCode: string;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(99999999999.99)
   interestAmount: number;
 
   @IsDateString()

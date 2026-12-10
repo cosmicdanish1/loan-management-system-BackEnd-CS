@@ -147,6 +147,30 @@ describe('DemandImportService preview', () => {
     expect(qr.commitTransaction).toHaveBeenCalled();
   });
 
+  // ES-1029: 12000.005 + 780.005 used to be saved as 12000.01 + 780.01 against a total of 12780.01
+  it('ES-1029: an amount with more than 2 decimals is an Error in the preview, not rounded', async () => {
+    const { service } = build();
+    const result = await service.previewFromBuffer(workbook([[1, '2604', 'C1', '1001', 'PS1', 'Asha', 12780.01, 0, 12000.005, 0, 780.005]]));
+    expect(result.rows[0].status).toBe('Error');
+    expect(result.rows[0].remarks).toMatch(/more than 2 decimal/);
+    expect(result.errorCount).toBe(1);
+  });
+
+  it('ES-1029: two-decimal amounts still import as before', async () => {
+    const { service } = build();
+    const result = await service.previewFromBuffer(workbook([[1, '2604', 'C1', '1001', 'PS1', 'Asha', 12780.01, 0, 12000.01, 0, 780]]));
+    expect(result.rows[0].status).toBe('Valid');
+  });
+
+  it('ES-1029: saveRows skips a row whose amount has more than 2 decimals and writes nothing for it', async () => {
+    const { service, calls } = build();
+    const saved = await service.saveRows(4, 2026, [previewRow({ rlnAmount: 12000.005, interest: 780.005, cdAmount: 0, totalDemand: 12780.01, fileTotal: 12780.01 })]);
+    expect(saved.saved).toBe(1 - 1);
+    expect(saved.skipped).toBe(1);
+    expect(saved.skippedDetails?.[0]?.reason ?? '').toMatch(/more than 2 decimal/);
+    expect(calls.some((c) => /UPDATE demand_master|INSERT INTO demand_master/.test(c.sql))).toBe(false);
+  });
+
   it('flags a member from another branch', async () => {
     const { service } = build();
     const result = await service.previewFromBuffer(

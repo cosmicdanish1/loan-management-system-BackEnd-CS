@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
@@ -132,7 +132,7 @@ export class LedgerPostingService implements OnModuleInit {
             const groups = await this.getSummary({ month: dto.month, year: dto.year, branch: dto.branch || '' }, queryRunner);
             const expectedAmount = groups.reduce((sum: number, g: any) => sum + Number(g.totalSend || 0), 0);
             if (Math.abs(expectedAmount - requestedAmount) > 0.01) {
-                throw new Error(`Posting total ₹${requestedAmount.toFixed(2)} does not match pending demand ₹${expectedAmount.toFixed(2)}`);
+                throw new BadRequestException(`Posting total ₹${requestedAmount.toFixed(2)} does not match pending demand ₹${expectedAmount.toFixed(2)}`);
             }
             await lockLedgerIds(queryRunner); // ES-445
             const transResult = await queryRunner.query(
@@ -221,6 +221,8 @@ export class LedgerPostingService implements OnModuleInit {
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
             this.logger.error('Ledger posting failed', error);
+            // ES-986: a user error (amount mismatch, closed day, ...) keeps its own status and message; only an unexpected failure is wrapped as 500
+            if (error instanceof HttpException) throw error;
             throw new Error('Failed to post ledger: ' + error.message);
         } finally {
             await queryRunner.release();

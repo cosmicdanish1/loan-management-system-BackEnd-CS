@@ -399,7 +399,9 @@ export class CashBookReportsService {
             metadata: {
                 totalCount,
                 limit: limit || totalCount,
-                offset: offset || 0
+                offset: offset || 0,
+                // ES-1024: true when more rows exist beyond this answer (the caller should narrow the dates)
+                truncated: totalCount > (offset || 0) + ledgerData.length
             },
             headCode: head_code,
             headName: headName,
@@ -460,6 +462,16 @@ export class CashBookReportsService {
         `, [bank_head_code, String(from_date).slice(0, 10)]);
         const openingBalance = parseFloat(bankOb?.balance) || 0;
         let runningBalance = openingBalance;
+        // ES-929: a later page starts from the balance after the rows skipped by the offset, not from the opening balance
+        if (offset && offset > 0) {
+            const [skipped] = await this.dataSource.query(`
+                SELECT COALESCE(SUM(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN amt ELSE -amt END), 0) AS net FROM (
+                    SELECT trans_type, CAST(trans_amt AS numeric) AS amt FROM ledger
+                    WHERE code = $1 AND trans_date::date >= $2::date AND trans_date::date <= $3::date
+                    ORDER BY trans_date ASC, trans_no ASC LIMIT $4
+                ) s`, [bank_head_code, String(from_date).slice(0, 10), String(to_date).slice(0, 10), offset]);
+            runningBalance += parseFloat(skipped?.net) || 0;
+        }
         const ledgerData = transactions.map((trans: any, index: number) => {
             const isDebit = isDebitType(trans.trans_type);
             const debit = isDebit ? parseFloat(trans.amount) || 0 : 0;
@@ -513,7 +525,8 @@ export class CashBookReportsService {
     async getBankList() {
         const banks = await this.dataSource.query(`
       SELECT code, head_name FROM headmaster 
-      WHERE UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%'
+      WHERE UPPER(COALESCE(headtype, '')) = 'BANK'
+         OR (code LIKE 'A%' AND (UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%'))
       ORDER BY head_name ASC
     `);
 

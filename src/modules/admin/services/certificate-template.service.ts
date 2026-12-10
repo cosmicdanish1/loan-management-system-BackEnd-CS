@@ -21,8 +21,10 @@ export class CertificateTemplateService {
         });
     }
 
-    async findOne(id: number): Promise<CertificateTemplate> {
-        const template = await this.templateRepository.findOne({
+    // ES-928: inside a transaction the read must use the transaction's own manager, or it cannot see the uncommitted row (404)
+    async findOne(id: number, manager?: import('typeorm').EntityManager): Promise<CertificateTemplate> {
+        const repo = manager ? manager.getRepository(CertificateTemplate) : this.templateRepository;
+        const template = await repo.findOne({
             where: { id },
             relations: ['fields'],
         });
@@ -95,13 +97,13 @@ export class CertificateTemplateService {
 
             await manager.save(fields);
 
-            return this.findOne(savedTemplate.id);
+            return this.findOne(savedTemplate.id, manager);
         });
     }
 
     async update(id: number, dto: UpdateCertificateTemplateDto): Promise<CertificateTemplate> {
         return this.dataSource.transaction(async (manager) => {
-            const existing = await this.findOne(id);
+            const existing = await this.findOne(id, manager);
 
             // If marked as default, unset other defaults for same account type
             if (dto.isDefault && !existing.isDefault) {
@@ -130,7 +132,7 @@ export class CertificateTemplateService {
 
             await manager.save(newFields);
 
-            return this.findOne(id);
+            return this.findOne(id, manager);
         });
     }
 

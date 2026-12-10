@@ -25,6 +25,7 @@ import {
 } from './services-v2';
 import { FinancialSummaryDto } from './dto/financial-summary.dto';
 import { fyStartYearOf } from '../dividend/fy-dates';
+import { wholeNumber, pageWindow, isoDate, numberOrUndefined } from './report-input';
 
 /**
  * Report V2 Controller - Restructured endpoints using separated services.
@@ -34,6 +35,11 @@ import { fyStartYearOf } from '../dividend/fy-dates';
  * All routes are prefixed with /v2/reports to run alongside original routes.
  * After migration is complete, these will replace the original routes.
  */
+/** ES-1024: most rows one Detail Ledger answer carries; above it the answer says metadata.truncated */
+export const DETAIL_LEDGER_MAX_ROWS = 20000;
+/** ES-954: voters list without a limit */
+export const VOTERS_MAX_ROWS = 20000;
+
 @ApiTags('Reports')
 @Controller('reports')
 export class ReportV2Controller {
@@ -70,13 +76,19 @@ export class ReportV2Controller {
     @Post('ledger/detail')
     @ApiOperation({ summary: 'Get detail ledger for a head code' })
     async getDetailLedger(@Body() dto: { head_code: string; from_date: string; to_date: string; limit?: number; offset?: number }) {
-        return this.cashBookReports.getDetailLedger(dto);
+        // ES-1024: no limit used to mean the whole head (66 MB); the service now caps it, and limit/offset are checked here
+        const page = pageWindow(dto?.limit, dto?.offset, DETAIL_LEDGER_MAX_ROWS);
+        return this.cashBookReports.getDetailLedger({ ...dto, limit: page.limit, offset: page.offset });
     }
 
     @Post('bank/ledger')
     @ApiOperation({ summary: 'Get bank detail ledger' })
     async getBankDetailLedger(@Body() dto: { bank_head_code: string; from_date: string; to_date: string; limit?: number; offset?: number }) {
-        return this.cashBookReports.getBankDetailLedger(dto);
+        if (typeof dto?.bank_head_code !== 'string' || dto.bank_head_code.trim() === '') throw new BadRequestException('bank_head_code is required');
+        isoDate(dto.from_date, 'from_date');
+        isoDate(dto.to_date, 'to_date');
+        const page = pageWindow(dto.limit, dto.offset, DETAIL_LEDGER_MAX_ROWS, undefined as any);
+        return this.cashBookReports.getBankDetailLedger({ ...dto, limit: dto.limit === undefined ? undefined : page.limit, offset: dto.offset === undefined ? undefined : page.offset });
     }
 
     @Get('heads')
@@ -96,12 +108,16 @@ export class ReportV2Controller {
     @Get('member/profile/:memberNo')
     @ApiOperation({ summary: 'Get member profile' })
     async getMemberProfile(@Param('memberNo') memberNo: string) {
-        return this.memberReports.getMemberProfile({ memberNo });
+        return this.memberReports.getMemberProfile({ memberNo: wholeNumber(memberNo, 'memberNo')! });
     }
 
     @Post('member/statement')
     @ApiOperation({ summary: 'Get member statement' })
     async getMemberStatement(@Body() dto: { memberNo: string; fromDate?: string; toDate?: string; limit?: number; offset?: number }) {
+        wholeNumber(dto?.memberNo, 'memberNo');
+        isoDate(dto.fromDate, 'fromDate', true);
+        isoDate(dto.toDate, 'toDate', true);
+        pageWindow(dto.limit, dto.offset, 5000, 5000);
         return this.memberReports.getMemberStatement(dto);
     }
 
@@ -116,7 +132,9 @@ export class ReportV2Controller {
         limit?: number;
         offset?: number
     }) {
-        return this.memberReports.getVotersList(dto);
+        // ES-954: bad limit/offset answer a clear 400; no limit used to mean every voter (1.6 MB), so it is capped
+        const page = pageWindow(dto.limit, dto.offset, VOTERS_MAX_ROWS);
+        return this.memberReports.getVotersList({ ...dto, limit: page.limit, offset: page.offset });
     }
 
     @Post('member/balance-range')
@@ -142,6 +160,9 @@ export class ReportV2Controller {
     @Get('member-ledger')
     @ApiOperation({ summary: 'Get member ledger' })
     async getMemberLedger(@Query() dto: { memberNo: string; fromDate: string; toDate: string; headCode?: string }) {
+        wholeNumber(dto.memberNo, 'memberNo');
+        isoDate(dto.fromDate, 'fromDate');
+        isoDate(dto.toDate, 'toDate');
         return this.memberReports.getMemberLedger(dto);
     }
 
@@ -154,6 +175,10 @@ export class ReportV2Controller {
     @Get('yearly-member-statement')
     @ApiOperation({ summary: 'Get yearly member statement' })
     async getYearlyMemberStatement(@Query() dto: { fromDate: string; toDate: string; wingNo?: string; officeNo?: string; fromMemberNo: string; toMemberNo: string; sortBy?: string }) {
+        isoDate(dto.fromDate, 'fromDate');
+        isoDate(dto.toDate, 'toDate');
+        wholeNumber(dto.fromMemberNo, 'fromMemberNo');
+        wholeNumber(dto.toMemberNo, 'toMemberNo');
         return this.memberReports.getYearlyMemberStatement(dto);
     }
 
@@ -162,19 +187,21 @@ export class ReportV2Controller {
     @Post('defaulters')
     @ApiOperation({ summary: 'Get defaulter list' })
     async getDefaulterList(@Body() dto: { minBalance?: number; loanType?: string; limit?: number; offset?: number }) {
-        return this.loanReports.getDefaulterList(dto);
+        // ES-954: a text minBalance was ignored and every row came back
+        const minBalance = numberOrUndefined(dto?.minBalance, 'minBalance');
+        return this.loanReports.getDefaulterList({ ...dto, minBalance });
     }
 
     @Post('loans/new-disbursed')
     @ApiOperation({ summary: 'Get newly disbursed loans' })
-    async getNewLoanDisbursed(@Body() dto: { fromDate: string; toDate: string; loanType?: string; limit?: number; offset?: number }) {
+    async getNewLoanDisbursed(@Body() dto: { fromDate: string; toDate: string; loanType?: string; memberNo?: string; limit?: number; offset?: number }) {
         return this.loanReports.getNewLoanDisbursed(dto);
     }
 
     @Get('member/:memberNo/loan-cases')
     @ApiOperation({ summary: 'Get loan cases for a member' })
     async getMemberLoanCases(@Param('memberNo') memberNo: string) {
-        return this.loanReports.getMemberLoanCases(memberNo);
+        return this.loanReports.getMemberLoanCases(wholeNumber(memberNo, 'memberNo')!);
     }
 
     @Post('member/loan-ledger')
@@ -186,6 +213,8 @@ export class ReportV2Controller {
     @Get('member-loan-detail')
     @ApiOperation({ summary: 'Get member loan detail report' })
     async getMemberLoanDetail(@Query() dto: { memberFrom: string; memberTo: string; loanType?: string }) {
+        wholeNumber(dto.memberFrom, 'memberFrom', true);
+        wholeNumber(dto.memberTo, 'memberTo', true);
         return this.loanReports.getMemberLoanDetail(dto);
     }
 
@@ -206,6 +235,9 @@ export class ReportV2Controller {
     @ApiQuery({ name: 'accountType', required: false, description: 'Account type' })
     @ApiQuery({ name: 'customQuery', required: false, description: 'Only for reportType custom' })
     @ApiOperation({ summary: 'Get AdHoc reports' })
+    // ES-936: member_wise lists addresses of members, so the whole route is administrator-only
+    @UseGuards(RoleGuard)
+    @Roles(UserRole.ADMIN)
     async getAdHocReports(@Query() dto: any) {
         return this.utilityReports.getAdHocReports(dto);
     }
@@ -225,7 +257,7 @@ export class ReportV2Controller {
     @Get('loan-nil-certificate/:memberNo')
     @ApiOperation({ summary: 'Get loan nil certificate' })
     async getLoanNilCertificate(@Param('memberNo') memberNo: string) {
-        return this.loanReports.getLoanNilCertificate(memberNo);
+        return this.loanReports.getLoanNilCertificate(wholeNumber(memberNo, 'memberNo')!);
     }
 
     @Post('loans/interest-statement')
@@ -297,6 +329,8 @@ export class ReportV2Controller {
     @Get('share-warrant')
     @ApiOperation({ summary: 'Get share warrant' })
     async getShareWarrant(@Query() dto: { memberFrom: string; memberTo: string; warrantDate?: string }) {
+        wholeNumber(dto.memberFrom, 'memberFrom', true);
+        wholeNumber(dto.memberTo, 'memberTo', true);
         return this.dividendReports.getShareWarrant(dto);
     }
 
@@ -364,11 +398,17 @@ export class ReportV2Controller {
         return this.depositReports.resetPassbookPrinting(body.memberNo, body.accountType);
     }
 
+    // ES-948: same right as passbook-reset
+    @RequireMenuAction('PASS_BOOK_PRINTING')
     @Post('passbook-update-tracking')
     @ApiOperation({ summary: 'Update passbook tracking after print' })
     async updatePassbookTracking(@Body() body: { memberNo: string; accountType: string; lastLedgerId: number; lastLineNo: number }) {
         if (!body?.memberNo || !body?.accountType) {
             throw new BadRequestException('memberNo and accountType are required');
+        }
+        if (!/^\d{1,18}$/.test(String(body.memberNo).trim())) throw new BadRequestException('memberNo must be a member number');
+        if (!Number.isInteger(Number(body.lastLedgerId)) || Number(body.lastLedgerId) < 0 || !Number.isInteger(Number(body.lastLineNo)) || Number(body.lastLineNo) < 0) {
+          throw new BadRequestException('lastLedgerId and lastLineNo must be whole numbers of 0 or more');
         }
         return this.depositReports.updatePassbookTracking(body.memberNo, body.accountType, body.lastLedgerId, body.lastLineNo);
     }
@@ -384,7 +424,7 @@ export class ReportV2Controller {
     @Get('schedule/:id')
     @ApiOperation({ summary: 'Get report schedule details' })
     async getReportScheduleDetails(@Param('id') id: string) {
-        return this.financialStatements.getReportScheduleDetails(parseInt(id));
+        return this.financialStatements.getReportScheduleDetails(parseInt(wholeNumber(id, 'id')!, 10));
     }
 
     // ES-765: changing or running a report schedule is administrator-only (no window uses these two routes)

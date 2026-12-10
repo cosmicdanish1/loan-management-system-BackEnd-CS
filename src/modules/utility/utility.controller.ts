@@ -6,8 +6,7 @@ import {
   Body, 
   Param, 
   ParseIntPipe,
-  UseGuards 
-} from '@nestjs/common';
+  UseGuards, ParseArrayPipe } from '@nestjs/common';
 import { 
   ApiTags, 
   ApiOperation, 
@@ -96,12 +95,8 @@ export class UtilityController {
     return this.searchService.searchLoans(filters);
   }
 
-  @Get('search/deposits')
-  @ApiOperation({ summary: 'Search deposit accounts with filters' })
-  @ApiResponse({ status: 200, description: 'Deposit search results returned successfully' })
-  async searchDeposits(@Query() filters: SearchFiltersDto): Promise<SearchResult<any>> {
-    return this.searchService.searchDeposits(filters);
-  }
+  // ES-940: GET /utilities/search/deposits lives in UtilitiesController (memberNo + type, reads fdmaster). A second copy here
+  // used to win and answered from empty ORM tables, so it was removed.
 
   @Get('search/transactions')
   @ApiOperation({ summary: 'Search transactions with filters' })
@@ -205,7 +200,7 @@ export class UtilityController {
   @Post('data-correction/orphaned-records')
   @ApiOperation({ summary: 'Fix orphaned records' })
   @ApiResponse({ status: 200, description: 'Orphaned records fixed successfully', type: CorrectionResultDto })
-  async fixOrphanedRecords(@Body() fixes: OrphanedRecordFixDto[], @Query('confirm') confirm?: string, @Query('reason') reason?: string, @Req() req?: any): Promise<CorrectionResultDto> {
+  async fixOrphanedRecords(@Body(new ParseArrayPipe({ items: OrphanedRecordFixDto })) fixes: OrphanedRecordFixDto[], @Query('confirm') confirm?: string, @Query('reason') reason?: string, @Req() req?: any): Promise<CorrectionResultDto> {
     this.confirmDataCorrection('orphaned-records', confirm, reason, req);
     return this.dataCorrectionService.fixOrphanedRecords(fixes);
   }
@@ -215,7 +210,7 @@ export class UtilityController {
   @Post('data-correction/balance-discrepancies')
   @ApiOperation({ summary: 'Correct balance discrepancies' })
   @ApiResponse({ status: 200, description: 'Balance discrepancies corrected successfully', type: CorrectionResultDto })
-  async correctBalanceDiscrepancies(@Body() corrections: BalanceCorrectionRequestDto[], @Query('confirm') confirm?: string, @Query('reason') reason?: string, @Req() req?: any): Promise<CorrectionResultDto> {
+  async correctBalanceDiscrepancies(@Body(new ParseArrayPipe({ items: BalanceCorrectionRequestDto })) corrections: BalanceCorrectionRequestDto[], @Query('confirm') confirm?: string, @Query('reason') reason?: string, @Req() req?: any): Promise<CorrectionResultDto> {
     this.confirmDataCorrection('balance-discrepancies', confirm, reason, req);
     return this.dataCorrectionService.correctBalanceDiscrepancies(corrections);
   }

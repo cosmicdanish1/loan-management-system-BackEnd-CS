@@ -120,11 +120,11 @@ describe('MemberLedgerService report edge cases', () => {
     select: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(), addOrderBy: jest.fn().mockReturnThis(), getRawMany: jest.fn().mockResolvedValue(rows),
   });
-  const build = (entries: any[], opening: any[] = [], member: any = { mbno: '1001', f_name: 'A', m_name: null, l_name: 'B' }) => {
+  const build = (entries: any[], opening: any[] = [], member: any = { mbno: '1001', f_name: 'A', m_name: null, l_name: 'B' }, headRow?: any) => {
     const entryQb = makeQb(entries); const openQb = makeQb(opening);
     const svc = new MemberLedgerService(
       { createQueryBuilder: jest.fn().mockReturnValueOnce(entryQb).mockReturnValueOnce(openQb) } as any,
-      { findOne: jest.fn().mockResolvedValue(member) } as any, { findOne: jest.fn().mockResolvedValue(null) } as any, { query: jest.fn().mockResolvedValue([]) } as any,
+      { findOne: jest.fn().mockResolvedValue(member) } as any, (headRow === undefined ? { findOne: jest.fn().mockResolvedValue({ head_name: 'Head' }) } : { findOne: jest.fn().mockResolvedValue(headRow) }) as any, { query: jest.fn().mockResolvedValue([]) } as any,
       { sortByHeadOrder: async (i: any[]) => i } as any,
     );
     return { svc, entryQb };
@@ -136,9 +136,9 @@ describe('MemberLedgerService report edge cases', () => {
     const { svc } = build([], [], null);
     await expect(svc.getMemberLedgerReport(dto)).rejects.toThrow(/not found/);
   });
-  it('the head name falls back to the head code when the head is unknown', async () => {
-    const { svc } = build([]);
-    expect((await svc.getMemberLedgerReport(dto)).headName).toBe('L1001');
+  it('an unknown head code is a 404 (ES-944), not echoed back as a head name', async () => {
+    const { svc } = build([], [], undefined, null);
+    await expect(svc.getMemberLedgerReport(dto)).rejects.toThrow(/Head code L1001 not found/);
   });
   it('the opening balance is the sum of everything before the start date (credits minus debits)', async () => {
     const { svc } = build([], [{ trans_type: 'CR', trans_amt: '300' }, { trans_type: 'DR', trans_amt: '50' }]);

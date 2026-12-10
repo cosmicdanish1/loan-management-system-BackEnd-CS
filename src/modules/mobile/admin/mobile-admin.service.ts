@@ -251,27 +251,45 @@ export class MobileAdminService {
   }
 
   async markCalledBack(id: number, staff: string, note?: string) {
-    const r = await this.getRequest(id);
-    if (!['NEW', 'CALLED_BACK'].includes(r.status)) throw new BadRequestException('This request is already closed');
-    await this.ds.query(`UPDATE mobile_activation_request SET status = 'CALLED_BACK', handled_by = $2, handled_at = now(), note = COALESCE($3, note) WHERE id = $1`, [id, staff, note?.slice(0, 500) ?? null]);
+    const r = { mbno: (await this.claimRequest(id, 'CALLED_BACK', staff, note)).mbno };
     await this.audit.log({ event: 'ACTIVATION_REQUEST_CALLBACK', result: 'OK', mbno: r.mbno, detail: { by: staff, id } });
     return { status: 'CALLED_BACK' };
   }
 
   /** Approve = staff are satisfied after the call-back: issue the code (shown once, to be read to the member). */
-  async approveRequest(id: number, staff: string) {
+  /**
+   * ES-1023: the request is claimed first with one guarded UPDATE, and only the call that won it issues a code. Two approvals
+   * at once (two staff, a double click) used to each issue a code and burn the other's; now the second is told it is closed.
+   */
+  private async claimRequest(id: number, status: 'APPROVED' | 'REJECTED' | 'CALLED_BACK', staff: string, note?: string): Promise<{ mbno: string; previous: string }> {
     const r = await this.getRequest(id);
-    if (!['NEW', 'CALLED_BACK'].includes(r.status)) throw new BadRequestException('This request is already closed');
-    const issued = await this.activation.issueCode(r.mbno, staff);
-    await this.ds.query(`UPDATE mobile_activation_request SET status = 'APPROVED', handled_by = $2, handled_at = now() WHERE id = $1`, [id, staff]);
+    const res: any = await this.ds.query(
+      `UPDATE mobile_activation_request SET status = $2, handled_by = $3, handled_at = now(), note = COALESCE($4, note)
+        WHERE id = $1 AND status IN ('NEW','CALLED_BACK') RETURNING id`,
+      [id, status, staff, note?.slice(0, 500) ?? null],
+    );
+    const rows = Array.isArray(res?.[0]) ? res[0] : res;
+    if (!Array.isArray(rows) || rows.length === 0) throw new BadRequestException('This request is already closed');
+    return { mbno: r.mbno, previous: r.status };
+  }
+
+  async approveRequest(id: number, staff: string) {
+    const claimed = await this.claimRequest(id, 'APPROVED', staff);
+    const r = { mbno: claimed.mbno };
+    let issued: any;
+    try {
+      issued = await this.activation.issueCode(r.mbno, staff);
+    } catch (err) {
+      // no code was issued: the request goes back to where it was so staff can try again
+      await this.ds.query(`UPDATE mobile_activation_request SET status = $2, handled_by = NULL, handled_at = NULL WHERE id = $1 AND status = 'APPROVED'`, [id, claimed.previous]);
+      throw err;
+    }
     await this.audit.log({ event: 'ACTIVATION_REQUEST_APPROVED', result: 'OK', mbno: r.mbno, detail: { by: staff, id } });
     return issued;
   }
 
   async rejectRequest(id: number, staff: string, note?: string) {
-    const r = await this.getRequest(id);
-    if (!['NEW', 'CALLED_BACK'].includes(r.status)) throw new BadRequestException('This request is already closed');
-    await this.ds.query(`UPDATE mobile_activation_request SET status = 'REJECTED', handled_by = $2, handled_at = now(), note = COALESCE($3, note) WHERE id = $1`, [id, staff, note?.slice(0, 500) ?? null]);
+    const r = { mbno: (await this.claimRequest(id, 'REJECTED', staff, note)).mbno };
     // No other open request and never activated: go back to "not activated".
     await this.ds.query(
       `UPDATE mobile_account SET status = 'NOT_ACTIVATED', updated_at = now()

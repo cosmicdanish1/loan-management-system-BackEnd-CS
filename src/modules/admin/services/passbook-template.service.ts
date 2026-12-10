@@ -19,8 +19,10 @@ export class PassbookTemplateService {
         });
     }
 
-    async findOne(id: number): Promise<PassbookTemplate> {
-        const template = await this.templateRepository.findOne({
+    // ES-928: see certificate-template.service.ts
+    async findOne(id: number, manager?: import('typeorm').EntityManager): Promise<PassbookTemplate> {
+        const repo = manager ? manager.getRepository(PassbookTemplate) : this.templateRepository;
+        const template = await repo.findOne({
             where: { id },
             relations: ['fields', 'pageSettings'],
         });
@@ -85,13 +87,13 @@ export class PassbookTemplateService {
             }));
             await manager.save(fields);
 
-            return this.findOne(savedTemplate.id);
+            return this.findOne(savedTemplate.id, manager);
         });
     }
 
     async update(id: number, dto: UpdatePassbookTemplateDto): Promise<PassbookTemplate> {
         return this.dataSource.transaction(async (manager) => {
-            const existing = await this.findOne(id);
+            const existing = await this.findOne(id, manager);
 
             if (dto.isDefault && !existing.isDefault) {
                 await manager.update(PassbookTemplate,
@@ -123,7 +125,7 @@ export class PassbookTemplateService {
             }));
             await manager.save(newFields);
 
-            return this.findOne(id);
+            return this.findOne(id, manager);
         });
     }
 

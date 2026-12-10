@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Get, Param, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Post, Body, Get, Param, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { MemberAdminService } from '../services/member-admin.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
@@ -19,6 +19,9 @@ export class MemberAdminController {
     @ApiOperation({ summary: 'Transfer member to a new office' })
     @ApiResponse({ status: 200, description: 'Member transferred successfully' })
     async transferMember(@Body() data: { memberNo: number; newOfficeId: string }) {
-        return this.service.updateOffice(data.memberNo, data.newOfficeId);
+        // ES-1022: a plain field message instead of the generic "Database Error"
+        if (!/^\d{1,12}$/.test(String(data?.memberNo ?? '').trim())) throw new BadRequestException('memberNo must be a number');
+        if (!/^\d{1,9}$/.test(String(data?.newOfficeId ?? '').trim())) throw new BadRequestException('newOfficeId must be a number');
+        return this.service.updateOffice(Number(data.memberNo), String(data.newOfficeId).trim());
     }
 }

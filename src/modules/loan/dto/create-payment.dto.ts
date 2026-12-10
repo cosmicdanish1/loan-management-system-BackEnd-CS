@@ -7,8 +7,7 @@ import {
   IsOptional,
   IsPositive,
   IsIn,
-  Length,
-} from 'class-validator';
+  Length, Min, Max } from 'class-validator';
 
 export class CreateLoanPaymentDto {
   @ApiProperty({
@@ -54,7 +53,9 @@ export class CreateLoanPaymentDto {
     required: false,
   })
   @IsOptional()
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(99999999999.99)
   penaltyAmount?: number;
 
   @ApiProperty({

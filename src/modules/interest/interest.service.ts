@@ -36,6 +36,9 @@ const MAX_INTEREST_RATE = 50;
  * RD/CD engine. This generic period run used to credit RD to A1002 (REGULAR LOAN) and later L1004 with a placeholder
  * expense head; it no longer accepts the RD type at all, so RD/CD interest can only be posted the legacy way.
  */
+/** The account types an interest run can be made for here (RD/CD have their own yearly closing) */
+export const INTEREST_ACCOUNT_TYPES = ['SB', 'FD'];
+
 function assertSbTypeEnabled(accountType: string | undefined): void {
   if (String(accountType ?? 'SB').trim().toUpperCase() === 'SB') assertSbEnabled();
 }
@@ -964,6 +967,17 @@ export class InterestService implements OnModuleInit {
     try {
       const problem = interestParameterProblem(dto);
       if (problem) return { valid: false, message: problem };
+      // ES-954: same account-type rules as the real run (an unknown type used to be "valid", a disabled SB too)
+      const typeCode = String(dto.accountType || 'SB').trim().toUpperCase();
+      try {
+        assertNotRdCd(typeCode);
+        if (!INTEREST_ACCOUNT_TYPES.includes(typeCode)) {
+          return { valid: false, message: `Unknown account type '${dto.accountType}'. Use ${INTEREST_ACCOUNT_TYPES.join(' or ')}.` };
+        }
+        assertSbTypeEnabled(typeCode);
+      } catch (e: any) {
+        return { valid: false, message: e?.message || 'Account type is not allowed' };
+      }
       const fromDate = new Date(dto.fromDate);
       const toDate = new Date(dto.toDate);
 

@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsArray, ValidateNested, IsOptional } from 'class-validator';
+import { IsString, IsNumber, IsArray, ValidateNested, IsOptional , Min, Max, ArrayMaxSize} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CDDistributionItemDto {
@@ -8,10 +8,14 @@ export class CDDistributionItemDto {
     @IsString()
     memberName: string;
 
-    @IsNumber()
+    @IsNumber({ maxDecimalPlaces: 2 })
+    @Min(-99999999999.99)
+    @Max(99999999999.99)
     currentBalance: number;
 
-    @IsNumber()
+    @IsNumber({ maxDecimalPlaces: 2 })
+    @Min(0)
+    @Max(99999999999.99)
     postAmount: number;
 }
 
@@ -19,10 +23,13 @@ export class PostCDTransactionDto {
     @IsString()
     incomeHeadCode: string;
 
-    @IsNumber()
+    @IsNumber({ maxDecimalPlaces: 2 })
+    @Min(0)
+    @Max(99999999999.99)
     totalAmount: number;
 
     @IsArray()
+    @ArrayMaxSize(50000)
     @ValidateNested({ each: true })
     @Type(() => CDDistributionItemDto)
     distributions: CDDistributionItemDto[];

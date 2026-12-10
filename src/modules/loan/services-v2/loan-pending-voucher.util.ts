@@ -98,3 +98,21 @@ export async function assertNoPendingVoucher(
         : 'Accept or reject that voucher in Past Transaction first';
     throw new BadRequestException(`You cannot ${action} on loan ${loancaseno} now: it has ${what}. ${next}, then come back.`);
 }
+
+/**
+ * ES-818: a closure or repayment taken by BANK must name a real bank head (the same heads the bank list of the
+ * windows offers), so the bank line is never posted to an unrelated account.
+ */
+export async function assertBankHead(runner: Runner, bankCode: string | undefined | null): Promise<void> {
+    const code = String(bankCode ?? '').trim();
+    if (!code) throw new BadRequestException('Bank mode requires the bank head code (bankCode).');
+    const r = await runner.query(
+        `SELECT 1 FROM headmaster
+          WHERE TRIM(code) = $1
+            AND (UPPER(COALESCE(headtype, '')) = 'BANK'
+                 OR (code LIKE 'A%' AND (UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%')))
+          LIMIT 1`,
+        [code],
+    );
+    if (r.length === 0) throw new BadRequestException(`${code} is not a bank account head.`);
+}

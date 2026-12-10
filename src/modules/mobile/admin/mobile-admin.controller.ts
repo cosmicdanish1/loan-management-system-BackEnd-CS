@@ -134,6 +134,7 @@ export class MobileAdminController {
     return this.svc.signOutEverywhere(this.mbno(mbno), staffName(user));
   }
 
+  @RequireMenuAction('MOBILE_CONTROL_CENTER') // ES-1023: the class-level mark is not read by the guard, so the route carries its own
   @Post('members/:mbno/verify-app-code')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Check the App Code a member reads out from his phone' })

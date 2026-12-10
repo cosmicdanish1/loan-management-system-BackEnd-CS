@@ -32,6 +32,11 @@ import {
 import { BackupService } from './backup.service';
 import { takeHeadSnapshot, readHeadSnapshot } from './day-end-snapshot';
 
+/** YYYY-MM-DD of the local calendar day (ES-1030). toISOString() gives the UTC day, which is the day before for IST midnight. */
+export function localDateText(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 @Injectable()
 export class DayEndService {
   private readonly logger = new Logger(DayEndService.name);
@@ -70,9 +75,10 @@ export class DayEndService {
       const sent = initiateDayEndDto?.processDate;
       if (userId !== 0 && sent) {
         const sentText = String(sent).slice(0, 10);
-        const pendingText = processDate.toISOString().slice(0, 10);
-        const pendingLocal = `${processDate.getFullYear()}-${String(processDate.getMonth() + 1).padStart(2, '0')}-${String(processDate.getDate()).padStart(2, '0')}`;
-        if (sentText !== pendingText && sentText !== pendingLocal) {
+        // ES-1030: only the local calendar date counts. The UTC text of an IST midnight is the day before, so comparing
+        // against it let a request for the previous (closed) day through.
+        const pendingLocal = localDateText(processDate);
+        if (sentText !== pendingLocal) {
           throw new BadRequestException(`Day-End closes the working date ${pendingLocal}, not ${sentText}. Send that date or leave it out.`);
         }
       }
@@ -437,7 +443,7 @@ export class DayEndService {
 
       this.logger.log('Starting automatic day-end processing');
       await this.initiateDayEnd(
-        { processDate: today.toISOString().split('T')[0] },
+        { processDate: localDateText(today) },
         0, // System user
       );
     } catch (error) {
@@ -533,7 +539,7 @@ export class DayEndService {
       const affectedRows = updateResult[1]; // PostgreSQL returns [rows, rowCount]
       if (affectedRows === 0) {
         throw new Error(
-          `getworkingdate row not found for date ${process.processDate.toISOString().split('T')[0]}. ` +
+          `getworkingdate row not found for date ${localDateText(process.processDate)}. ` +
           `Day-end aborted to prevent silent data corruption.`
         );
       }
@@ -554,8 +560,8 @@ export class DayEndService {
       }
 
       this.logger.log(
-        `getworkingdate updated: ${process.processDate.toISOString().split('T')[0]} → DAYEND_FLAG=Y, ` +
-        `next day ${nextDay.toISOString().split('T')[0]} inserted`
+        `getworkingdate updated: ${localDateText(process.processDate)} → DAYEND_FLAG=Y, ` +
+        `next day ${localDateText(nextDay)} inserted`
       );
 
       // Everything succeeded — commit the whole unit atomically
@@ -563,7 +569,7 @@ export class DayEndService {
       this.logger.log(`Day-end process ${processId} completed successfully`);
       try {
         AlertBridge.get()?.dayEndDone({
-          date: new Date(process.processDate).toISOString().split('T')[0],
+          date: localDateText(new Date(process.processDate)),
           seconds: Math.round((Date.now() - dayEndStartedAt) / 1000),
         });
       } catch { /* alerting must never affect day-end */ }
@@ -587,7 +593,7 @@ export class DayEndService {
 
       try {
         AlertBridge.get()?.dayEndFailed({
-          date: failedProcess?.processDate ? new Date(failedProcess.processDate).toISOString().split('T')[0] : `process ${processId}`,
+          date: failedProcess?.processDate ? localDateText(new Date(failedProcess.processDate)) : `process ${processId}`,
           error: String(error?.message ?? error),
         });
       } catch { /* alerting must never mask the real day-end error */ }
@@ -638,7 +644,7 @@ export class DayEndService {
 
   private async createBackup(processDate: Date): Promise<any> {
     const backupResult = await this.backupService.createDatabaseBackup(
-      `dayend_${processDate.toISOString().split('T')[0]}`,
+      `dayend_${localDateText(processDate)}`,
     );
     return {
       backupSize: backupResult.size,
@@ -654,7 +660,7 @@ export class DayEndService {
         'daily_transaction_summary',
         'interest_posting_report',
       ],
-      reportPath: `/reports/daily/${processDate.toISOString().split('T')[0]}`,
+      reportPath: `/reports/daily/${localDateText(processDate)}`,
     };
   }
 

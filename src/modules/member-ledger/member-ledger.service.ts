@@ -69,7 +69,9 @@ export class MemberLedgerService {
         where: { code: dto.headCode }
       });
 
-      const headName = headMaster?.head_name || dto.headCode;
+      // ES-944: an unknown head code is a 404, not echoed back as if it were a head name
+      if (!headMaster) throw new NotFoundException(`Head code ${dto.headCode} not found`);
+      const headName = headMaster.head_name || dto.headCode;
 
       // Get ledger entries for the member, head, and date range
       // FIX: Use string comparison for numeric mbno column

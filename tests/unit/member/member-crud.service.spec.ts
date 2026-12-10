@@ -59,28 +59,29 @@ describe('member/MemberCrudService.create', () => {
   });
 });
 
+// ES-888: the list now reads member_master (the table the member screens use), not the unused members table
 describe('member/MemberCrudService.findAll', () => {
-  const qb = () => { const q: any = { andWhere: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), skip: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getManyAndCount: jest.fn().mockResolvedValue([[], 25]) }; return q; };
+  const run = async (query: any, total = 25) => {
+    const t = mk(); t.ds.query.mockImplementation(async (sql: string) => (/COUNT\(\*\)::int AS n/.test(sql) ? [{ n: total }] : []));
+    const r = await t.svc.findAll(query as any); return { r, ds: t.ds };
+  };
   it('paginates and reports page count', async () => {
-    const { svc, repo } = mk(); const q = qb(); repo.createQueryBuilder.mockReturnValue(q);
-    const r = await svc.findAll({ page: 3, limit: 10 } as any);
-    expect(q.skip).toHaveBeenCalledWith(20); expect(q.take).toHaveBeenCalledWith(10);
+    const { r, ds } = await run({ page: 3, limit: 10 });
+    expect(ds.query.mock.calls[1][1].slice(-2)).toEqual([10, 20]);
     expect(r.pagination).toEqual({ page: 3, limit: 10, total: 25, pages: 3 });
   });
-  it('search text is a bound parameter', async () => {
-    const { svc, repo } = mk(); const q = qb(); repo.createQueryBuilder.mockReturnValue(q);
-    await svc.findAll({ search: "x' OR 1=1" } as any);
-    expect(q.andWhere.mock.calls[0][0]).not.toContain('1=1'); expect(q.andWhere.mock.calls[0][1]).toEqual({ search: "%x' OR 1=1%" });
+  it('search text is a bound parameter and wildcards are escaped', async () => {
+    const { ds } = await run({ search: "x' OR 1=1" });
+    expect(ds.query.mock.calls[0][0]).not.toContain('1=1'); expect(ds.query.mock.calls[0][1]).toContain("%x' OR 1=1%");
+    expect((await run({ search: '%' })).ds.query.mock.calls[0][1]).toContain('%\\%%');
   });
-  it('applies each filter once', async () => {
-    const { svc, repo } = mk(); const q = qb(); repo.createQueryBuilder.mockReturnValue(q);
-    await svc.findAll({ memberNumber: 'M', firstName: 'f', lastName: 'l', phoneNumber: 'p', email: 'e', status: 'ACTIVE' } as any);
-    expect(q.andWhere).toHaveBeenCalledTimes(6);
+  it('status ACTIVE filters on isactive', async () => {
+    const { ds } = await run({ status: 'ACTIVE' });
+    expect(ds.query.mock.calls[0][0]).toContain("isactive = 'Y'");
   });
-  it('sort column goes in orderBy (validated by the DTO IsIn list)', async () => {
-    const { svc, repo } = mk(); const q = qb(); repo.createQueryBuilder.mockReturnValue(q);
-    await svc.findAll({ sortBy: 'firstName', sortOrder: 'ASC' } as any);
-    expect(q.orderBy).toHaveBeenCalledWith('member.firstName', 'ASC');
+  it('sort column is whitelisted', async () => {
+    const { ds } = await run({ sortBy: 'firstName', sortOrder: 'ASC' });
+    expect(ds.query.mock.calls[1][0]).toMatch(/ORDER BY f_name ASC/);
   });
 });
 
@@ -93,8 +94,8 @@ describe('member/MemberCrudService.findOne / update / remove / statistics', () =
     expect(await svc.findOne(5)).toEqual({ mbno: 5 });
   });
   it('statistics counts each status', async () => {
-    const { svc, repo } = mk(); repo.count.mockResolvedValueOnce(10).mockResolvedValueOnce(6).mockResolvedValueOnce(3).mockResolvedValueOnce(1);
-    expect(await svc.getStatistics()).toEqual({ totalMembers: 10, activeMembers: 6, inactiveMembers: 3, suspendedMembers: 1 });
+    const { svc, ds } = mk(); ds.query.mockResolvedValue([{ total: 10, active: 6, inactive: 4 }]);
+    expect(await svc.getStatistics()).toEqual({ totalMembers: 10, activeMembers: 6, inactiveMembers: 4, suspendedMembers: 0 });
   });
   it('update 404 for an unknown member', async () => {
     await expect(mk().svc.update(1, {} as any)).rejects.toThrow(NotFoundException);

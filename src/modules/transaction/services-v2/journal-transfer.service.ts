@@ -114,12 +114,17 @@ export class JournalTransferService {
             const uniqueMbnos = [...new Set(postingRows.filter(r => r.mbno).map(r => r.mbno))];
             if (uniqueMbnos.length > 0) {
                 const validMembers = await queryRunner.query(
-                    `SELECT mbno FROM member_master WHERE mbno = ANY($1)`, [uniqueMbnos]
+                    `SELECT mbno, isactive FROM member_master WHERE mbno = ANY($1)`, [uniqueMbnos]
                 );
                 const validMbnoSet = new Set(validMembers.map((m: any) => Number(m.mbno)));
                 const invalidMbnos = uniqueMbnos.filter(mbno => !validMbnoSet.has(Number(mbno)));
                 if (invalidMbnos.length > 0) {
                     throw new BadRequestException(`Unknown member number(s): ${invalidMbnos.join(', ')}`);
+                }
+                // ES-1004: a journal never posts to a member who has been marked inactive (same rule as demand generation)
+                const inactiveMbnos = validMembers.filter((m: any) => String(m.isactive ?? '').trim().toUpperCase() === 'N').map((m: any) => Number(m.mbno));
+                if (inactiveMbnos.length > 0) {
+                    throw new BadRequestException(`Inactive member number(s): ${inactiveMbnos.join(', ')}. A journal cannot be posted to an inactive member.`);
                 }
             }
 

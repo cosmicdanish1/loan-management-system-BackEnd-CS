@@ -87,8 +87,12 @@ describe('admin/MemberFundsService', () => {
     const r = repo({ findOne: jest.fn().mockResolvedValue(existing ?? null), manager: { query: jest.fn().mockResolvedValue(member ? [member] : []) } });
     return { svc: new MemberFundsService(r), r };
   };
+  it('findByMember: a member that does not exist is a 404 (ES-986)', async () => {
+    const { svc } = mk();
+    await expect(svc.findByMember(999999999)).rejects.toThrow(/not found/);
+  });
   it('findByMember returns zero defaults for a member without a row', async () => {
-    const { svc, r } = mk(); r.query = jest.fn().mockResolvedValue([{ loantype: 'RLN', op: 0, inst: 3674 }]);
+    const { svc, r } = mk({ mbno: 5 }); r.query = jest.fn().mockResolvedValue([{ loantype: 'RLN', op: 0, inst: 3674 }]);
     expect(await svc.findByMember(5)).toMatchObject({ memberNo: 5, monthlyContributionInstallment: 0, sharesInstallment: 0, rlnAmt: 3674, elnAmt: 0 });
   });
   it('getMemberList returns text member numbers', async () => {

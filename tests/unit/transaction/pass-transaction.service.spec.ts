@@ -252,6 +252,7 @@ describe('PassTransactionService reversal', () => {
     const { service, calls } = build({
       header: { ...journalHeader(), voucherType: 'PAYMENT', status: 'POSTED', remarks: 'LOAN_CASE:LC1' },
       loanMasterRows: [{ mbno: 1001, loantype: 'RLN', loan_amt: '5000' }],
+      balances: { '1001': 5000 },
     });
 
     await service.reverseTransaction('P1');
@@ -259,7 +260,7 @@ describe('PassTransactionService reversal', () => {
     expect(calls.some(({ sql }) => sql.includes('DELETE FROM loan_schedule_versions'))).toBe(true);
     expect(calls.some(({ sql }) => sql.includes('DELETE FROM loan_rb_schedule'))).toBe(true);
     expect(calls.some(({ sql }) => sql.includes('DELETE FROM loan_master'))).toBe(true);
-    expect(calls.find(({ sql }) => sql.includes('UPDATE member_balances SET regularloan = GREATEST'))?.params)
+    expect(calls.find(({ sql }) => sql.includes('UPDATE member_balances SET regularloan = COALESCE(regularloan, 0) - $1'))?.params)
       .toEqual([5000, 1001]);
     expect(calls.find(({ sql }) => sql.includes("UPDATE loan_pending SET flg_paid = 'N'"))).toBeDefined();
   });
@@ -268,6 +269,7 @@ describe('PassTransactionService reversal', () => {
     const { service, calls } = build({
       header: { ...journalHeader(), voucherType: 'PAYMENT', status: 'POSTED', remarks: 'LOAN_CASE:LC1' },
       loanMasterRows: [{ mbno: 1001, loantype: 'RLN', loan_amt: '5000' }],
+      balances: { '1001': 5000 },
       ledgerRows: [{ mbno: 1001, trans_amt: '2500' }, { mbno: 1001, trans_amt: '300.5' }],
     });
     await service.reverseTransaction('P1');
@@ -301,6 +303,7 @@ describe('PassTransactionService reversal', () => {
     const { service, calls } = build({
       header: { ...journalHeader(), voucherType: 'PAYMENT', status: 'POSTED', remarks: 'LOAN_CASE:LC1' },
       loanMasterRows: [{ mbno: 1001, loantype: 'RLN', loan_amt: '5000' }],
+      balances: { '1001': 5000 },
     });
     await service.reverseTransaction('P1');
     expect(calls.some(({ sql }) => sql.includes('UPDATE member_balances SET compulsory_deposit'))).toBe(false);

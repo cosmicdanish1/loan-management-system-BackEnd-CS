@@ -8,8 +8,7 @@ import {
   IsOptional,
   IsArray,
   IsBoolean,
-  IsInt,
-} from 'class-validator';
+  IsInt, ArrayMaxSize, MaxLength, Matches } from 'class-validator';
 import { NewPassword } from '../../shared/utils/password-policy';
 import { UserRole, UserPermission } from '../../auth/entities/user.entity';
 
@@ -42,6 +41,8 @@ export class CreateUserDto {
     description: 'User first name',
     example: 'John',
   })
+  @MaxLength(50, { message: "First name can be at most 50 characters." })
+  @Matches(/\S/, { message: "First name cannot be blank." })
   @IsString()
   @IsNotEmpty()
   firstName: string;
@@ -50,6 +51,8 @@ export class CreateUserDto {
     description: 'User last name',
     example: 'Doe',
   })
+  @MaxLength(50, { message: "Last name can be at most 50 characters." })
+  @Matches(/\S/, { message: "Last name cannot be blank." })
   @IsString()
   @IsNotEmpty()
   lastName: string;
@@ -69,6 +72,7 @@ export class CreateUserDto {
     required: false,
   })
   @IsArray()
+  @ArrayMaxSize(200)
   @IsEnum(UserPermission, { each: true })
   @IsOptional()
   permissions?: UserPermission[];
@@ -87,6 +91,7 @@ export class CreateUserDto {
     example: '/uploads/avatars/user-1.jpg',
     required: false,
   })
+  @MaxLength(700000, { message: "The profile photo is too large (500 KB at most)." }) // ES-790
   @IsString()
   @IsOptional()
   avatar?: string;
@@ -106,6 +111,7 @@ export class CreateUserDto {
     type: [Number],
   })
   @IsArray()
+  @ArrayMaxSize(1000)
   @IsInt({ each: true })
   @IsOptional()
   menuIds?: number[];

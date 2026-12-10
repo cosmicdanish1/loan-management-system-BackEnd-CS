@@ -187,6 +187,7 @@ describe('rd/RdBalanceEventsService.withdrawAndPost (ES-579)', () => {
     const calls: any[] = [];
     const run = jest.fn(async (sql: string, p?: any[]) => {
       calls.push([sql, p]);
+      if (/start_date <= \$1::date/.test(sql)) return [{ yearcode: 3 }]; // ES-848: the year that holds the posting date
       if (/getworkingdate|FROM yearend/.test(sql)) return []; // day and year open
       if (/FROM rd_financial_year_summary/.test(sql)) return [];
       if (/FROM member_master/.test(sql)) return [{ mbno: 5 }];

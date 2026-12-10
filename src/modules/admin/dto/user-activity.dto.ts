@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsOptional, IsDateString } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsDateString, MaxLength } from 'class-validator';
 
 export class UserActivityDto {
   @ApiProperty({
@@ -8,6 +8,7 @@ export class UserActivityDto {
   })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(50)
   activityType: string;
 
   @ApiProperty({
@@ -16,6 +17,7 @@ export class UserActivityDto {
   })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(1000)
   description: string;
 
   @ApiProperty({

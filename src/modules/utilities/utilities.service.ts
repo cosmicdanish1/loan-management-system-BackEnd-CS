@@ -147,7 +147,15 @@ export class UtilitiesService {
     }
   }
 
+  /** ES-926: text such as "abc" is a plain 400 naming the field, not a swallowed database error. */
+  private memberNoOrThrow(memberNo: any): number {
+    const v = String(memberNo ?? '').trim();
+    if (!/^\d{1,12}$/.test(v)) throw new BadRequestException('memberNo must be a number');
+    return Number(v);
+  }
+
   async getMemberBalance(memberNo: string): Promise<any> {
+    this.memberNoOrThrow(memberNo);
     try {
       this.logger.log(`Getting balance for member: ${memberNo}`);
 
@@ -165,7 +173,7 @@ export class UtilitiesService {
       const memberResult = await this.dataSource.query(memberQuery, [parseInt(memberNo)]);
 
       if (memberResult.length === 0) {
-        return null;
+        throw new NotFoundException(`Member ${memberNo} not found`);
       }
 
       const member = memberResult[0];
@@ -221,7 +229,7 @@ export class UtilitiesService {
 
     } catch (error) {
       this.logger.error(`Error getting balance for member ${memberNo}:`, error);
-      return null;
+      throw error; // ES-926: a failure is an error answer, never a 200 with null
     }
   }
 
@@ -310,11 +318,12 @@ export class UtilitiesService {
 
     } catch (error) {
       this.logger.error('Error getting loan rates:', error);
-      return [];
+      throw error; // ES-926
     }
   }
 
   async getMemberEligibility(memberNo: string): Promise<any> {
+    this.memberNoOrThrow(memberNo);
     try {
       this.logger.log(`Getting loan eligibility for member: ${memberNo}`);
 
@@ -332,7 +341,7 @@ export class UtilitiesService {
       const memberResult = await this.dataSource.query(memberQuery, [parseInt(memberNo)]);
 
       if (memberResult.length === 0) {
-        return null;
+        throw new NotFoundException(`Member ${memberNo} not found`);
       }
 
       const member = memberResult[0];
@@ -395,7 +404,7 @@ export class UtilitiesService {
 
     } catch (error) {
       this.logger.error(`Error getting member eligibility for ${memberNo}:`, error);
-      return null;
+      throw error; // ES-926
     }
   }
 
@@ -1093,8 +1102,20 @@ export class UtilitiesService {
       }
     } else {
       if (!Number.isInteger(memberNo) || memberNo <= 0) throw new BadRequestException('Member number must be a valid member number.');
-      const member = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno = $1`, [memberNo]);
+      const member = await this.dataSource.query(`SELECT isactive FROM member_master WHERE mbno = $1`, [memberNo]);
       if (member.length === 0) throw new BadRequestException(`Member ${memberNo} does not exist.`);
+      // ES-841: no voucher for a member who has been made inactive
+      if (member.every((m: any) => String(m.isactive ?? 'Y').toUpperCase() === 'N')) throw new BadRequestException(`Member ${memberNo} is inactive; activate the member before posting a voucher.`);
+    }
+
+    // ES-862: cheque number (10 characters at most) and cheque date (a real date, not years away) are checked here, not by the database
+    const chequeNoText = String(data.cheqNo ?? '').trim();
+    if (chequeNoText.length > 10) throw new BadRequestException('Cheque number can be at most 10 characters.');
+    if (data.cheqDate !== undefined && data.cheqDate !== null && String(data.cheqDate).trim() !== '') {
+      const cd = new Date(data.cheqDate);
+      if (Number.isNaN(cd.getTime())) throw new BadRequestException('The cheque date is not a valid date.');
+      const y = cd.getFullYear();
+      if (y < 2000 || y > new Date().getFullYear() + 1) throw new BadRequestException('The cheque date is out of range.');
     }
 
     if (data.transDate) {
@@ -1123,6 +1144,8 @@ export class UtilitiesService {
     if (data.modeOfPay === 'B' && data.receiptType !== undefined && !String(data.cheqNo ?? '').trim()) {
       throw new BadRequestException('Enter the cheque number for a bank / cheque receipt.');
     }
+    // ES-860: a bank receipt / payment must name the bank account (else Cash in Hand is moved but booked as a transfer)
+    if (data.modeOfPay === 'B' && !bankHead) throw new BadRequestException('Select the bank account for a bank / cheque voucher.');
     if (isBankMode && bankHead) {
       const banks = await this.dataSource.query(
         `SELECT 1 FROM headmaster WHERE TRIM(code) = $1 AND (UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%') LIMIT 1`, [bankHead]);
@@ -1133,8 +1156,10 @@ export class UtilitiesService {
     const manualNo = String(data.voucherNo ?? '').trim();
     if (manualNo) {
       if (manualNo.length > 20) throw new BadRequestException('Voucher number can be at most 20 characters.');
+      // ES-861: also against the ledger (migrated vouchers have rows there but no vouchers header)
       const dup = await this.dataSource.query(`SELECT 1 FROM vouchers WHERE "voucherNumber" = $1 LIMIT 1`, [manualNo]);
-      if (dup.length > 0) throw new BadRequestException(`Voucher number ${manualNo} already exists.`);
+      const inLedger = dup.length > 0 ? [] : await this.dataSource.query(`SELECT 1 FROM transactions WHERE receipt_vchr_no = $1 LIMIT 1`, [manualNo]);
+      if (dup.length > 0 || inLedger.length > 0) throw new BadRequestException(`Voucher number ${manualNo} already exists.`);
     }
 
     if (!Array.isArray(data.rows) || data.rows.length === 0) throw new BadRequestException('At least one row is required.');
@@ -1146,6 +1171,8 @@ export class UtilitiesService {
       if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6) throw new BadRequestException(`Row ${i + 1}: amount can have at most 2 decimals.`);
       row.amount = amount;
       row.code = row.code.trim();
+      // ES-840: Cash in Hand is the counter leg of the voucher, never a row of its own
+      if (row.code === 'A1001') throw new BadRequestException(`Row ${i + 1}: Cash in Hand (A1001) is the counter account; do not use it as a row.`);
       // ES-609: every row carries an account type (from the head when the screen did not send one)
       if (!row.accType || !String(row.accType).trim()) row.accType = ACC_TYPE_BY_HEAD[row.code] || 'OTH';
       // ES-611: the RD serial number typed on a row (digits only)

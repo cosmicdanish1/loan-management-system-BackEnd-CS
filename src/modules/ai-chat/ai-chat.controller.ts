@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Body, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -9,6 +9,24 @@ import { AiChatService } from './ai-chat.service';
 import { KnowledgeService } from './knowledge.service';
 
 // Staff assistant: every call needs a signed-in employee (ES-439), so limits and the log are per person.
+/**
+ * ES-986: a request with no messages, or no readable question, is refused (400) before anything is logged or sent to a provider.
+ * It used to answer 201 and write an empty-question row into ai_chat_logs on every call.
+ */
+export function assertChatMessages(messages: any): Array<{ role: string; content: string }> {
+  if (!Array.isArray(messages) || messages.length === 0) throw new BadRequestException('messages must be a non-empty list');
+  if (messages.length > 100) throw new BadRequestException('messages can hold at most 100 entries');
+  for (const m of messages) {
+    if (!m || typeof m !== 'object' || typeof m.role !== 'string' || typeof m.content !== 'string') {
+      throw new BadRequestException('each message needs a text role and a text content');
+    }
+    if (m.content.length > 20000) throw new BadRequestException('a message can be at most 20000 characters');
+  }
+  const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+  if (!lastUser || !lastUser.content.trim()) throw new BadRequestException('the last user message must not be empty');
+  return messages;
+}
+
 @ApiTags('AI Chat')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -23,7 +41,7 @@ export class AiChatController {
   @ApiOperation({ summary: 'Chat with AI assistant' })
   async chat(@Body() body: { messages: Array<{ role: string; content: string }>; route?: string }, @Req() req?: any) {
     const user = req?.user;
-    return this.aiChatService.chat(body?.messages || [], {
+    return this.aiChatService.chat(assertChatMessages(body?.messages), {
       userId: user?.id != null ? String(user.id) : undefined,
       username: user?.susername || user?.username,
       role: user?.role?.name || user?.role || user?.userLevel,
@@ -61,7 +79,7 @@ export class AiChatController {
       route: typeof body?.route === 'string' ? body.route : undefined,
     };
     try {
-      const result = await this.aiChatService.chat(body?.messages || [], ctx, (text) => {
+      const result = await this.aiChatService.chat(assertChatMessages(body?.messages), ctx, (text) => {
         begin();
         write({ type: 'delta', text });
       });

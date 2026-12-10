@@ -123,7 +123,7 @@ export class SearchService {
         FROM member_master m
         LEFT JOIN division_master d ON m.officeno = d.officeno
         WHERE (
-          LOWER(m.f_name || ' ' || COALESCE(m.m_name, '') || ' ' || m.l_name) LIKE $1
+          LOWER(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')) LIKE $1
           OR m.mbno::text LIKE $1
           OR LOWER(COALESCE(d.name, '')) LIKE $1
           OR LOWER(COALESCE(m.desig, '')) LIKE $1
@@ -149,7 +149,7 @@ export class SearchService {
       if (members.length > 0) {
         console.log(`🔍 [SEARCH] Sample member data:`, {
           mbno: members[0].mbno,
-          name: `${members[0].f_name} ${members[0].l_name}`,
+          name: `${members[0].f_name || ''} ${members[0].l_name || ''}`.trim(),
           office: members[0].office_name
         });
       }
@@ -263,7 +263,7 @@ export class SearchService {
         LEFT JOIN division_master d ON m.officeno = d.officeno
         LEFT JOIN wingmast w ON w.wingno = m.wingno
         WHERE (
-          LOWER(m.f_name || ' ' || COALESCE(m.m_name, '') || ' ' || m.l_name) LIKE $1
+          LOWER(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')) LIKE $1
           OR m.mbno::text LIKE $1
           OR LOWER(d.name) LIKE $1
         )
@@ -293,7 +293,7 @@ export class SearchService {
         srNo: member.sr_no !== null && member.sr_no !== undefined && Number(member.sr_no) !== 0
           ? String(Math.trunc(Number(member.sr_no))) : undefined,
         date: member.memb_date ? new Date(member.memb_date).toLocaleDateString('en-GB') : undefined,
-        relevance: this.calculateRelevance(searchTerm, member.f_name + ' ' + member.l_name + ' ' + member.mbno)
+        relevance: this.calculateRelevance(searchTerm, `${member.f_name || ''} ${member.l_name || ''} ${member.mbno}`)
       }));
 
     } catch (error) {
@@ -373,39 +373,26 @@ export class SearchService {
    */
   private async searchTransactions(searchTerm: string, limit: number): Promise<SearchResult[]> {
     try {
-      const query = `
-        SELECT 
-          lm.loancaseno,
-          lm.mbno,
-          lm.loan_amt,
-          lm.payment_date,
-          lm.loantype,
-          lm.purpose,
-          m.f_name,
-          m.l_name
-        FROM loan_master lm
-        LEFT JOIN member_master m ON lm.mbno = m.mbno
-        WHERE (
-          lm.mbno::text LIKE $1
-          OR lm.loancaseno::text LIKE $1
-          OR LOWER(lm.purpose) LIKE $1
-          OR LOWER(m.f_name || ' ' || COALESCE(m.l_name, '')) LIKE $1
-        )
-        AND lm.loancaseno IS NOT NULL
-        ORDER BY lm.payment_date DESC
-        LIMIT $2
-      `;
-
-      const transactions = await this.dataSource.query(query, [searchTerm, limit]);
-
-      return transactions.map((txn: any) => ({
-        id: `transaction-${txn.loancaseno}`,
+      // ES-987: a transaction is a ledger posting, found by its voucher number (exact, so the index is used). It used to
+      // return loan rows labelled "Transaction", so every loan showed up twice under type=all.
+      const raw = searchTerm.slice(1, -1).replace(/\\([\\%_])/g, '$1').trim();
+      if (!raw) return [];
+      const rows = await this.dataSource.query(
+        `SELECT trans_no, trans_date, trans_type, trans_amt, receipt_vchr_no, mbno, narration
+           FROM ledger
+          WHERE receipt_vchr_no = $1 OR receipt_vchr_no = upper($1)
+          ORDER BY trans_date DESC, ledgerid DESC LIMIT $2`,
+        [raw, limit],
+      );
+      return rows.map((t: any) => ({
+        id: `transaction-${t.trans_no}-${t.receipt_vchr_no}`,
         type: 'transaction' as const,
-        title: `${txn.loantype || 'Loan'} Transaction`,
-        subtitle: `Amount: ₹${parseFloat(txn.loan_amt || 0).toLocaleString()}`,
-        details: `${txn.f_name || ''} ${txn.l_name || ''}`.trim() + ` - ${txn.purpose || 'Loan Payment'}`,
-        date: txn.payment_date ? new Date(txn.payment_date).toLocaleDateString('en-GB') : undefined,
-        relevance: this.calculateRelevance(searchTerm, txn.loancaseno + ' ' + txn.purpose)
+        title: `Voucher ${t.receipt_vchr_no}`,
+        subtitle: `${t.trans_type === 'CR' ? 'Credit' : t.trans_type === 'DR' ? 'Debit' : t.trans_type || ''} ₹${parseFloat(t.trans_amt || 0).toLocaleString()}`.trim(),
+        details: `Member ${t.mbno ?? '-'} - ${t.narration || 'No narration'}`,
+        date: t.trans_date ? new Date(t.trans_date).toLocaleDateString('en-GB') : undefined,
+        memberNo: t.mbno != null ? String(t.mbno) : undefined,
+        relevance: 100,
       }));
 
     } catch (error) {
@@ -436,7 +423,7 @@ export class SearchService {
           lm.loancaseno::text LIKE $1
           OR lm.mbno::text LIKE $1
           OR LOWER(lm.purpose) LIKE $1
-          OR LOWER(m.f_name || ' ' || COALESCE(m.l_name, '')) LIKE $1
+          OR LOWER(COALESCE(m.f_name, '') || ' ' || COALESCE(m.l_name, '')) LIKE $1
         )
         AND lm.loancaseno IS NOT NULL
         ORDER BY lm.payment_date DESC
@@ -512,7 +499,7 @@ export class SearchService {
         SELECT DISTINCT 
           CASE 
             WHEN m.mbno::text LIKE $1 THEN m.mbno::text
-            ELSE m.f_name || ' ' || COALESCE(m.m_name, '') || ' ' || m.l_name
+            ELSE COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')
           END as suggestion,
           CASE 
             WHEN m.mbno::text LIKE $1 THEN 1
@@ -520,7 +507,7 @@ export class SearchService {
           END as sort_order
         FROM member_master m
         WHERE (
-          LOWER(m.f_name || ' ' || COALESCE(m.m_name, '') || ' ' || m.l_name) LIKE $1
+          LOWER(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')) LIKE $1
           OR m.mbno::text LIKE $1
         )
         AND m.mbno IS NOT NULL

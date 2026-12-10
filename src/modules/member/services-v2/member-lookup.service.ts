@@ -97,18 +97,18 @@ export class MemberLookupService {
         const [loans, sbs, rds] = await Promise.all([
             this.dataSource.query(
                 `SELECT l.loancaseno::text AS no, l.mbno::text AS mbno, ${name} AS name, COALESCE(l.balance, 0) AS balance,
-                        l.loantype::text AS loantype, COALESCE(l.loan_amt, 0) AS amt
+                        COALESCE(NULLIF(TRIM(l.loantype::text), ''), 'Unknown') AS loantype, COALESCE(l.loan_amt, 0) AS amt
                    FROM loan_master l LEFT JOIN member_master m ON m.mbno = l.mbno
                   WHERE l.loancaseno::text LIKE $1 OR l.mbno::text = $2
-                  ORDER BY (COALESCE(l.balance, 0) <> 0) DESC, l.loancaseno DESC LIMIT 5`, [prefix, digits]),
+                  ORDER BY (COALESCE(l.balance, 0) <> 0) DESC, l.loancaseno DESC LIMIT 50`, [prefix, digits]),
             this.dataSource.query(
                 `SELECT s.acc_no::text AS no, s.mbno::text AS mbno, ${name} AS name, COALESCE(s.balance, 0) AS balance, COALESCE(s.status, '') AS status
                    FROM sbmaster s LEFT JOIN member_master m ON m.mbno::text = s.mbno::text
-                  WHERE s.acc_no::text LIKE $1 OR s.mbno::text = $2 ORDER BY s.acc_no LIMIT 5`, [prefix, digits]),
+                  WHERE s.acc_no::text LIKE $1 OR s.mbno::text = $2 ORDER BY s.acc_no LIMIT 50`, [prefix, digits]),
             this.dataSource.query(
                 `SELECT f.account_number::text AS no, f.mbno::text AS mbno, ${name} AS name, COALESCE(f.fdamount, 0) AS balance, COALESCE(f.status, '') AS status
                    FROM fdmaster f LEFT JOIN member_master m ON m.mbno = f.mbno
-                  WHERE f.fdrdflag = 'R' AND (f.account_number::text LIKE $1 OR f.mbno::text = $2) ORDER BY f.account_number LIMIT 5`, [prefix, digits]),
+                  WHERE f.fdrdflag = 'R' AND (f.account_number::text LIKE $1 OR f.mbno::text = $2) ORDER BY f.account_number LIMIT 50`, [prefix, digits]),
         ]);
 
         const out: Array<{ kind: 'loan' | 'sb' | 'rd'; accountNo: string; memberNo: string; memberName: string; balance: number; status: string; extra: string }> = [];

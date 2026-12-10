@@ -586,6 +586,9 @@ export class VoucherService {
     async getVoucherDetails(voucherNo: string) {
         // Implement if needed for specific view, similar to getPendingVouchers item fetch
         const pending = await this.getPendingVouchers();
-        return pending.find(v => v.voucherNo === voucherNo) || null;
+        const found = pending.find(v => v.voucherNo === voucherNo);
+        // ES-940: an unknown (or already passed) voucher is 404, not a 200 with null
+        if (!found) throw new NotFoundException(`Voucher ${voucherNo} not found among the pending vouchers`);
+        return found;
     }
 }

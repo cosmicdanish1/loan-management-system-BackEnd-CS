@@ -51,9 +51,9 @@ describe('loan/LoanSuretyService.changeLoanSurety', () => {
     expect(r).toMatchObject({ success: true, memberNo: '5', loanCaseNo: '77', updatedTables: { loan_pending: true, suretymaster: true } });
     expect(t.qr.commitTransaction).toHaveBeenCalledTimes(1);
   });
-  it('a missing second surety is stored as NULL', async () => {
+  it('a missing second surety is stored as 0, the same as the Application window (ES-811)', async () => {
     const t = mk(); await t.svc.changeLoanSurety('77', { surety1: '8' });
-    expect(t.qr.query.mock.calls.find((c: any[]) => /UPDATE loan_pending/.test(c[0]))[1]).toEqual(['8', null, '77']);
+    expect(t.qr.query.mock.calls.find((c: any[]) => /UPDATE loan_pending/.test(c[0]))[1]).toEqual(['8', '0', '77']);
   });
   it('a member cannot stand surety for his own loan', async () => {
     const t = mk(); await expect(t.svc.changeLoanSurety('77', { surety1: '5' })).rejects.toThrow();

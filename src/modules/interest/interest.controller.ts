@@ -47,6 +47,7 @@ export class InterestController {
     return this.interestService.updateSavingInterest(dto);
   }
 
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST') // ES-1004
   @Post('preview-calculation')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Preview interest calculation without saving to database' })
@@ -61,6 +62,7 @@ export class InterestController {
     return this.interestService.previewInterestCalculation(dto);
   }
 
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST') // ES-1004
   @Post('preview-yearly-fund')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Preview yearly fund (Interest, Dividend, Insurance) calculation' })
@@ -91,6 +93,7 @@ export class InterestController {
     return this.interestService.processYearlyFundProcess(dto, false, req?.user?.username || 'SYSTEM');
   }
 
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST') // ES-1004
   @Post('validate-parameters')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Validate interest calculation parameters' })
@@ -104,6 +107,7 @@ export class InterestController {
     return this.interestService.validateInterestParameters(dto);
   }
 
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST') // ES-1004
   @Get('history')
   @ApiOperation({ summary: 'Get interest calculation history' })
   @ApiResponse({
@@ -115,6 +119,7 @@ export class InterestController {
     return this.interestService.getInterestHistory();
   }
 
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST') // ES-1004
   @Get('current-rate')
   @ApiOperation({ summary: 'Get current interest rate for savings accounts' })
   @ApiResponse({

@@ -23,7 +23,7 @@ describe('member token validation (MemberJwtStrategy)', () => {
   it('accepts a member token for an ACTIVE account on a trusted phone', async () => {
     const { strategy, ds } = memberStrategy([{ status: 'ACTIVE', revoked: false }]);
     await expect(strategy.validate(good as any)).resolves.toEqual({ kind: 'member', mbno: '900000123', deviceId: 7 });
-    expect(ds.query).toHaveBeenCalledWith(expect.stringContaining('mobile_account'), ['900000123', 7]);
+    expect(ds.query).toHaveBeenCalledWith(expect.stringContaining('mobile_account'), ['900000123', 7, null]);
   });
 
   it.each([

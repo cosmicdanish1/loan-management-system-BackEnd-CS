@@ -1,3 +1,4 @@
+import { ParseIdPipe, parseDateInput } from '../../../common/pipes/query-parse.pipes';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 import { BadRequestException, Body, Controller, Get, Param, Post, Req, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -21,14 +22,14 @@ export class RdRepaymentController {
 
     @Get(':mbno/:yearcode/pending')
     @ApiOperation({ summary: "A member's 12 RD months for the financial year, with each one's current payment status" })
-    async getPending(@Param('mbno') mbno: string, @Param('yearcode', ParseIntPipe) yearcode: number) {
+    async getPending(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         // No manual {success,data} wrapper -- see rd-member-config.controller.ts's comment.
         return this.service.getPendingInstallments(mbno, yearcode);
     }
 
     @Get(':mbno/:yearcode/summary')
     @ApiOperation({ summary: "RD/CD balance, monthly amount, paid this year, locked amount and latest credits for the repayment screen" })
-    async getSummary(@Param('mbno') mbno: string, @Param('yearcode', ParseIntPipe) yearcode: number) {
+    async getSummary(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         return this.service.getSummary(mbno, yearcode);
     }
 
@@ -37,7 +38,7 @@ export class RdRepaymentController {
     @ApiOperation({ summary: "Record a member's RD/CD payment for one month at the counter — posts a CD voucher, the ledger legs and the cash book" })
     async recordPayment(
         @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
         @Body() body: RecordRdPaymentBody,
         @Req() req: any,
     ) {
@@ -46,7 +47,7 @@ export class RdRepaymentController {
         if (!recordedBy) throw new BadRequestException('The logged-in user could not be identified.');
         const result = await this.service.recordPayment(
             mbno, yearcode, body.installmentMonth, body.installmentYear, Number(body.amount),
-            body.paidDate ? new Date(body.paidDate) : new Date(),
+            body.paidDate ? parseDateInput(body.paidDate, 'paidDate') : new Date(),
             body.narration, recordedBy,
         );
         return { ...result, message: `RD/CD payment recorded. Voucher ${result.voucherNo}.` };

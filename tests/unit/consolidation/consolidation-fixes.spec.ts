@@ -3,7 +3,7 @@ import { ConsolidationService } from '../../../src/modules/consolidation/consoli
 describe('Consolidation legacy R/P rows (ES-422)', () => {
   const run = async (rows: any[]) => {
     const calls: string[] = [];
-    const repo: any = { query: jest.fn(async (sql: string) => { calls.push(sql); return /DISTINCT ON/.test(sql) ? rows : [{ balance: '0', cash_in: '0', cash_out: '0' }]; }) };
+    const repo: any = { query: jest.fn(async (sql: string) => { calls.push(sql); return /FROM ledger l\b/.test(sql) ? rows : [{ balance: '0', cash_in: '0', cash_out: '0' }]; }) };
     const svc = new ConsolidationService(repo, { findOne: jest.fn() } as any, { sortByHeadOrder: jest.fn(async (i: any) => i) } as any);
     return { calls, report: await svc.getConsolidationReport({ date: '2026-09-20' } as any) };
   };

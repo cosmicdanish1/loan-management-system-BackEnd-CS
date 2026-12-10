@@ -1,5 +1,6 @@
 import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { isRealSurety, normaliseSurety, requireCaseNo } from './case-no.util';
 
 /**
  * Loan Surety Service - Handles guarantor/surety management for loans.
@@ -22,7 +23,13 @@ export class LoanSuretyService {
      * Updates loan_pending, suretymaster, and loan_master tables in a transaction.
      * If records are missing in certain tables, it attempts to "repair" or skip gracefully.
      */
-    async changeLoanSurety(caseNo: string, suretyData: { surety1: string; surety2?: string }) {
+    async changeLoanSurety(rawCaseNo: string, rawSurety: { surety1?: string; surety2?: string }) {
+        const caseNo = requireCaseNo(rawCaseNo); // ES-810
+        // ES-811: blank / 0 mean "no surety" and are stored as 0, the same as the Application window
+        const suretyData = {
+            surety1: normaliseSurety(rawSurety?.surety1, 'Surety 1'),
+            surety2: normaliseSurety(rawSurety?.surety2, 'Surety 2'),
+        };
         // ES-371: the case is looked up first, so an unknown case is a 404 and not a complaint about the surety member
         const caseRows = await this.dataSource.query(
             `SELECT mbno FROM loan_pending WHERE loancaseno::text = $1`,
@@ -31,16 +38,18 @@ export class LoanSuretyService {
         if (!caseRows || caseRows.length === 0) throw new NotFoundException(`Loan case ${caseNo} not found`);
 
         // Validate surety members before opening a transaction (a bad surety is a 400)
-        const s1Check = await this.validateSurety(suretyData.surety1);
-        if (!s1Check.valid) throw new BadRequestException(`Surety 1: ${s1Check.message}`);
+        if (isRealSurety(suretyData.surety1)) {
+            const s1Check = await this.validateSurety(suretyData.surety1);
+            if (!s1Check.valid) throw new BadRequestException(`Surety 1: ${s1Check.message}`);
+        }
 
-        if (suretyData.surety2) {
+        if (isRealSurety(suretyData.surety2)) {
             const s2Check = await this.validateSurety(suretyData.surety2);
             if (!s2Check.valid) throw new BadRequestException(`Surety 2: ${s2Check.message}`);
         }
 
         // ES-405: the two sureties must be different members
-        const isSurety = (v: any) => String(v ?? '').trim() !== '' && String(v).trim() !== '0';
+        const isSurety = isRealSurety;
         if (isSurety(suretyData.surety1) && isSurety(suretyData.surety2) && String(suretyData.surety1).trim() === String(suretyData.surety2).trim()) {
             throw new BadRequestException('The same member cannot be both sureties.');
         }
@@ -103,7 +112,7 @@ export class LoanSuretyService {
 
             await queryRunner.query(updateLpQuery, [
                 suretyData.surety1,
-                suretyData.surety2 || null,
+                suretyData.surety2,
                 caseNo
             ]);
 
@@ -122,7 +131,7 @@ export class LoanSuretyService {
 
             const smResult = await queryRunner.query(updateSmQuery, [
                 suretyData.surety1,
-                suretyData.surety2 || null,
+                suretyData.surety2,
                 memberNo,
                 caseNo
             ]);

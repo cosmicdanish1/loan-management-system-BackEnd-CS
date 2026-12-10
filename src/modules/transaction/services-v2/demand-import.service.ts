@@ -3,6 +3,7 @@ import { DataSource, QueryRunner } from 'typeorm';
 import { randomUUID } from 'crypto';
 import * as XLSX from 'xlsx';
 import { toDateOnlyString } from '../../rd/rd-date-math';
+import { hasAtMostTwoDecimals } from '../../shared/utils/money';
 import { LoanPaymentFlagService, LoanPaymentFlag } from '../../loan/services-v2/loan-payment-flag.service';
 
 /**
@@ -419,6 +420,12 @@ export class DemandImportService implements OnModuleInit {
                 remarks.push(`${label} must be a non-negative number`);
                 return 0;
             }
+            // ES-1029: the file is rejected, not rounded. Rounding each part alone made the parts add up to more
+            // than the total (12000.005 + 780.005 -> 12000.01 + 780.01 against a total of 12780.01).
+            if (!hasAtMostTwoDecimals(n)) {
+                remarks.push(`${label} has more than 2 decimal places`);
+                return 0;
+            }
             return Math.round(n * 100) / 100;
         };
         const sumCols = (r: any[], idxs: number[], label: string, remarks: string[]) =>
@@ -715,6 +722,10 @@ export class DemandImportService implements OnModuleInit {
                 const amounts = [row.totalDemand, row.rlnAmount, row.alnAmount, row.cdAmount, row.mdAmount, row.md1Amount, row.interest];
                 if (amounts.some((v) => !Number.isFinite(Number(v)) || Number(v) < 0)) {
                     record(row, 'SKIPPED', 'An amount is not a valid non-negative number');
+                    continue;
+                }
+                if (amounts.some((v) => !hasAtMostTwoDecimals(Number(v)))) {
+                    record(row, 'SKIPPED', 'An amount has more than 2 decimal places');
                     continue;
                 }
                 const recomputedTotal = Number(row.rlnAmount) + Number(row.alnAmount) + Number(row.cdAmount) +

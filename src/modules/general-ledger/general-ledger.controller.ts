@@ -20,7 +20,7 @@ export class GeneralLedgerController {
     type: GeneralLedgerSummaryDto
   })
   async getGeneralLedgerReport(
-    @Query(ValidationPipe) dto: GetGeneralLedgerDto
+    @Query() dto: GetGeneralLedgerDto // ES-1022: the global pipe (whitelist, transform) applies; a private ValidationPipe skipped it
   ): Promise<{
     success: boolean;
     data: GeneralLedgerSummaryDto;

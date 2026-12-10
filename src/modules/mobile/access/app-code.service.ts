@@ -1,5 +1,6 @@
 import { ForbiddenException, HttpException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'crypto';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { verifyTotp } from '../../auth/twofa/totp.util';
@@ -25,6 +26,9 @@ export type AppCodeResult = 'ok' | 'wrong' | 'locked' | 'replay' | 'no_secret';
 const STEP_UP_TYPE = 'stepup';
 export const APPCODE_MAX_WRONG = 5;
 export const APPCODE_LOCK_MINUTES = 15;
+/** ES-1023: staff typing a code at the counter has its own limit, so it can never lock the member's phone */
+export const STAFF_VERIFY_MAX_WRONG = 10;
+export const STAFF_VERIFY_WINDOW_MS = 15 * 60000;
 
 /**
  * App Code (ES-385): the member's phone shows a 6-digit TOTP made from a secret handed over once at activation.
@@ -33,6 +37,11 @@ export const APPCODE_LOCK_MINUTES = 15;
  */
 @Injectable()
 export class AppCodeService {
+  /** ES-917: approvals already used (jti -> expiry). One approval covers one action; kept in memory because it lives 2 minutes. */
+  private readonly usedApprovals = new Map<string, number>();
+  /** ES-1023: wrong codes typed by staff per member (timestamps), separate from the member's own counter */
+  private readonly staffWrong = new Map<string, number[]>();
+
   constructor(
     @InjectDataSource(MOBILE_DS) private readonly ds: DataSource,
     private readonly crypto: MobileCryptoService,
@@ -86,7 +95,7 @@ export class AppCodeService {
         message: r === 'replay' ? 'That code was already used. Wait for the next code.' : 'The App Code is not correct',
       });
     }
-    const approval = await this.jwt.signAsync({ typ: STEP_UP_TYPE, mbno: member.mbno, did: member.deviceId, act: action }, { expiresIn: '2m' });
+    const approval = await this.jwt.signAsync({ typ: STEP_UP_TYPE, mbno: member.mbno, did: member.deviceId, act: action, jti: randomUUID() }, { expiresIn: '2m' });
     await this.audit.log({ event: 'STEP_UP', result: 'OK', mbno: member.mbno, ...ctx, detail: { action } });
     return { approval, expiresIn: 120 };
   }
@@ -102,6 +111,36 @@ export class AppCodeService {
       throw deny();
     }
     if (claims?.typ !== STEP_UP_TYPE || claims.mbno !== member.mbno || Number(claims.did) !== member.deviceId || claims.act !== action) throw deny();
+    // ES-917: it covers exactly one action. The first use consumes it; a second use needs a new App Code.
+    const now = Date.now();
+    for (const [k, exp] of this.usedApprovals) if (exp <= now) this.usedApprovals.delete(k);
+    if (claims.jti) {
+      if (this.usedApprovals.has(claims.jti)) throw deny();
+      this.usedApprovals.set(claims.jti, (Number(claims.exp) || Math.floor(now / 1000) + 120) * 1000);
+    }
+  }
+
+  /**
+   * ES-1023: the staff check only READS. It never touches the member's wrong-code counter or lock, and never stores the
+   * step, so a wrong code at the counter cannot lock the member out of in-app steps, and an accepted one is not a replay
+   * for the member's phone. Staff get their own limit per member.
+   */
+  async checkForStaff(deviceDbId: number, mbno: string, code: string, nowMs = Date.now()): Promise<AppCodeResult> {
+    const recent = (this.staffWrong.get(mbno) ?? []).filter((t) => t > nowMs - STAFF_VERIFY_WINDOW_MS);
+    if (recent.length >= STAFF_VERIFY_MAX_WRONG) return 'locked';
+    const rows: any[] = await this.ds.query(
+      `SELECT appcode_secret_enc FROM mobile_device WHERE id = $1 AND mbno = $2 AND NOT revoked`,
+      [deviceDbId, mbno],
+    );
+    if (!rows[0]?.appcode_secret_enc) return 'no_secret';
+    const step = verifyTotp(this.crypto.decrypt(rows[0].appcode_secret_enc), code, 1, nowMs);
+    if (step === null) {
+      recent.push(nowMs);
+      this.staffWrong.set(mbno, recent);
+      return 'wrong';
+    }
+    this.staffWrong.delete(mbno);
+    return 'ok';
   }
 
   /** Staff route: the member reads the code from his phone; staff type it in the Control Center. */
@@ -111,7 +150,7 @@ export class AppCodeService {
       [mbno],
     );
     if (!dev.length) return { result: 'no_device' };
-    const result = await this.check(Number(dev[0].id), mbno, code);
+    const result = await this.checkForStaff(Number(dev[0].id), mbno, code);
     await this.audit.log({ event: 'APPCODE_STAFF_VERIFY', result: result === 'ok' ? 'OK' : 'FAIL', mbno, detail: { by: staffName, outcome: result } });
     return { result };
   }

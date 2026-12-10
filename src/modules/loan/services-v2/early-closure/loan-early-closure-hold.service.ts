@@ -9,7 +9,7 @@ import { formatDateForDB } from '../../../shared/utils/date-utils';
 import { interestHeadForLoanType } from '../../loan-interest-heads';
 import { EarlyClosurePlan, LoanRepaymentService } from '../loan-repayment.service';
 import { round2 } from '../loan-rb-schedule.util';
-import { assertNoPendingVoucher, lockLoanForPendingVoucher } from '../loan-pending-voucher.util';
+import { assertBankHead, assertNoPendingVoucher, lockLoanForPendingVoucher } from '../loan-pending-voucher.util';
 
 /**
  * ES-556: Loan Early Closure held in Past Transaction.
@@ -168,7 +168,7 @@ export class LoanEarlyClosureHoldService {
         if (!mbno || !caseNo) throw new BadRequestException('mbno and loan case number are required.');
         const nextMonth = dto.nextMonth === true;
         const mode: 'CASH' | 'BANK' = dto.paymentMode === 'BANK' ? 'BANK' : 'CASH';
-        if (mode === 'BANK' && !dto.bankCode) throw new BadRequestException('Bank mode requires the bank head code (bankCode).');
+        if (mode === 'BANK') await assertBankHead(this.dataSource, dto.bankCode); // ES-818
 
         const loanRows = await this.dataSource.query(
             `SELECT mbno, loantype, balance FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2`, [caseNo, mbno]);
@@ -189,6 +189,9 @@ export class LoanEarlyClosureHoldService {
         await assertPostingDateOpen(this.dataSource, posting.date);
         const postDate = postingDateAsDate(posting.date);
 
+        // ES-1027: the refusals that need no calculation (a pending voucher on this loan) come before a number is taken,
+        // so a refused request leaves no gap in the voucher numbers.
+        await assertNoPendingVoucher(this.dataSource, mbno, caseNo, 'start an early closure');
         const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();
 
         // Dry run: the full closure is computed and written inside a transaction that is rolled back; we keep the rows.

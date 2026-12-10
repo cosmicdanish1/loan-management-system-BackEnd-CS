@@ -10,6 +10,18 @@ import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL } from './ledger-types';
  * @version 2.0 - Part of backend restructuring
  * Extracted from report.service.ts for single responsibility
  */
+/** Most rows an ad-hoc report returns; above it the answer carries truncated: true */
+export const ADHOC_ROW_CAP = 1000;
+
+/** YYYY-MM-DD or a 400 naming the field */
+function isoDay(raw: any, name: string): string {
+  const d = String(raw ?? '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d))) {
+    throw new BadRequestException(`${name} must be a date like 2026-04-01`);
+  }
+  return d;
+}
+
 @Injectable()
 export class UtilityReportsService {
   constructor(private readonly dataSource: DataSource) { }
@@ -99,20 +111,20 @@ export class UtilityReportsService {
 
           -- 2. Calculate Period Activity (Between Dates)
           COALESCE(SUM(CASE 
-            WHEN l.trans_date >= $1::date AND l.trans_date <= $2::date AND l.trans_type IN ${DEBIT_TYPES_SQL}
+            WHEN l.trans_date::date >= $1::date AND l.trans_date::date <= $2::date AND l.trans_type IN ${DEBIT_TYPES_SQL}
             THEN l.trans_amt::numeric
             ELSE 0 
           END), 0) AS period_debit,
           
           COALESCE(SUM(CASE 
-            WHEN l.trans_date >= $1::date AND l.trans_date <= $2::date AND l.trans_type IN ${CREDIT_TYPES_SQL}
+            WHEN l.trans_date::date >= $1::date AND l.trans_date::date <= $2::date AND l.trans_type IN ${CREDIT_TYPES_SQL}
             THEN l.trans_amt::numeric
             ELSE 0 
           END), 0) AS period_credit,
 
           -- 3. Calculate Total Closing Balance (All transactions up to toDate)
           COALESCE(SUM(CASE
-            WHEN l.trans_date <= $2::date
+            WHEN l.trans_date::date <= $2::date
             THEN (
               CASE 
                 WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN l.trans_amt::numeric
@@ -424,41 +436,31 @@ export class UtilityReportsService {
           query += ' AND CAST(m.mbno AS text) = $1';
           params.push(memberNo);
         }
-        query += ' ORDER BY m.mbno LIMIT 500';
+        query += ' ORDER BY m.mbno';
         break;
 
       case 'account_wise':
+        // ES-936: FD and RD accounts live in fdmaster (fdrdflag F / R); the old demo tables do not exist as written
         query = `
-          SELECT * FROM (
-            SELECT 
-              fd.accountNumber as "accountNo",
-              fd.memberId as "memberNo",
-              'Fixed Deposit' as "type",
-              CAST(fd.principalAmount AS numeric) as "amount",
-              fd.depositDate as "date",
-              fd.status
-            FROM fixed_deposits fd
-            UNION ALL
-            SELECT 
-              rd.accountNumber as "accountNo",
-              rd.memberId as "memberNo",
-              'Recurring Deposit' as "type",
-              CAST(rd.totalDeposited AS numeric) as "amount",
-              rd.startDate as "date",
-              rd.status
-            FROM recurring_deposits rd
-          ) accounts
+          SELECT
+            CAST(fd.account_number AS text) as "accountNo",
+            CAST(fd.mbno AS text) as "memberNo",
+            CASE WHEN fd.fdrdflag = 'R' THEN 'Recurring Deposit' ELSE 'Fixed Deposit' END as "type",
+            CAST(fd.fdamount AS numeric) as "amount",
+            fd.depdate as "date",
+            fd.status
+          FROM fdmaster fd
           WHERE 1=1
         `;
         if (fromDate && toDate) {
-          query += ' AND "date" >= $1 AND "date" <= $2';
-          params.push(parseSafeDate(fromDate), parseSafeDate(toDate));
+          query += ' AND fd.depdate::date >= $1::date AND fd.depdate::date <= $2::date';
+          params.push(isoDay(fromDate, 'fromDate'), isoDay(toDate, 'toDate'));
         }
         if (memberNo) {
-          query += ` AND "memberNo" = $${params.length + 1}`;
+          query += ` AND CAST(fd.mbno AS text) = $${params.length + 1}`;
           params.push(memberNo);
         }
-        query += ' ORDER BY "date" DESC LIMIT 500';
+        query += ' ORDER BY fd.depdate DESC';
         break;
 
       case 'transaction_wise':
@@ -472,41 +474,40 @@ export class UtilityReportsService {
             l.narration,
             l.receipt_vchr_no as "voucherNo"
           FROM ledger l
-          LEFT JOIN member_master m ON CAST(m.mbno AS text) = CAST(l.mbno AS text)
+          LEFT JOIN LATERAL (
+            SELECT mm.f_name, mm.l_name FROM member_master mm
+            WHERE CAST(mm.mbno AS text) = CAST(l.mbno AS text) LIMIT 1
+          ) m ON true
           WHERE 1=1
         `;
         if (fromDate && toDate) {
-          query += ' AND l.trans_date >= $1 AND l.trans_date <= $2';
-          params.push(parseSafeDate(fromDate), parseSafeDate(toDate));
+          // the To date is a whole day: compare calendar dates, not midnight
+          query += ' AND l.trans_date::date >= $1::date AND l.trans_date::date <= $2::date';
+          params.push(isoDay(fromDate, 'fromDate'), isoDay(toDate, 'toDate'));
         }
         if (memberNo) {
           query += ` AND CAST(l.mbno AS text) = $${params.length + 1}`;
           params.push(memberNo);
         }
-        query += ' ORDER BY l.trans_date DESC LIMIT 1000';
+        query += ' ORDER BY l.trans_date DESC';
         break;
 
       case 'balance_summary':
         query = `
-          SELECT 
-            'Fixed Deposits' as "category",
+          SELECT
+            CASE WHEN fd.fdrdflag = 'R' THEN 'Recurring Deposits' ELSE 'Fixed Deposits' END as "category",
             COUNT(*) as "count",
-            SUM(CAST(principalAmount AS numeric)) as "totalAmount"
-          FROM fixed_deposits
+            SUM(CAST(fd.fdamount AS numeric)) as "totalAmount"
+          FROM fdmaster fd
+          WHERE COALESCE(fd.status, '') NOT IN ('C', '0')
           GROUP BY 1
           UNION ALL
-          SELECT 
-            'Recurring Deposits' as "category",
-            COUNT(*) as "count",
-            SUM(CAST(totalDeposited AS numeric)) as "totalAmount"
-          FROM recurring_deposits
-          GROUP BY 1
-          UNION ALL
-          SELECT 
+          SELECT
             'Loans' as "category",
             COUNT(*) as "count",
             SUM(CAST(balance AS numeric)) as "totalAmount"
           FROM loan_master
+          WHERE COALESCE(balance, 0) > 0
           GROUP BY 1
         `;
         break;
@@ -520,11 +521,17 @@ export class UtilityReportsService {
         throw new BadRequestException('Unsupported report type');
     }
 
-    const results = await this.dataSource.query(query, params);
+    // ES-936: one more row than the cap is fetched so the answer can say honestly that the list was cut
+    const cap = ADHOC_ROW_CAP;
+    const fetched = await this.dataSource.query(`SELECT * FROM (${query}) adhoc_rows LIMIT ${cap + 1}`, params);
+    const truncated = fetched.length > cap;
+    const results = truncated ? fetched.slice(0, cap) : fetched;
 
     return {
       reportType,
       totalRecords: results.length,
+      truncated,
+      limit: cap,
       data: results,
       generatedAt: new Date().toISOString()
     };

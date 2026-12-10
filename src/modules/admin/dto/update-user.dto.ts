@@ -8,6 +8,8 @@ import {
   IsBoolean,
   IsInt,
   MinLength,
+  MaxLength,
+  Matches,
 } from 'class-validator';
 import { NewPassword } from '../../shared/utils/password-policy';
 import { UserRole, UserPermission } from '../../auth/entities/user.entity';
@@ -45,6 +47,8 @@ export class UpdateUserDto {
     example: 'John',
     required: false,
   })
+  @MaxLength(50, { message: "First name can be at most 50 characters." })
+  @Matches(/\S/, { message: "First name cannot be blank." })
   @IsString()
   @IsOptional()
   firstName?: string;
@@ -54,6 +58,8 @@ export class UpdateUserDto {
     example: 'Doe',
     required: false,
   })
+  @MaxLength(50, { message: "Last name can be at most 50 characters." })
+  @Matches(/\S/, { message: "Last name cannot be blank." })
   @IsString()
   @IsOptional()
   lastName?: string;
@@ -92,6 +98,8 @@ export class UpdateUserDto {
     description: 'User avatar/profile photo (URL or data URI)',
     required: false,
   })
+  // ES-790: a profile photo is a small picture; 700,000 characters is about 500 KB once encoded
+  @MaxLength(700000, { message: "The profile photo is too large (500 KB at most)." })
   @IsString()
   @IsOptional()
   avatar?: string;

@@ -1,3 +1,4 @@
+import { ParseIdPipe, parseDateInput } from '../../../common/pipes/query-parse.pipes';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 import { BadRequestException, Controller, Get, Post, Body, Param, Req, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -12,7 +13,7 @@ export class RdBalanceEventsController {
 
     @Get(':mbno/:yearcode/current')
     @ApiOperation({ summary: "A member's current RD balance for a financial year" })
-    async getCurrent(@Param('mbno') mbno: string, @Param('yearcode', ParseIntPipe) yearcode: number) {
+    async getCurrent(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         // No manual {success,data} wrapper -- see rd-member-config.controller.ts's
         // comment: the global TransformInterceptor already wraps everything
         // returned here, so wrapping again double-nests the payload.
@@ -29,7 +30,7 @@ export class RdBalanceEventsController {
 
     @Get(':mbno/:yearcode/timeline')
     @ApiOperation({ summary: "A member's full RD balance-event timeline for a financial year" })
-    async getTimeline(@Param('mbno') mbno: string, @Param('yearcode', ParseIntPipe) yearcode: number) {
+    async getTimeline(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         return this.service.getTimeline(mbno, yearcode);
     }
 
@@ -38,7 +39,7 @@ export class RdBalanceEventsController {
     @ApiOperation({ summary: "Withdraw from a member's RD balance, enforcing the configured minimum" })
     async withdraw(
         @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
         @Body() body: { amount: number; narration?: string; createdBy?: string; asOfDate?: string },
         @Req() req: any,
     ) {
@@ -47,7 +48,7 @@ export class RdBalanceEventsController {
         if (!username) throw new BadRequestException('The logged-in user could not be identified.');
         const result = await this.service.withdrawAndPost(
             mbno, yearcode, Number(body.amount),
-            body.asOfDate ? new Date(body.asOfDate) : new Date(),
+            body.asOfDate ? parseDateInput(body.asOfDate, 'asOfDate') : new Date(),
             username,
             body.narration,
         );

@@ -525,7 +525,7 @@ export class MemberReportsService {
       FROM ledger l
       WHERE l.mbno = $1
       AND l.trans_date >= $2::date
-      AND l.trans_date <= $3::date
+      AND l.trans_date::date <= $3::date
     `;
 
     const params: any[] = [memberNo, parseSafeDate(fromDate), parseSafeDate(toDate)];

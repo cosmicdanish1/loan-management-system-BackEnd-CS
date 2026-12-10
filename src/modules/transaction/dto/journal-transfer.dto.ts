@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsArray, ValidateNested, IsOptional, IsEnum } from 'class-validator';
+import { IsString, IsNumber, IsArray, ValidateNested, IsOptional, IsEnum , Min, Max, ArrayMaxSize} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class JournalRowDto {
@@ -10,10 +10,15 @@ export class JournalRowDto {
     @IsString()
     code?: string;
 
-    @IsNumber()
+    // ES-986: money columns hold numeric(19,4); an absurd amount (1e15) reached the database and came back as a generic error
+    @IsNumber({ maxDecimalPlaces: 2 })
+    @Min(0)
+    @Max(99999999999.99)
     debit: number;
 
-    @IsNumber()
+    @IsNumber({ maxDecimalPlaces: 2 })
+    @Min(0)
+    @Max(99999999999.99)
     credit: number;
 
     @IsOptional()
@@ -37,6 +42,7 @@ export class CreateJournalVoucherDto {
     chequeNo?: string;
 
     @IsArray()
+    @ArrayMaxSize(1000)
     @ValidateNested({ each: true })
     @Type(() => JournalRowDto)
     rows: JournalRowDto[];

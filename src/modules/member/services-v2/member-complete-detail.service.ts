@@ -99,7 +99,7 @@ export class MemberCompleteDetailService implements OnModuleInit {
            FROM ledger
           WHERE mbno = $1::numeric
             AND ($2::date IS NULL OR trans_date >= $2::date)
-            AND ($3::date IS NULL OR trans_date <= $3::date)
+            AND ($3::date IS NULL OR trans_date::date <= $3::date)
           ORDER BY trans_date DESC, trans_no DESC
           LIMIT 2000`,
         [mb, from, to],
@@ -121,7 +121,7 @@ export class MemberCompleteDetailService implements OnModuleInit {
          FROM ledger
         WHERE mbno = $1::numeric AND acc_type IN ('MD', 'MD1')
           AND ($2::date IS NULL OR trans_date >= $2::date)
-          AND ($3::date IS NULL OR trans_date <= $3::date)
+          AND ($3::date IS NULL OR trans_date::date <= $3::date)
         ORDER BY trans_date DESC, trans_no DESC LIMIT 2000`,
       [mb, from, to],
     );

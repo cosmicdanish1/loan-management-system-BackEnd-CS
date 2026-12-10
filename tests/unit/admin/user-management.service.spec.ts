@@ -45,7 +45,7 @@ describe('admin/UserManagementService.createUser', () => {
     expect(qb.where.mock.calls[0][0]).toContain('LOWER');
   });
   it('409 for a taken email', async () => {
-    const { svc, um } = mk(); um.findOne.mockResolvedValue(userRow());
+    const { svc, um } = mk(); um.find.mockResolvedValue([userRow()]);
     await expect(svc.createUser(cu({ email: 'b@x.com' }))).rejects.toThrow('Email already exists');
   });
   it('allocates the next user id under an advisory lock in one transaction', async () => {
@@ -129,7 +129,8 @@ describe('admin/UserManagementService read / update / delete', () => {
   it('update 409 for a taken username and a taken email', async () => {
     const { svc, um } = mk({ taken: 1 });
     await expect(svc.updateUser(7, { username: 'other' } as any, 1)).rejects.toThrow(ConflictException);
-    um.findOne.mockResolvedValueOnce(userRow()).mockResolvedValueOnce(userRow({ userid: 9 }));
+    um.findOne.mockResolvedValueOnce(userRow());
+    um.find.mockResolvedValue([userRow({ userid: 9 })]);
     await expect(svc.updateUser(7, { email: 'taken@x.com' } as any, 1)).rejects.toThrow('Email already exists');
   });
   it('update with a role resets permissions to the role defaults unless given', async () => {

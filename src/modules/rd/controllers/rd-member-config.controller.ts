@@ -1,3 +1,5 @@
+import { MemberNoPipe } from '../../member/pipes/member-no.pipe';
+import { ParseIdPipe, parseDateInput } from '../../../common/pipes/query-parse.pipes';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 import { Controller, Get, Post, Body, Param, Query, UseGuards, ParseIntPipe, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -14,8 +16,8 @@ export class RdMemberConfigController {
     @Post(':mbno/:yearcode')
     @ApiOperation({ summary: "Set a member's monthly RD amount for a financial year" })
     async setMonthlyAmount(
-        @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('mbno', MemberNoPipe) mbno: string,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
         @Body() body: { monthlyRdAmount: number; setBy?: string },
         @Req() req: any,
     ) {
@@ -43,12 +45,12 @@ export class RdMemberConfigController {
     @Get(':mbno/:yearcode/current')
     @ApiOperation({ summary: "The member's currently-effective monthly RD amount for a financial year" })
     async getCurrentAmount(
-        @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('mbno', MemberNoPipe) mbno: string,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
         @Query('asOfDate') asOfDate?: string,
     ) {
         const amount = await this.service.getCurrentAmount(
-            mbno, yearcode, asOfDate ? new Date(asOfDate) : undefined,
+            mbno, yearcode, asOfDate ? parseDateInput(asOfDate, 'asOfDate') : undefined,
         );
         return { monthlyRdAmount: amount };
     }
@@ -56,8 +58,8 @@ export class RdMemberConfigController {
     @Get(':mbno/:yearcode/history')
     @ApiOperation({ summary: "A member's monthly RD amount change history for a financial year" })
     async getHistory(
-        @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('mbno', MemberNoPipe) mbno: string,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
     ) {
         return this.service.getHistory(mbno, yearcode);
     }

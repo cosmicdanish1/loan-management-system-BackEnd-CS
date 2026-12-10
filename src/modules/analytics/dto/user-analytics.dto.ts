@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsDateString, IsNumber, IsIn } from 'class-validator';
+import { IsString, IsOptional, IsDateString, IsNumber, IsIn, IsInt, Min, Max } from 'class-validator';
 
 export class UserAnalyticsQueryDto {
   @IsOptional()
@@ -6,7 +6,9 @@ export class UserAnalyticsQueryDto {
   username?: string; // System username
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
   user_id?: number; // System user ID
 
   @IsOptional()
@@ -22,11 +24,15 @@ export class UserAnalyticsQueryDto {
   end_date?: string; // Filter to date
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
+  @Min(1)
+  @Max(1000)
   limit?: number; // Limit results
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
+  @Min(0)
+  @Max(10000000)
   offset?: number; // Pagination offset
 
   @IsOptional()
@@ -113,7 +119,9 @@ export class BulkUserAnalyticsDto {
   end_date?: string;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
+  @Min(1)
+  @Max(1000)
   limit?: number;
 
   @IsOptional()

@@ -10,6 +10,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 export class LedgerPostingController {
     constructor(private readonly service: LedgerPostingService) { }
 
+    @RequireMenuAction('UPDATION_LEDGER_POSTING') // ES-1004: the read lists every member's pending demand, so it needs the same window right as the post
     @Get('summary')
     @ApiOperation({ summary: 'Get ledger posting summary for a period' })
     async getSummary(@Query('month') month: string, @Query('year') year: string, @Query('branch') branch: string) {

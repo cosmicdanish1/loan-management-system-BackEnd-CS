@@ -4,6 +4,7 @@ import { toDateOnlyString } from '../rd-date-math';
 import { SequenceGeneratorService } from '../../shared/services';
 import { postRdCdReceipt, RD_CD_HEAD } from '../rd-cd-receipt';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
+import { assertTwoDecimals } from '../../shared/utils/money';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -172,6 +173,7 @@ export class RdRepaymentService {
         // ES-353: NaN, text and absurd figures are refused before anything is read or written
         if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Payment amount must be a number greater than zero.');
         if (amount > 9_999_999.99) throw new BadRequestException('Payment amount is too large.');
+        assertTwoDecimals(amount, 'Payment amount'); // ES-846
         if (!Number.isInteger(installmentMonth) || installmentMonth < 1 || installmentMonth > 12) {
             throw new BadRequestException('Installment month must be a whole number from 1 to 12.');
         }

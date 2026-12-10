@@ -30,6 +30,7 @@ export const DATE_POLICY_WINDOWS: DatePolicyWindow[] = [
     { key: 'MEMBER_MASTER', label: 'Member Master (nominee declaration date and the starting RD/CD deposit)', area: 'Masters', kind: 'posts', wired: true },
     // Loans
     { key: 'LOAN_APP', label: 'Loan Application (application date)', area: 'Loan', kind: 'stores', wired: true },
+    { key: 'LOAN_SANCTION', label: 'Loan Sanction (sanction date)', area: 'Loan', kind: 'stores', wired: true },
     { key: 'LOAN_PAYMENT', label: 'Loan Payment (disbursement)', area: 'Loan', kind: 'posts', wired: true },
     { key: 'LOAN_REPAYMENT', label: 'NR Repayment', area: 'Loan', kind: 'posts', wired: true },
     { key: 'LOAN_EARLY_CLOSURE', label: 'Loan Early Closure', area: 'Loan', kind: 'posts', wired: true },

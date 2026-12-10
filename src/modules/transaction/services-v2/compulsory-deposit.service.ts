@@ -81,6 +81,11 @@ export class CompulsoryDepositService {
             if (distributions.some((d) => !Number.isFinite(Number(d.postAmount)) || Number(d.postAmount) < 0)) {
                 throw new BadRequestException('Every member amount must be a number of 0 or more.');
             }
+            // ES-842: paise at most (0.012 used to give DR 0.0100 against CR 0.0120)
+            const hasExtra = (n: unknown) => Math.abs(Number(n) * 100 - Math.round(Number(n) * 100)) > 1e-6;
+            if (distributions.some((d) => hasExtra(d.postAmount)) || hasExtra(dto.totalAmount)) {
+                throw new BadRequestException('Amounts can have at most 2 decimal places.');
+            }
             const headerTotal = Number(dto.totalAmount);
             const linesTotal = round2(distributions.reduce((sum, d) => sum + (Number(d.postAmount) > 0 ? Number(d.postAmount) : 0), 0));
             if (!Number.isFinite(headerTotal) || headerTotal <= 0 || round2(headerTotal) !== linesTotal) {
@@ -93,7 +98,8 @@ export class CompulsoryDepositService {
             const validHead = await queryRunner.query(
                 isCharge
                     ? `SELECT 1 FROM headmaster WHERE UPPER(TRIM(code)) = $1 AND pflag IN ('I', 'L') AND UPPER(TRIM(code)) <> '${CD_HEAD_CODE}' AND TRIM(code) <> '' AND TRIM(code) NOT LIKE '%000' LIMIT 1`
-                    : `SELECT 1 FROM headmaster WHERE UPPER(TRIM(code)) = $1 LIMIT 1`, [headCode],
+                    // ES-842: the interest debit head can not be cash, a loan head or the member Compulsory Deposit itself
+                    : `SELECT 1 FROM headmaster WHERE UPPER(TRIM(code)) = $1 AND UPPER(TRIM(code)) NOT IN ('A1001', 'A1002', 'A1047', '${CD_HEAD_CODE}') LIMIT 1`, [headCode],
             );
             if (!headCode || validHead.length === 0) {
                 throw new BadRequestException(`Unknown income head code: ${dto.incomeHeadCode}`);
@@ -180,7 +186,7 @@ export class CompulsoryDepositService {
                         trans_no, trans_type, trans_date, mbno, trans_amt, receipt_vchr_no, 
                         vchr_type, modeofpay, pass_flag, cashier_flag, narration, username, cheq_amt
                     ) VALUES ($1, $7, $8::date, $2, $3, $4, 'CD', 'J', 'Y', 'Y', $5, $6, 0)
-                `, [currentTransNo++, dist.memberNo, dist.postAmount, voucherNo, `${isCharge ? 'CD Charge' : 'CD Credit'}: ${dto.narration}`, username, isCharge ? 'P' : 'R', postDay]);
+                `, [currentTransNo++, dist.memberNo, dist.postAmount, voucherNo, `${isCharge ? 'CD Charge' : 'CD Credit'}: ${dto.narration ?? ''}`.slice(0, 100), username, isCharge ? 'P' : 'R', postDay]);
 
                 // b. Update Member Balance. UPDATE ... RETURNING comes back as [rows, count]; a member with no balance row yet
                 // gets one (before, the update silently matched nothing and the stored balance never grew).
@@ -200,7 +206,7 @@ export class CompulsoryDepositService {
                 }
 
                 // c. Post to Ledger for Member Audit (ES-578: credit, account type CD, real balance after the credit)
-                await insertLedger(CD_HEAD_CODE, isCharge ? 'DR' : 'CR', dist.memberNo, 'CD', Number(dist.postAmount), newBalance, `${isCharge ? 'CD Charge' : 'CD Post'}: ${dto.narration}`);
+                await insertLedger(CD_HEAD_CODE, isCharge ? 'DR' : 'CR', dist.memberNo, 'CD', Number(dist.postAmount), newBalance, `${isCharge ? 'CD Charge' : 'CD Post'}: ${dto.narration ?? ''}`.slice(0, 100));
             }
 
             // d. ES-578: the matching DEBIT of the income head, so the general ledger balances (before, it was written to

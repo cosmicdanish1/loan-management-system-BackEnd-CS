@@ -106,6 +106,7 @@ export class NoticeController {
         if (!Array.isArray(data?.orderedIds)) {
             throw new BadRequestException('orderedIds must be an array of notice ids');
         }
+        if (data.orderedIds.length > 500) throw new BadRequestException('Too many notices in one reorder (500 at most)'); // ES-952
         if (data.orderedIds.some((id) => !Number.isInteger(id))) {
             throw new BadRequestException('orderedIds must contain whole numbers only');
         }

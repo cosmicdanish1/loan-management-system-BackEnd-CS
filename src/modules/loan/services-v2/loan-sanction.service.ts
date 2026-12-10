@@ -1,10 +1,12 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { SystemConfigService } from '../../admin/services/system-config.service';
 import { MAX_OVERRIDE_PERCENT, RateDefaults, resolveLoanRateDefaults } from './loan-rate-defaults.util';
 import { DataSource } from 'typeorm';
 import { parseSafeDate } from '../../shared/utils/date-utils';
+import { resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
 import { LoanReagreementService } from './reagreement/loan-reagreement.service';
 import { LoanEligibilityService } from './loan-eligibility.service';
+import { requireCaseNo } from './case-no.util';
 import { calculateConstantEmi, DEFAULT_SLOT1_END_DAY, DEFAULT_SLOT1_START_DAY, LoanRoundingMode } from './loan-rb-schedule.util';
 
 /**
@@ -37,7 +39,36 @@ export class LoanSanctionService {
      * does at payout (same slot / delay / rounding rules), so the Sanction screen shows what the member will really pay.
      * `rate` is optional: without it the Business Rules rate for the loan type is used.
      */
-    async previewSanction(caseNo: string, sanctionedAmount: unknown, noOfInstallments: unknown, rate?: unknown) {
+    /** ES-318 / ES-986: the limits of the loan type's own card in Business Rules; the preview and the save both use this. */
+    private async assertWithinCardLimits(loanType: any, sanctioned: number, installments: number): Promise<void> {
+        const cardColumns: Record<string, { amt: string; inst: string }> = {
+            RLN: { amt: 'rlnmaxloanamt', inst: 'rlnmaxnoinst' },
+            ALN: { amt: 'alnmaxloanamt', inst: 'alnmaxnoinst' },
+            ELN: { amt: 'elnmaxloanamt', inst: 'elnmaxnoinst' },
+        };
+        const card = cardColumns[String(loanType ?? '').trim().toUpperCase()];
+        if (!card) return;
+        let cardMaxAmt = 0;
+        let cardMaxInst = 0;
+        try {
+            const cardRows = await this.dataSource.query(
+                `SELECT ${card.amt} AS max_amt, ${card.inst} AS max_inst FROM busrules ORDER BY appdate DESC LIMIT 1`,
+            );
+            cardMaxAmt = Number(cardRows?.[0]?.max_amt) || 0;
+            cardMaxInst = Number(cardRows?.[0]?.max_inst) || 0;
+        } catch (e: any) {
+            console.warn(`[LoanSanction] Could not read the loan limits from Business Rules, limits not checked: ${e.message}`);
+        }
+        if (cardMaxAmt > 0 && sanctioned > cardMaxAmt) {
+            throw new BadRequestException(`Sanctioned amount ${sanctioned} is more than the maximum ${cardMaxAmt} set in Business Rules for this loan type.`);
+        }
+        if (cardMaxInst > 0 && installments > cardMaxInst) {
+            throw new BadRequestException(`${installments} installments is more than the maximum ${cardMaxInst} set in Business Rules for this loan type.`);
+        }
+    }
+
+    async previewSanction(rawCaseNo: string, sanctionedAmount: unknown, noOfInstallments: unknown, rate?: unknown) {
+        const caseNo = requireCaseNo(rawCaseNo); // ES-810
         const amount = Number(sanctionedAmount);
         const n = Number(noOfInstallments);
         if (!Number.isFinite(amount) || amount <= 0 || amount > 999_999_999.99) throw new BadRequestException('Sanctioned amount must be a number greater than 0.');
@@ -46,6 +77,7 @@ export class LoanSanctionService {
             `SELECT loantype, app_date FROM loan_pending WHERE loancaseno::numeric = $1::numeric LIMIT 1`, [caseNo],
         );
         if (!rows.length) throw new BadRequestException('Loan case not found');
+        await this.assertWithinCardLimits(rows[0].loantype, amount, n); // ES-986: the preview refuses what the save would refuse
         const defaults = await this.getRateDefaults(String(rows[0].loantype ?? ''));
         let useRate = defaults.rate;
         if (rate !== undefined && rate !== null && rate !== '') {
@@ -70,7 +102,8 @@ export class LoanSanctionService {
             monthlyPrincipal: calc.monthlyPrincipal,
             monthlyInterest: calc.monthlyInterestForEMI,
             monthlyInstallment: calc.constantEMI,
-            totalInterest: calc.totalInterestForEMI,
+            // ES-812: the member pays the rounded monthly interest n times, so the total shown is that, not the unrounded sum
+            totalInterest: Math.round(calc.monthlyInterestForEMI * n * 100) / 100,
         };
     }
 
@@ -160,7 +193,8 @@ export class LoanSanctionService {
     /**
      * Get loan details by case number
      */
-    async getLoanDetailsByCaseNo(caseNo: string) {
+    async getLoanDetailsByCaseNo(rawCaseNo: string) {
+        const caseNo = requireCaseNo(rawCaseNo); // ES-810
         try {
             const query = `
         SELECT 
@@ -176,14 +210,12 @@ export class LoanSanctionService {
           -- Derive Account Head Code & Name based on Loan Type
           CASE 
             WHEN lp.loantype = 'R' OR lp.loantype = 'REG' OR lp.loantype = 'RLN' THEN 'A1002'
-            WHEN lp.loantype = 'E' OR lp.loantype = 'EMR' OR lp.loantype = 'ELN' THEN 'A1047'
             ELSE 'A1047'
           END as h_code,
           
           CASE 
             WHEN lp.loantype = 'R' OR lp.loantype = 'REG' OR lp.loantype = 'RLN' THEN 'REGULAR LOAN'
-            WHEN lp.loantype = 'E' OR lp.loantype = 'EMR' OR lp.loantype = 'ELN' THEN 'EMERGENCY LOAN'
-            ELSE 'LOAN ACCOUNT'
+            ELSE 'EMERGENCY LOAN'
           END as h_name,
 
           -- Surety 1 Details
@@ -217,7 +249,7 @@ export class LoanSanctionService {
             const result = await this.dataSource.query(query, [caseNo]);
 
             if (result.length === 0) {
-                return null;
+                throw new NotFoundException(`Loan case ${caseNo} not found`); // ES-986: was 200 with null
             }
 
             const loan = result[0];
@@ -269,10 +301,25 @@ export class LoanSanctionService {
         }
     }
 
+    private async resolveSanctionDate(raw: unknown, appDate: unknown): Promise<Date> {
+        const working = postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_SANCTION')).date);
+        if (raw === undefined || raw === null || raw === '') return working;
+        const d = parseSafeDate(raw);
+        const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+        if (day.getTime() > working.getTime()) throw new BadRequestException('The sanction date cannot be after the working date.');
+        if (appDate) {
+            const a = new Date(appDate as any);
+            const appDay = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+            if (!isNaN(appDay.getTime()) && day.getTime() < appDay.getTime()) throw new BadRequestException('The sanction date cannot be before the application date.');
+        }
+        return day;
+    }
+
     /**
      * Update loan with sanction details
      */
-    async updateLoanSanction(caseNo: string, sanctionData: any, actor: string = 'system') {
+    async updateLoanSanction(rawCaseNo: string, sanctionData: any, actor: string = 'system') {
+        const caseNo = requireCaseNo(rawCaseNo); // ES-810
         // A re-agreement is sanctioned like a normal loan, but its principal is locked to the outstanding
         // principal and the figures are recalculated by the re-agreement service.
         if (await this.reagreementService.isReagreementCase(this.dataSource, caseNo)) {
@@ -287,6 +334,11 @@ export class LoanSanctionService {
         if (sanctionData.sanctionedAmount === null || sanctionData.sanctionedAmount === '' || !Number.isFinite(sanctioned) || sanctioned <= 0 || sanctioned > 999_999_999.99) {
             throw new BadRequestException('Sanctioned amount must be a number greater than 0.');
         }
+        // ES-807: money has paise at most, and a sanction below one rupee is not a loan
+        if (Math.abs(sanctioned * 100 - Math.round(sanctioned * 100)) > 1e-6) {
+            throw new BadRequestException('Sanctioned amount can have at most 2 decimal places.');
+        }
+        if (sanctioned < 1) throw new BadRequestException('Sanctioned amount must be at least 1 rupee.');
         const instRaw = sanctionData.noOfInstallments;
         const installments = Number(instRaw);
         if (instRaw === null || instRaw === undefined || instRaw === '' || !Number.isInteger(installments) || installments <= 0 || installments > 600) {
@@ -294,7 +346,7 @@ export class LoanSanctionService {
         }
         try {
             const pending = await this.dataSource.query(
-                `SELECT lp.loancaseno, lp.mbno, lp.loantype, lp.applied_amt, lp.flg_paid,
+                `SELECT lp.loancaseno, lp.mbno, lp.loantype, lp.applied_amt, lp.flg_paid, lp.app_date,
                         EXISTS (SELECT 1 FROM loan_master lm WHERE lm.loancaseno::text = lp.loancaseno::text) AS disbursed
                  FROM loan_pending lp WHERE lp.loancaseno::numeric = $1::numeric`,
                 [caseNo],
@@ -317,32 +369,11 @@ export class LoanSanctionService {
                 throw new BadRequestException(`Sanctioned amount ${sanctioned} is more than the applied amount ${applied}.`);
             }
 
-            // ES-318: the limits of the loan type's own card in Business Rules (the same ones the application is checked against)
-            const cardColumns: Record<string, { amt: string; inst: string }> = {
-                RLN: { amt: 'rlnmaxloanamt', inst: 'rlnmaxnoinst' },
-                ALN: { amt: 'alnmaxloanamt', inst: 'alnmaxnoinst' },
-                ELN: { amt: 'elnmaxloanamt', inst: 'elnmaxnoinst' },
-            };
-            const card = cardColumns[String(pending[0].loantype ?? '').trim().toUpperCase()];
-            if (card) {
-                let cardMaxAmt = 0;
-                let cardMaxInst = 0;
-                try {
-                    const cardRows = await this.dataSource.query(
-                        `SELECT ${card.amt} AS max_amt, ${card.inst} AS max_inst FROM busrules ORDER BY appdate DESC LIMIT 1`,
-                    );
-                    cardMaxAmt = Number(cardRows?.[0]?.max_amt) || 0;
-                    cardMaxInst = Number(cardRows?.[0]?.max_inst) || 0;
-                } catch (e: any) {
-                    console.warn(`[LoanSanction] Could not read the loan limits from Business Rules, limits not checked: ${e.message}`);
-                }
-                if (cardMaxAmt > 0 && sanctioned > cardMaxAmt) {
-                    throw new BadRequestException(`Sanctioned amount ${sanctioned} is more than the maximum ${cardMaxAmt} set in Business Rules for this loan type.`);
-                }
-                if (cardMaxInst > 0 && installments > cardMaxInst) {
-                    throw new BadRequestException(`${installments} installments is more than the maximum ${cardMaxInst} set in Business Rules for this loan type.`);
-                }
-            }
+            // ES-803: the sanction date is the Day-End working date unless a real date between the application date and the
+            // working date is sent (1990, 2099 or a date before the application used to be stored as it was)
+            const sanctionDate = await this.resolveSanctionDate(sanctionData.sanctionDate, pending[0].app_date);
+
+            await this.assertWithinCardLimits(pending[0].loantype, sanctioned, installments);
 
             // ES-506: per-customer rate exception (everything else comes from Business Rules at payout)
             const rateOverride = this.readRateOverride(sanctionData, await this.getRateDefaults(String(pending[0].loantype ?? '')));
@@ -363,7 +394,7 @@ export class LoanSanctionService {
 
             const updateParams = [
                 sanctioned,
-                parseSafeDate(sanctionData.sanctionDate),
+                sanctionDate,
                 installments,
                 caseNo,
                 rateOverride.rate,
@@ -426,8 +457,7 @@ export class LoanSanctionService {
             'E': 'A1047',
             'EMR': 'A1047',
             'ELN': 'A1047',
-            'A': 'A1048',
-            'ALN': 'A1048'
+            'ALN': 'A1047', // ES-809: ALN is the Emergency loan (A1047); it used to map to A1048, Election Advance
         };
         return codeMapping[loanType?.toUpperCase()] || 'A1047';
     }

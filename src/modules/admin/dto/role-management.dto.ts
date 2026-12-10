@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNumber, IsArray, IsString, IsEnum, IsOptional } from 'class-validator';
+import { IsNumber, IsArray, IsString, IsEnum, IsOptional, ArrayMaxSize } from 'class-validator';
 import { UserRole, UserPermission } from '../../auth/entities/user.entity';
 
 export class UserLevelResponseDto {
@@ -31,6 +31,7 @@ export class UpdateDefaultRightsDto {
 
   @ApiProperty({ type: [Number] })
   @IsArray()
+  @ArrayMaxSize(1000)
   @IsNumber({}, { each: true })
   menuIds: number[];
 }

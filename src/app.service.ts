@@ -49,26 +49,20 @@ export class AppService {
   constructor(private readonly dataSource: DataSource) {}
 
   getAppInfo(): object {
+    // ES-989: this is public, so it says only that the service is up (no version, environment or clock)
     return {
       name: 'Paper White Technology - LMS API',
-      version: BACKEND_VERSION,
-      description: 'Comprehensive backend API for Paper White Technology LMS',
-      author: 'Paper White Technology',
-      documentation: '/api/docs',
-      environment: process.env.NODE_ENV || 'development',
-      timestamp: new Date().toISOString(),
       status: 'running',
     };
   }
 
   async getHealthCheck(): Promise<object> {
+    // ES-989: public. The desktop updater needs the version and the day-end flag before anyone signs in, so those two stay;
+    // uptime, environment and the server clock are not needed by anyone and are no longer given out.
     return {
       status: 'ok',
       version: BACKEND_VERSION,
       dayEndInProgress: await this.isDayEndInProgress(),
-      timestamp: new Date().toISOString(),
-      uptime: process.uptime(),
-      environment: process.env.NODE_ENV || 'development',
     };
   }
 

@@ -203,9 +203,16 @@ export class NotificationCentreService {
   }
 
   //── sync ───────────────────────────────────────────────────────────────────
+  /** ES-993: the full re-check reads member_master, balances and the ledger; back-to-back calls within this time share the last result. */
+  static readonly SYNC_MIN_INTERVAL_MS = 15_000;
+  private lastSyncResult: { at: number; result: { open: number; resolved: number } } | null = null;
+
   async sync(): Promise<{ open: number; resolved: number }> {
     if (this.syncing) return this.syncing; // a run is already in progress — share its result
-    this.syncing = this.doSync().finally(() => { this.syncing = null; });
+    if (this.lastSyncResult && Date.now() - this.lastSyncResult.at < NotificationCentreService.SYNC_MIN_INTERVAL_MS) return this.lastSyncResult.result;
+    this.syncing = this.doSync()
+      .then((result) => { this.lastSyncResult = { at: Date.now(), result }; return result; })
+      .finally(() => { this.syncing = null; });
     return this.syncing;
   }
 
@@ -292,7 +299,8 @@ export class NotificationCentreService {
     if (o.severity) { params.push(o.severity); where.push(`n.severity = $${params.length}`); }
     if (o.unreadOnly) where.push('r.notification_id IS NULL');
     if ((o.search || '').trim()) {
-      params.push(`%${o.search!.trim()}%`);
+      // ES-993: a typed % _ \ is searched as itself, not as a wildcard
+      params.push(`%${o.search!.trim().replace(/[\\%_]/g, '\\$&')}%`);
       where.push(`(n.title ILIKE $${params.length} OR n.body ILIKE $${params.length} OR n.mbno::text ILIKE $${params.length})`);
     }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -323,6 +331,8 @@ export class NotificationCentreService {
   }
 
   async markUnread(id: number, username: string) {
+    const exists = await this.dataSource.query(`SELECT 1 FROM system_notifications WHERE id = $1`, [id]);
+    if (!exists || exists.length === 0) throw new NotFoundException(`Notification ${id} not found`);
     await this.dataSource.query(`DELETE FROM system_notification_reads WHERE notification_id = $1 AND username = $2`, [id, username]);
     return { id, read: false };
   }

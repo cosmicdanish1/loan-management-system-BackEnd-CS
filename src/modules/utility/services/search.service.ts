@@ -13,6 +13,9 @@ import {
   SearchEntityType 
 } from '../dto/search.dto';
 
+/** ES-926: a typed % _ \ is searched as itself (they are LIKE wildcards), so '%' no longer lists every member. */
+export const likeTerm = (v: string): string => `%${String(v).replace(/[\\%_]/g, '\\$&')}%`;
+
 @Injectable()
 export class SearchService {
   constructor(
@@ -73,11 +76,11 @@ export class SearchService {
     const args: any[] = [];
     const q = (filters.query ?? '').trim();
     if (q) {
-      args.push(`%${q}%`);
+      args.push(likeTerm(q));
       where.push(`(mbno::text ILIKE $${args.length} OR TRIM(COALESCE(f_name,'') || ' ' || COALESCE(m_name,'') || ' ' || COALESCE(l_name,'')) ILIKE $${args.length} OR phoneno ILIKE $${args.length} OR email ILIKE $${args.length})`);
     }
     const mn = (filters.memberNumber ?? '').trim();
-    if (mn) { args.push(`%${mn}%`); where.push(`mbno::text ILIKE $${args.length}`); }
+    if (mn) { args.push(likeTerm(mn)); where.push(`mbno::text ILIKE $${args.length}`); }
     if (filters.memberIds?.length) { args.push(filters.memberIds.filter((n) => Number.isFinite(Number(n)))); where.push(`mbno = ANY($${args.length}::numeric[])`); }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const m = this.memberRepository.manager;
@@ -96,13 +99,13 @@ export class SearchService {
     const args: any[] = [];
     const q = (filters.query ?? '').trim();
     if (q) {
-      args.push(`%${q}%`);
+      args.push(likeTerm(q));
       where.push(`(lm.loancaseno::text ILIKE $${args.length} OR lm.mbno::text ILIKE $${args.length} OR TRIM(COALESCE(m.f_name,'') || ' ' || COALESCE(m.l_name,'')) ILIKE $${args.length})`);
     }
     const an = (filters.accountNumber ?? '').trim();
-    if (an) { args.push(`%${an}%`); where.push(`lm.loancaseno::text ILIKE $${args.length}`); }
+    if (an) { args.push(likeTerm(an)); where.push(`lm.loancaseno::text ILIKE $${args.length}`); }
     const mn = (filters.memberNumber ?? '').trim();
-    if (mn) { args.push(`%${mn}%`); where.push(`lm.mbno::text ILIKE $${args.length}`); }
+    if (mn) { args.push(likeTerm(mn)); where.push(`lm.mbno::text ILIKE $${args.length}`); }
     if (filters.loanType) { args.push(filters.loanType); where.push(`lm.loantype = $${args.length}`); }
     if (filters.amountFrom !== undefined) { args.push(filters.amountFrom); where.push(`lm.loan_amt >= $${args.length}`); }
     if (filters.amountTo !== undefined) { args.push(filters.amountTo); where.push(`lm.loan_amt <= $${args.length}`); }
@@ -154,7 +157,7 @@ export class SearchService {
         args.push(q);
         where.push(`(mbno = $${args.length}::numeric OR receipt_vchr_no = $${args.length}::text)`);
       } else {
-        args.push(`%${q}%`);
+        args.push(likeTerm(q));
         where.push(`(receipt_vchr_no ILIKE $${args.length} OR narration ILIKE $${args.length})`);
       }
     }

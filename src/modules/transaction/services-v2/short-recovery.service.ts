@@ -4,6 +4,8 @@ import { Repository, MoreThan, DataSource } from 'typeorm';
 import { DemandMaster } from '../entities/demand-master.entity';
 import { ShortRecoveryAdjustment } from '../entities/short-recovery-adjustment.entity';
 import { MemberMaster } from '../../member/entities/member-master.entity';
+import { assertTwoDecimals } from '../../shared/utils/money';
+import { assertPostingDateOpen, getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
 
 @Injectable()
 export class ShortRecoveryService {
@@ -57,7 +59,7 @@ export class ShortRecoveryService {
         }));
     }
 
-    async adjust(demandId: string, reason: string, amount: number) {
+    async adjust(demandId: string, reason: string, amount: number, adjustedBy?: string) {
         // BUG FIX: the original code had TWO separate saves with no transaction between them.
         // If adjustmentRepository.save() failed, demand.balance was already set to 0 with no
         // adjustment record created — split-brain state: balance zeroed but no audit trail.
@@ -70,6 +72,9 @@ export class ShortRecoveryService {
             if (!reason?.trim() || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
                 throw new BadRequestException('A reason and positive adjustment amount are required');
             }
+            assertTwoDecimals(Number(amount), 'Adjustment amount'); // ES-846 class: whole paise only
+            // ES-875: a write-off changes what the member owes, so it needs an open working day (and an open year)
+            await assertPostingDateOpen(queryRunner, (await getWorkingDateText(queryRunner)) ?? systemDateText());
             const [year, month, memberNo] = String(demandId).split('-');
             if (!year || !month || !memberNo || !Number.isInteger(Number(year)) || !Number.isInteger(Number(month))) throw new BadRequestException('Invalid demand identifier');
             const demandRows = await queryRunner.query(
@@ -113,7 +118,7 @@ export class ShortRecoveryService {
             adj.demandId = demandSerial;
             adj.adjustmentAmount = amount;
             adj.reason = reason;
-            adj.adjustedBy = 'system-user';
+            adj.adjustedBy = adjustedBy?.trim() || 'system-user'; // ES-875: the signed-in user; 'system-user' only when none is known
             await queryRunner.manager.save(ShortRecoveryAdjustment, adj);
 
             await queryRunner.commitTransaction();

@@ -8,7 +8,7 @@ import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '..
 import { interestHeadForLoanType } from '../../loan-interest-heads';
 import { LoanRepaymentService, RepaymentPlan } from '../loan-repayment.service';
 import { round2 } from '../loan-rb-schedule.util';
-import { assertNoPendingVoucher, lockLoanForPendingVoucher } from '../loan-pending-voucher.util';
+import { assertBankHead, assertNoPendingVoucher, lockLoanForPendingVoucher } from '../loan-pending-voucher.util';
 
 /**
  * ES-558: Loan Repayment held in Past Transaction.
@@ -132,8 +132,10 @@ export class LoanRepaymentHoldService {
         const mbno = String(dto.mbno || '').trim();
         const caseNo = String(dto.loancaseno || '').trim();
         if (!mbno || !caseNo) throw new BadRequestException('mbno and loan case number are required.');
+        // ES-1026: the receipt number is stored in a 30-character column; refuse a longer one now, not at Pass with a 500
+        if (String(dto.receiptNo ?? '').trim().length > 30) throw new BadRequestException('Receipt number can be at most 30 characters.');
         const mode: 'CASH' | 'BANK' = dto.paymentMode === 'BANK' ? 'BANK' : 'CASH';
-        if (mode === 'BANK' && !dto.bankCode) throw new BadRequestException('Bank mode requires the bank head code (bankCode).');
+        if (mode === 'BANK') await assertBankHead(this.dataSource, dto.bankCode); // ES-818
 
         const loanRows = await this.dataSource.query(
             `SELECT mbno, loantype, balance FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 ${dto.loantype ? 'AND loantype = $3' : ''}`,
@@ -142,8 +144,6 @@ export class LoanRepaymentHoldService {
         if (loanRows.length > 1) throw new BadRequestException(`Loan case ${caseNo} exists under more than one loan type for member ${mbno}; the loan type is required.`);
         if (num(loanRows[0].balance) <= 0) throw new BadRequestException(`Loan ${caseNo} is already fully repaid.`);
         const loantype = String(loanRows[0].loantype);
-
-        const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();
 
         const qr = this.dataSource.createQueryRunner();
         await qr.connect();
@@ -173,6 +173,8 @@ export class LoanRepaymentHoldService {
                 receiptNo: receiptText, narration: dto.narration,
             });
 
+            // ES-1027: every check above has passed, so only now is a voucher number used up (a refused request leaves no gap)
+            const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();
             const vid = await this.nextId(qr, 'vouchers', 'id');
             const hold = await qr.query(
                 `INSERT INTO loan_repayment_holds

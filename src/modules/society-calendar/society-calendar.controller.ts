@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, ParseIntPipe, Post, Put, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, ParseIntPipe, Post, Put, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { isAdminUser } from '../auth/twofa/manage.guard';
 import { AUDIENCES, EVENT_TYPES, REMIND_OPTIONS } from './society-calendar.schema';
@@ -31,7 +31,10 @@ export class SocietyCalendarController {
   @ApiOperation({ summary: 'Events starting in the next N days (staff view)' })
   @Get('upcoming')
   upcoming(@Req() req: any, @Query('days') days?: string, @Query('all') all?: string) {
-    return this.calendar.upcoming(num(days, 15), wantsAll(req, all));
+    // ES-954: a bad `days` answers 400 instead of an empty list
+    const n = num(days, 15);
+    if (!Number.isInteger(n) || n < 1 || n > 366) throw new BadRequestException('days must be a whole number from 1 to 366');
+    return this.calendar.upcoming(n, wantsAll(req, all));
   }
 
   @ApiOperation({ summary: 'Events touching one month (staff view)' })

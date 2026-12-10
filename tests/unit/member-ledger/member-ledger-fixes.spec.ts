@@ -4,7 +4,7 @@ import { MemberLedgerService } from '../../../src/modules/member-ledger/member-l
 const qb = (rows: any[]) => ({ select: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), addOrderBy: jest.fn().mockReturnThis(), getRawMany: jest.fn().mockResolvedValue(rows) });
 const mk = (entries: any[], member: any = { mbno: '1', f_name: 'A', m_name: null, l_name: 'B' }, opening: any[] = []) => {
   const ledger: any = { createQueryBuilder: jest.fn().mockReturnValueOnce(qb(entries)).mockReturnValueOnce(qb(opening)) };
-  return new MemberLedgerService(ledger, { findOne: jest.fn().mockResolvedValue(member) } as any, { findOne: jest.fn().mockResolvedValue(null) } as any, { query: jest.fn().mockResolvedValue([]) } as any, { sortByHeadOrder: async (i: any[]) => i } as any);
+  return new MemberLedgerService(ledger, { findOne: jest.fn().mockResolvedValue(member) } as any, { findOne: jest.fn().mockResolvedValue({ head_name: 'Head' }) } as any, { query: jest.fn().mockResolvedValue([]) } as any, { sortByHeadOrder: async (i: any[]) => i } as any);
 };
 const dto = (o: any = {}) => ({ memberNumber: '1', headCode: 'L1001', fromDate: '2026-01-01', toDate: '2026-01-31', ...o });
 const row = (t: string, a: string, n = 1) => ({ trans_no: n, trans_date: new Date(), trans_type: t, trans_amt: a, receipt_vchr_no: '', narration: '', username: '' });
@@ -34,7 +34,7 @@ describe('ES-705: the fundsmaster opening is part of the personal ledger opening
   const withFunds = (entries: any[], funds: any, opening: any[] = []) => {
     const ledger: any = { createQueryBuilder: jest.fn().mockReturnValueOnce(qb(entries)).mockReturnValueOnce(qb(opening)) };
     const ds: any = { query: jest.fn().mockResolvedValue([funds]) };
-    return new MemberLedgerService(ledger, { findOne: jest.fn().mockResolvedValue({ mbno: '1', f_name: 'A', m_name: null, l_name: 'B' }) } as any, { findOne: jest.fn().mockResolvedValue(null) } as any, ds, { sortByHeadOrder: async (i: any[]) => i } as any);
+    return new MemberLedgerService(ledger, { findOne: jest.fn().mockResolvedValue({ mbno: '1', f_name: 'A', m_name: null, l_name: 'B' }) } as any, { findOne: jest.fn().mockResolvedValue({ head_name: 'Head' }) } as any, ds, { sortByHeadOrder: async (i: any[]) => i } as any);
   };
   const funds = { cd: 42563, share: 6000, md: 1728, md1: 3672 };
 
@@ -60,7 +60,7 @@ describe('ES-705: the fundsmaster opening is part of the personal ledger opening
     expect((await withFunds([], funds).getMemberLedgerReport(dto({ headCode: 'A1001' }))).openingBalance).toBe(0);
     const none: any = { query: jest.fn().mockResolvedValue([]) };
     const ledger: any = { createQueryBuilder: jest.fn().mockReturnValueOnce(qb([])).mockReturnValueOnce(qb([])) };
-    const svc = new MemberLedgerService(ledger, { findOne: jest.fn().mockResolvedValue({ mbno: '1' }) } as any, { findOne: jest.fn().mockResolvedValue(null) } as any, none, { sortByHeadOrder: async (i: any[]) => i } as any);
+    const svc = new MemberLedgerService(ledger, { findOne: jest.fn().mockResolvedValue({ mbno: '1' }) } as any, { findOne: jest.fn().mockResolvedValue({ head_name: 'Head' }) } as any, none, { sortByHeadOrder: async (i: any[]) => i } as any);
     expect((await svc.getMemberLedgerReport(dto({ headCode: 'L1004' }))).openingBalance).toBe(0);
   });
 });

@@ -132,7 +132,8 @@ export class DashboardSummaryService {
             this.section('members', async () => {
                 const rows = await this.dataSource.query(`
                     SELECT
-                      (SELECT count(*) FROM member_master WHERE memb_date >= date_trunc('month', current_date))::int AS new_this_month,
+                      (SELECT count(*) FROM member_master WHERE memb_date >= date_trunc('month', current_date)
+                                                             AND memb_date <  date_trunc('month', current_date) + interval '1 month')::int AS new_this_month, -- ES-796: a future-dated member is not "joined this month"
                       (SELECT count(*) FROM member_master WHERE memb_date >= date_trunc('month', current_date) - interval '1 month'
                                                              AND memb_date <  date_trunc('month', current_date))::int AS new_last_month
                 `);

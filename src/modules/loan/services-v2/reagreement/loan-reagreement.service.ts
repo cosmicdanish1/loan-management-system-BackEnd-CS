@@ -561,6 +561,28 @@ export class LoanReagreementService {
         return rows[0] || null;
     }
 
+    /**
+     * ES-1035: copy the sureties of the new case from loan_pending to suretymaster (one row per member + case, the key the
+     * Application and Change Surety windows use). No real surety (blank / 0) means no row.
+     */
+    async syncSuretymaster(runner: { query: (sql: string, params?: any[]) => Promise<any> }, mbno: string | number, newCase: string | number): Promise<void> {
+        const lp = await runner.query(`SELECT g1mbno, g2mbno FROM loan_pending WHERE loancaseno::text = $1 LIMIT 1`, [String(newCase)]);
+        const g1 = Number(lp[0]?.g1mbno) || 0;
+        const g2 = Number(lp[0]?.g2mbno) || 0;
+        const has = await runner.query(`SELECT 1 FROM suretymaster WHERE mbno = $1 AND loancaseno::text = $2`, [mbno, String(newCase)]);
+        if (g1 === 0 && g2 === 0) {
+            if (has.length > 0) await runner.query(`DELETE FROM suretymaster WHERE mbno = $1 AND loancaseno::text = $2`, [mbno, String(newCase)]);
+            return;
+        }
+        if (has.length > 0) {
+            await runner.query(`UPDATE suretymaster SET g1mbno = $1, g2mbno = $2 WHERE mbno = $3 AND loancaseno::text = $4`, [g1, g2, mbno, String(newCase)]);
+        } else {
+            await runner.query(
+                `INSERT INTO suretymaster (mbno, amount, g1mbno, g2mbno, g1amt, g2amt, addflag, loancaseno) VALUES ($1, 0, $2, $3, 0, 0, 'N', $4)`,
+                [mbno, g1, g2, String(newCase)]);
+        }
+    }
+
     /** Is this loan_pending case a re-agreement? (used by Sanction / Loan Payment hooks) */
     async isReagreementCase(runner: QueryRunner | DataSource, caseNo: string | number): Promise<boolean> {
         const r = await runner.query(`SELECT 1 FROM loan_pending WHERE loancaseno::text = $1 AND application_kind = 'REAGREEMENT' LIMIT 1`, [String(caseNo)]);
@@ -917,6 +939,9 @@ export class LoanReagreementService {
         }
 
         await qr.query(`UPDATE loan_pending SET flg_paid = 'Y' WHERE loancaseno::text = $1 AND application_kind = 'REAGREEMENT'`, [newCase]);
+        // ES-1035: the live new case gets its own suretymaster row, as every loan does, so the guarantors' Saakh health and
+        // Member Complete Detail see the new case and not only the old, closed one
+        await this.syncSuretymaster(qr, mbno, newCase);
 
         // ---------- 4. header row final numbers ----------
         const snapshot = { quote, pass: { voucherNo, oldBalanceBefore, passedAt: today.toISOString() } };
@@ -981,6 +1006,7 @@ export class LoanReagreementService {
         await qr.query(`DELETE FROM ledger WHERE receipt_vchr_no = $1`, [voucherNo]);
         await qr.query(`DELETE FROM tblcashbook WHERE voucher_no = $1`, [voucherNo]);
         await qr.query(`UPDATE loan_pending SET flg_paid = 'N' WHERE loancaseno::text = $1 AND application_kind = 'REAGREEMENT'`, [newCase]);
+        await qr.query(`DELETE FROM suretymaster WHERE mbno = $1 AND loancaseno::text = $2`, [mbno, String(newCase)]); // ES-1035: undo the pass
         // the issued agreement is voided (kept for the record), never deleted
         await qr.query(
             `UPDATE loan_reagreement_documents SET voided_at = NOW(), void_reason = $2 WHERE reagreement_id = $1 AND voided_at IS NULL`,

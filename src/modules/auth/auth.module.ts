@@ -3,7 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import {
@@ -20,6 +20,7 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { TwoFaService } from './twofa/twofa.service';
 import { TwoFaController } from './twofa/twofa.controller';
 import { AuthCodeGuard } from './twofa/require-auth-code';
+import { AuthCodeOutcomeInterceptor } from './twofa/auth-code-outcome.interceptor';
 import { MenuRightGuard } from './guards/menu-right.guard';
 import { PassAuthorityGuard } from './guards/pass-authority.guard';
 
@@ -70,6 +71,8 @@ import { PassAuthorityGuard } from './guards/pass-authority.guard';
     { provide: APP_GUARD, useClass: PassAuthorityGuard },
     // ES-116: runs after JwtAuthGuard (so req.user is set); only acts on @RequireAuthCode() endpoints.
     { provide: APP_GUARD, useClass: AuthCodeGuard },
+    // ES-1050: confirms (audit) or hands back the approver's code depending on whether the protected action succeeded
+    { provide: APP_INTERCEPTOR, useClass: AuthCodeOutcomeInterceptor },
     // Role Governance on the server: only acts on @RequireMenuAction() endpoints.
     { provide: APP_GUARD, useClass: MenuRightGuard },
   ],

@@ -35,14 +35,17 @@ export class MemberJwtStrategy extends PassportStrategy(Strategy, MEMBER_JWT_STR
     }
 
     // Live checks on every request: access must be ACTIVE and the phone must still be trusted (not revoked).
-    const rows: Array<{ status: string; revoked: boolean }> = await this.ds.query(
-      `SELECT a.status, d.revoked
+    // ES-917: a token made after sign-in carries its session family (fid); once that family is signed out (logout, lost
+    // phone, reuse alarm) the access token stops working at once instead of living on for its 15 minutes.
+    const rows: Array<{ status: string; revoked: boolean; session_ok?: boolean }> = await this.ds.query(
+      `SELECT a.status, d.revoked,
+              ($3::text IS NULL OR EXISTS (SELECT 1 FROM mobile_session s WHERE s.family_id = $3 AND s.revoked_at IS NULL)) AS session_ok
          FROM mobile_account a
          JOIN mobile_device d ON d.mbno = a.mbno AND d.id = $2
         WHERE a.mbno = $1`,
-      [payload.mbno, payload.did],
+      [payload.mbno, payload.did, payload.fid ? String(payload.fid) : null],
     );
-    if (!rows.length || rows[0].status !== 'ACTIVE' || rows[0].revoked) {
+    if (!rows.length || rows[0].status !== 'ACTIVE' || rows[0].revoked || rows[0].session_ok === false) {
       throw new UnauthorizedException('Mobile access is not active for this phone');
     }
 

@@ -28,7 +28,7 @@ export class GroupInsuranceController {
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
   ) {
-    return { success: true, data: await this.service.runDetail(id, { search, limit: Number(limit) || 100, offset: Number(offset) || 0 }) };
+    return { success: true, data: await this.service.runDetail(id, { search, limit: Math.min(Number(limit) || 100, 500), offset: Math.max(Number(offset) || 0, 0) }) };
   }
 
   @Post('preview')
@@ -39,7 +39,8 @@ export class GroupInsuranceController {
       data: await this.service.preview({
         yearcode: Number(body?.yearcode), lumpSum: Number(body?.lumpSum),
         postingDate: body?.postingDate || undefined, filter: body?.filter, search: body?.search,
-        limit: Number(body?.limit) || 100, offset: Number(body?.offset) || 0,
+        // ES-954: capped so one call cannot pull every member
+        limit: Math.min(Number(body?.limit) || 100, 500), offset: Math.max(Number(body?.offset) || 0, 0),
       }),
     };
   }

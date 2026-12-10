@@ -44,7 +44,7 @@ export class ConsolidationService {
       }
 
       const rows = await this.transactionsRepository.query(`
-        SELECT DISTINCT ON (l.ledgerid)
+        SELECT
           l.ledgerid,
           l.code                                                  AS head_code,
           COALESCE(h.head_name, l.code)                           AS head_name,
@@ -55,8 +55,16 @@ export class ConsolidationService {
           d.name                                                  AS office_name
         FROM ledger l
         LEFT JOIN headmaster      h  ON h.code   = l.code
-        LEFT JOIN member_master   m  ON CAST(m.mbno AS text) = CAST(l.mbno AS text)
-        LEFT JOIN division_master d  ON CAST(d.officeno AS text) = CAST(m.officeno AS text)
+        -- ES-981: ledgerid is not unique, so legs are never de-duplicated on it. The joins below are made
+        -- one-row-at-most (LATERAL ... LIMIT 1) so a member or an office with several rows cannot multiply a leg.
+        LEFT JOIN LATERAL (
+          SELECT mm.officeno FROM member_master mm
+          WHERE CAST(mm.mbno AS text) = CAST(l.mbno AS text) ORDER BY mm.officeno LIMIT 1
+        ) m ON true
+        LEFT JOIN LATERAL (
+          SELECT dm.name FROM division_master dm
+          WHERE CAST(dm.officeno AS text) = CAST(m.officeno AS text) ORDER BY dm.wingno LIMIT 1
+        ) d ON true
         WHERE l.trans_date::date = $1::date
           AND l.code IS NOT NULL AND TRIM(l.code) != ''
         ORDER BY l.ledgerid, l.code, l.trans_type

@@ -9,6 +9,8 @@ export interface MemberTokenPayload {
   mbno: string;
   /** mobile_device.id of the bound phone */
   did: number;
+  /** ES-917: the session family this token belongs to; the token stops working when the family is signed out. Older tokens have none. */
+  fid?: string;
   iat?: number;
   exp?: number;
 }
@@ -18,12 +20,13 @@ export interface MemberTokenPayload {
 export class MemberTokenService {
   constructor(private readonly jwt: JwtService) {}
 
-  signAccess(mbno: string, deviceId: number): Promise<string> {
+  signAccess(mbno: string, deviceId: number, familyId?: string): Promise<string> {
     const payload: Omit<MemberTokenPayload, 'iat' | 'exp'> = {
       typ: MEMBER_TOKEN_TYPE,
       aud: MEMBER_TOKEN_AUDIENCE,
       mbno: String(mbno),
       did: deviceId,
+      ...(familyId ? { fid: familyId } : {}),
     };
     return this.jwt.signAsync(payload);
   }

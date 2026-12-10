@@ -1,3 +1,5 @@
+import { MemberNoPipe } from '../../member/pipes/member-no.pipe';
+import { ParseIdPipe, BoundedIntQueryPipe } from '../../../common/pipes/query-parse.pipes';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -26,7 +28,7 @@ export class RdFinancialYearClosingController {
 
     @Get(':yearcode/members')
     @ApiOperation({ summary: 'Every member with RD activity in a financial year (candidates for closing)' })
-    async listMembers(@Param('yearcode', ParseIntPipe) yearcode: number) {
+    async listMembers(@Param('yearcode', ParseIdPipe) yearcode: number) {
         // No manual {success,data} wrapper anywhere in this controller -- the
         // global TransformInterceptor already adds one; see
         // rd-member-config.controller.ts's comment for why double-wrapping
@@ -37,32 +39,32 @@ export class RdFinancialYearClosingController {
     @Get(':yearcode/preview')
     @ApiOperation({ summary: 'Bulk read-only preview of what closing this year would produce, for the review screen' })
     async previewAll(
-        @Param('yearcode', ParseIntPipe) yearcode: number,
-        @Query('limit') limit?: string,
-        @Query('offset') offset?: string,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
+        @Query('limit', new BoundedIntQueryPipe('limit', 200, 1, 1000)) limit: number,
+        @Query('offset', new BoundedIntQueryPipe('offset', 0, 0, 10000000)) offset: number,
         @Query('filter') filter?: string,
     ) {
         const f = (filter ?? 'all').toLowerCase();
         if (!['all', 'needs', 'decided', 'regular'].includes(f)) throw new BadRequestException('filter must be all, needs, decided or regular');
         return this.service.previewFinancialYearClosing(
             yearcode,
-            limit ? Number(limit) : 200,
-            offset ? Number(offset) : 0,
+            limit,
+            offset,
             f as ClosingFilter,
         );
     }
 
     @Get(':yearcode/summary')
     @ApiOperation({ summary: 'Counts of the whole year for the review screen: regular, need a decision, decided' })
-    async summary(@Param('yearcode', ParseIntPipe) yearcode: number) {
+    async summary(@Param('yearcode', ParseIdPipe) yearcode: number) {
         return this.service.closingSummary(yearcode);
     }
 
     @Get(':mbno/:yearcode/preview')
     @ApiOperation({ summary: "One member's read-only closing preview" })
     async previewOne(
-        @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('mbno', MemberNoPipe) mbno: string,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
         @Query('overrideEligible') overrideEligible?: string,
     ) {
         const override = overrideEligible === undefined ? undefined : overrideEligible === 'true';
@@ -77,13 +79,13 @@ export class RdFinancialYearClosingController {
 
     @Get(':mbno/history/:fyStartYear/explain')
     @ApiOperation({ summary: "ES-629: a PAST financial year's RD/CD interest of one member, worked out from the ledger, with what the legacy posted (read-only)" })
-    async explainHistory(@Param('mbno') mbno: string, @Param('fyStartYear', ParseIntPipe) fyStartYear: number) {
+    async explainHistory(@Param('mbno', MemberNoPipe) mbno: string, @Param('fyStartYear', ParseIntPipe) fyStartYear: number) {
         return this.service.explainHistoryYear(mbno, fyStartYear);
     }
 
     @Get(':mbno/:yearcode/explain')
     @ApiOperation({ summary: "ES-629: one member's month-by-month RD/CD interest calculation, pattern and decision (read-only)" })
-    async explainOne(@Param('mbno') mbno: string, @Param('yearcode', ParseIntPipe) yearcode: number) {
+    async explainOne(@Param('mbno', MemberNoPipe) mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         return this.service.explainMember(mbno, yearcode);
     }
 
@@ -91,8 +93,8 @@ export class RdFinancialYearClosingController {
     @Post(':mbno/:yearcode/decision')
     @ApiOperation({ summary: "ES-629: record the employee's Allow / Deny of the full interest for one member's year" })
     async decide(
-        @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('mbno', MemberNoPipe) mbno: string,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
         @Body() body: { decision: 'ALLOW' | 'DENY'; reason?: string },
         @Req() req: any,
     ) {
@@ -103,7 +105,7 @@ export class RdFinancialYearClosingController {
     @RequireMenuAction('FIN_YEAR_CLOSING', 'RD_INTEREST')
     @Post(':mbno/:yearcode/decision/clear')
     @ApiOperation({ summary: 'ES-629: take back the decision of one member (back to the default)' })
-    async clearDecision(@Param('mbno') mbno: string, @Param('yearcode', ParseIntPipe) yearcode: number) {
+    async clearDecision(@Param('mbno', MemberNoPipe) mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         return this.service.clearDecision(mbno, yearcode);
     }
 
@@ -111,8 +113,8 @@ export class RdFinancialYearClosingController {
     @Post(':mbno/:yearcode/close')
     @ApiOperation({ summary: "Close one member's RD financial year — credits interest, writes the audit summary, rolls the balance forward" })
     async closeOne(
-        @Param('mbno') mbno: string,
-        @Param('yearcode', ParseIntPipe) yearcode: number,
+        @Param('mbno', MemberNoPipe) mbno: string,
+        @Param('yearcode', ParseIdPipe) yearcode: number,
         @Body() body: CloseMemberBody,
         @Req() req: any,
     ) {
@@ -127,7 +129,7 @@ export class RdFinancialYearClosingController {
     @RequireMenuAction('FIN_YEAR_CLOSING') // ES-464
     @Post(':yearcode/close-all')
     @ApiOperation({ summary: 'Close every member with RD activity this year in one batch — failures are collected, not fatal to the batch' })
-    async closeAll(@Param('yearcode', ParseIntPipe) yearcode: number, @Body() body: CloseAllBody, @Req() req: any) {
+    async closeAll(@Param('yearcode', ParseIdPipe) yearcode: number, @Body() body: CloseAllBody, @Req() req: any) {
         const closedBy = req?.user?.username || 'system'; // ES-464
         const overrides: Record<string, AuthorityOverride> = {};
         for (const [mbno, o] of Object.entries(body.overrides || {})) {

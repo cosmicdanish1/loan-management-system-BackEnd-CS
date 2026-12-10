@@ -1,3 +1,4 @@
+import { MemberNoPipe } from '../member/pipes/member-no.pipe';
 import {
     Controller,
     Get,
@@ -8,6 +9,7 @@ import {
     Query,
     Req,
     BadRequestException,
+    HttpCode,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { parseSafeDate } from '../shared/utils/date-utils';
@@ -66,11 +68,10 @@ export class LoanV2Controller {
     ) {
         const parsed = Number(amount);
         // ES-455: the screen shows the same limit the application save enforces, so it counts loans sanctioned but not paid out
-        return this.loanEligibilityService.checkEligibility(
+        return this.loanEligibilityService.checkEligibilityForPanel(
             memberNo,
             Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
             loanType,
-            undefined,
             { countSanctionedNotPaid: true, ...(caseNo ? { excludeCaseNo: caseNo } : {}) },
         );
     }
@@ -338,7 +339,7 @@ export class LoanV2Controller {
     @Get('position/:mbno/:caseNo')
     @ApiOperation({ summary: 'Loan Position: ledger vs loan record, schedule position, closure and notices — worked out now, nothing stored' })
     async getLoanPosition(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @Param('caseNo') caseNo: string,
         @Query('loantype') loantype?: string,
         @Query('asOfDate') asOfDate?: string,
@@ -395,6 +396,7 @@ export class LoanV2Controller {
     // ES-765: the quote shows a member's loan figures, so it needs the right of a window that uses it (Early Closure or EMI Chart)
     @RequireMenuAction('LOAN_EARLY_CLOSURE', 'EMI_CHART')
     @Post('early-closure/quote/:caseNo')
+    @HttpCode(200) // ES-944: a read-only quote answers 200, not 201
     @ApiOperation({ summary: 'Read-only early-closure quote using the true reducing-balance schedule' })
     async calculateEarlyClosure(
         @Param('caseNo') caseNo: string,
@@ -484,6 +486,10 @@ export class LoanV2Controller {
         if (!body?.month || !body?.year) {
             throw new BadRequestException('month and year are required.');
         }
+        // ES-943: a real month, not in the future (it stamps TODAY's balances, so 1900-2100 made no sense)
+        const mo = Number(body.month), yr = Number(body.year), now = new Date();
+        if (!Number.isInteger(mo) || mo < 1 || mo > 12 || !Number.isInteger(yr) || yr < 2000) throw new BadRequestException('month must be 1-12 and year 2000 or later.');
+        if (yr * 12 + mo > now.getFullYear() * 12 + now.getMonth() + 1) throw new BadRequestException('A month-end snapshot can not be taken for a future month.');
         return this.loanMonthEndService.captureMonthEndSnapshot(Number(body.month), Number(body.year));
     }
 

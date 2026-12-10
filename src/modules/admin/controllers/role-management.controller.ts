@@ -46,6 +46,15 @@ export class RoleManagementController {
         return this.roleManagementService.findAllUserLevels();
     }
 
+    @RequireMenuAction('ROLE_MANAGEMENT')
+    @Post('levels')
+    @Roles(UserRole.ADMIN, 'sample_1' as any)
+    @RequirePermissions(UserPermission.MANAGE_USERS)
+    @ApiOperation({ summary: 'Create a user level (ES-961)' })
+    async createUserLevel(@Body() body: { roleName: string }) {
+        return this.roleManagementService.createUserLevel(body?.roleName);
+    }
+
     @Get('menus')
     @Roles(UserRole.ADMIN, 'sample_1' as any)
     @RequirePermissions(UserPermission.MANAGE_USERS)

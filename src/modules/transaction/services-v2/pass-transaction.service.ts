@@ -15,6 +15,7 @@ import { RdLienService } from '../../rd/services/rd-lien.service';
 import { RdRulesService } from '../../rd/rd-rules.service';
 import { isDebitNormal } from '../../shared/utils/balance-direction';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
+import { formatDateForDB } from '../../shared/utils/date-utils';
 import { MEMBER_BALANCE_TRANSFER_SOURCE_MODULE } from './member-balance-transfer.service';
 import { interestHeadForLoanType } from '../../loan/loan-interest-heads';
 
@@ -129,7 +130,7 @@ export class PassTransactionService {
                     await assertPostingDateOpen(queryRunner, loanPostDate);
                 } catch (e: any) {
                     throw new BadRequestException(
-                        `Voucher ${voucherNo} is dated ${loanPostDate.toISOString().slice(0, 10)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
+                        `Voucher ${voucherNo} is dated ${formatDateForDB(loanPostDate)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
                 }
             }
 
@@ -1146,7 +1147,7 @@ export class PassTransactionService {
                             await assertPostingDateOpen(queryRunner, journalPostDate);
                         } catch (e: any) {
                             throw new BadRequestException(
-                                `Voucher ${voucherNo} is dated ${journalPostDate.toISOString().slice(0, 10)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
+                                `Voucher ${voucherNo} is dated ${formatDateForDB(journalPostDate)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
                         }
                     }
                     await takeLedgerIds(); // ES-497
@@ -1216,7 +1217,7 @@ export class PassTransactionService {
                         await assertPostingDateOpen(queryRunner, postDate);
                     } catch (e: any) {
                         throw new BadRequestException(
-                            `Voucher ${voucherNo} is dated ${postDate.toISOString().slice(0, 10)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
+                            `Voucher ${voucherNo} is dated ${formatDateForDB(postDate)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
                     }
                 }
                 const isDemandReceipt = voucherKindForPosting === 'RECEIPT' && /RECEIPT_TYPE:DEMAND/.test(header.remarks || '');
@@ -1266,6 +1267,12 @@ export class PassTransactionService {
                                 const newBal = balCol.type === 'LIABILITY'
                                     ? (drcr === 'CR' ? curBal + amt : curBal - amt)
                                     : (drcr === 'CR' ? curBal - amt : curBal + amt);
+                                // ES-825: a repayment (CR on a loan head) larger than what the member owes, e.g. on a member with
+                                // no loan at all, is refused instead of driving the loan balance below zero
+                                if (balCol.type === 'ASSET' && newBal < -0.005) {
+                                    throw new BadRequestException(
+                                        `Voucher ${voucherNo}: member ${detail.mbno} owes only ₹${curBal.toFixed(2)} on ${headCode}, so a repayment of ₹${amt.toFixed(2)} cannot be passed. Reject the voucher or correct the amount.`);
+                                }
                                 await queryRunner.query(`UPDATE member_balances SET ${balCol.col} = $1 WHERE mbno = $2`, [newBal, detail.mbno]);
                                 console.log(`[PassTransaction] ${voucherKindForPosting} balance ${balCol.col}: ${curBal} → ${newBal} for mbno ${detail.mbno}`);
                             }
@@ -1489,9 +1496,19 @@ export class PassTransactionService {
                     const isEmergencyLoan = (['ELN', 'ALN', 'A', 'E', 'EMR', 'ADD'].includes((loan.loantype || '').toUpperCase())
                         || (loan.loantype || '').toUpperCase().includes('EMERGENCY'));
                     const balanceCol = isEmergencyLoan ? 'emergency_loan_balance' : 'regularloan';
+                    // ES-824: take back exactly what the disbursement added. A balance lower than that is an inconsistency
+                    // that must be seen and fixed, not hidden by clamping it to 0.
+                    const balRow = await queryRunner.query(
+                        `SELECT COALESCE(${balanceCol}, 0) AS bal FROM member_balances WHERE mbno = $1 FOR UPDATE`, [loan.mbno]);
+                    const loanAmt = parseFloat(loan.loan_amt) || 0;
+                    const curBal = balRow.length ? parseFloat(balRow[0].bal) || 0 : 0;
+                    if (curBal - loanAmt < -0.005) {
+                        throw new BadRequestException(
+                            `Voucher ${voucherNo} cannot be reversed: member ${loan.mbno}'s loan balance is ₹${curBal.toFixed(2)}, less than the ₹${loanAmt.toFixed(2)} this disbursement added. The member's balance is out of step with the loan; correct it first.`);
+                    }
                     await queryRunner.query(
-                        `UPDATE member_balances SET ${balanceCol} = GREATEST(0, COALESCE(${balanceCol}, 0) - $1) WHERE mbno = $2`,
-                        [parseFloat(loan.loan_amt) || 0, loan.mbno]
+                        `UPDATE member_balances SET ${balanceCol} = COALESCE(${balanceCol}, 0) - $1 WHERE mbno = $2`,
+                        [loanAmt, loan.mbno]
                     );
                 }
             } else {

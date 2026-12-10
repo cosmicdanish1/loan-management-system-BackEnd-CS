@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { SequenceGeneratorService } from '../../shared/services';
 import { SystemConfigService } from '../../admin/services/system-config.service';
 import { LoanEligibilityService } from './loan-eligibility.service';
+import { requireCaseNo } from './case-no.util';
 
 /**
  * Loan Application Service - Handles loan applications and case management.
@@ -94,9 +95,13 @@ export class LoanApplicationService {
         // --- 2. Eligibility checks (outside transaction — read-only) ---
         // ES-317: the amount must be a real positive number; installments default to 60 only when none was sent
         const rawAmount = loanData.loanAmount ?? loanData.appliedAmount;
-        const amount = typeof rawAmount === 'string' && rawAmount.trim() === '' ? NaN : Number(rawAmount);
+        // ES-1022: only a real number or a plain numeric text (at most 2 decimals) counts; true, [5] or 100.123456 used to pass Number()
+        const plainAmount = typeof rawAmount === 'number'
+            ? Number.isFinite(rawAmount) && Math.abs(Math.round(rawAmount * 100) - rawAmount * 100) < 1e-6
+            : typeof rawAmount === 'string' && /^\d+(\.\d{1,2})?$/.test(rawAmount.trim());
+        const amount = plainAmount ? Number(rawAmount) : NaN;
         if (!Number.isFinite(amount) || amount <= 0 || amount > 999_999_999.99) {
-            throw new BadRequestException('Loan amount must be a number greater than 0.');
+            throw new BadRequestException('Loan amount must be a number greater than 0, with at most 2 decimals.');
         }
         const rawInst = loanData.noOfInstallments;
         const installments = rawInst === undefined || rawInst === null || rawInst === '' ? 60 : Number(rawInst);
@@ -136,6 +141,7 @@ export class LoanApplicationService {
         // A shortfall doesn't block the application by default (it's withheld
         // at disbursement instead) — this only throws for a genuine breach of
         // the max-exposure limit, or an explicit BLOCK shortfall policy.
+        if (loanData.loanCaseNo) loanData.loanCaseNo = requireCaseNo(loanData.loanCaseNo); // ES-810: "abc" is a 400, not a 500
         await this.loanEligibilityService.enforceEligibility(loanData.memberNo, amount, mappedLoanType, loanData.loanCaseNo ? String(loanData.loanCaseNo) : undefined);
 
         // --- 3. Sanitise fields ---

@@ -199,7 +199,7 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Get newly disbursed loans
    */
-  async getNewLoanDisbursed(dto: { fromDate: string; toDate: string; loanType?: string; limit?: number; offset?: number }) {
+  async getNewLoanDisbursed(dto: { fromDate: string; toDate: string; loanType?: string; memberNo?: string | number; limit?: number; offset?: number }) {
     const { fromDate, toDate, loanType, limit, offset } = dto;
 
     // The dates went to the database sliced to 10 characters without any check (ES-303 / ES-370)
@@ -223,6 +223,13 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
     if (loanType) {
       whereClause += ` AND loan.loantype = $${params.length + 1}`;
       params.push(loanType);
+    }
+
+    // ES-950: the Member No filter the window sends was ignored
+    if (dto.memberNo !== undefined && dto.memberNo !== null && String(dto.memberNo).trim() !== '') {
+      if (!/^\d{1,18}$/.test(String(dto.memberNo).trim())) throw new BadRequestException('memberNo must be a member number');
+      whereClause += ` AND loan.mbno::numeric = $${params.length + 1}::numeric`;
+      params.push(String(dto.memberNo).trim());
     }
 
     // Get total count
@@ -331,7 +338,7 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
 
       const loan = loanRows[0];
       const start = fromDate ? parseSafeDate(fromDate) : new Date('1900-01-01');
-      const end = toDate ? parseSafeDate(toDate) : new Date('2999-12-31');
+      const end = toDate ? new Date(new Date(parseSafeDate(toDate)).setHours(23, 59, 59, 999)) : new Date('2999-12-31'); // ES-932: the To date includes that whole day
       const loanAmount = Number(loan.loan_amt) || 0;
 
       const payments = await this.dataSource.query(`

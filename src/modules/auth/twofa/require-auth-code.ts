@@ -32,7 +32,8 @@ export class AuthCodeGuard implements CanActivate {
       if (a) actions.push(a);
     }
     const target = Object.values(req.params || {}).join('/');
-    await this.twofa.enforceActions(actions, { id: user.id, username: user.username }, req.headers['x-auth-code'] as string | undefined, target);
+    // ES-1050: the claim is kept on the request; AuthCodeOutcomeInterceptor confirms or releases it once the action has run
+    req.authCodeClaim = await this.twofa.enforceActions(actions, { id: user.id, username: user.username }, req.headers['x-auth-code'] as string | undefined, target);
     return true;
   }
 }

@@ -149,10 +149,12 @@ export class CashBookService {
       const result = await this.ledgerRepository
         .createQueryBuilder('l')
         .select(`
-          SUM(CASE WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN l.trans_amt ELSE 0 END) -
-          SUM(CASE WHEN l.trans_type IN ${DEBIT_TYPES_SQL} THEN l.trans_amt ELSE 0 END)
+          COALESCE(SUM(CASE WHEN l.trans_type IN ${DEBIT_TYPES_SQL} THEN l.trans_amt ELSE 0 END), 0) -
+          COALESCE(SUM(CASE WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN l.trans_amt ELSE 0 END), 0)
         `, 'balance')
+        // ES-1024: the opening is the CASH position (head A1001, DR minus CR), not the net of every head in the ledger
         .where('l.trans_date < :date', { date })
+        .andWhere("TRIM(l.code) = 'A1001'")
         .getRawOne();
 
       return Number(result?.balance || 0);

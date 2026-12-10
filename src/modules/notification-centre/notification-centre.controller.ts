@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BoundedIntQueryPipe } from '../../common/pipes/query-parse.pipes';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RoleGuard } from '../auth/guards/role.guard';
@@ -29,13 +30,17 @@ export class NotificationCentreController {
     @Query('severity') severity?: string,
     @Query('unreadOnly') unreadOnly?: string,
     @Query('search') search?: string,
-    @Query('limit') limit?: string,
-    @Query('offset') offset?: string,
+    @Query('limit', new BoundedIntQueryPipe('limit', 50, 1, 200)) limit: number = 50,
+    @Query('offset', new BoundedIntQueryPipe('offset', 0, 0, 10000000)) offset: number = 0,
   ) {
+    // ES-993: an unknown status used to be treated as OPEN
+    if (status !== undefined && status !== '' && !['open', 'resolved', 'all'].includes(status)) {
+      throw new BadRequestException('status must be open, resolved or all');
+    }
     return {
       success: true,
       data: await this.service.list(userOf(req), {
-        status, kind, severity, unreadOnly: unreadOnly === 'true', search, limit: Number(limit) || 50, offset: Number(offset) || 0,
+        status, kind, severity, unreadOnly: unreadOnly === 'true', search, limit, offset,
       }),
     };
   }

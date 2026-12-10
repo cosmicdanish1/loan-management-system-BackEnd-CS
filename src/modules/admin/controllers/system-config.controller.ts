@@ -1,3 +1,4 @@
+import { ParseOptionalBoolPipe, IntRangePipe, ParseIdPipe } from '../../../common/pipes/query-parse.pipes';
 import {
   Controller,
   Get,
@@ -84,9 +85,9 @@ export class SystemConfigController {
   })
   async findAllSystemConfigs(
     @Query('category') category?: ConfigCategory,
-    @Query('isActive') isActive?: boolean,
+    @Query('isActive', ParseOptionalBoolPipe) isActive?: boolean | string,
   ): Promise<SystemConfigResponseDto[]> {
-    return this.systemConfigService.findAllSystemConfigs(category, isActive);
+    return this.systemConfigService.findAllSystemConfigs(category, isActive as boolean | undefined);
   }
 
   @Get('system/key/:key')
@@ -117,7 +118,7 @@ export class SystemConfigController {
     type: SystemConfigResponseDto,
   })
   async findSystemConfigById(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
   ): Promise<SystemConfigResponseDto> {
     return this.systemConfigService.findSystemConfigById(id);
   }
@@ -133,7 +134,7 @@ export class SystemConfigController {
     type: SystemConfigResponseDto,
   })
   async updateSystemConfig(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() updateDto: UpdateSystemConfigDto,
   ): Promise<SystemConfigResponseDto> {
     return this.systemConfigService.updateSystemConfig(id, updateDto);
@@ -149,7 +150,7 @@ export class SystemConfigController {
     description: 'Configuration deleted successfully',
   })
   async deleteSystemConfig(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
   ): Promise<{ message: string }> {
     return this.systemConfigService.deleteSystemConfig(id);
   }
@@ -222,9 +223,9 @@ export class SystemConfigController {
   })
   async findAllInterestRates(
     @Query('type') type?: InterestRateType,
-    @Query('isActive') isActive?: boolean,
+    @Query('isActive', ParseOptionalBoolPipe) isActive?: boolean | string,
   ): Promise<InterestRateResponseDto[]> {
-    return this.systemConfigService.findAllInterestRates(type, isActive);
+    return this.systemConfigService.findAllInterestRates(type, isActive as boolean | undefined);
   }
 
   @Get('interest-rates/:id')
@@ -238,7 +239,7 @@ export class SystemConfigController {
     type: InterestRateResponseDto,
   })
   async findInterestRateById(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
   ): Promise<InterestRateResponseDto> {
     return this.systemConfigService.findInterestRateById(id);
   }
@@ -254,7 +255,7 @@ export class SystemConfigController {
     type: InterestRateResponseDto,
   })
   async updateInterestRate(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() updateDto: UpdateInterestRateDto,
   ): Promise<InterestRateResponseDto> {
     return this.systemConfigService.updateInterestRate(id, updateDto);
@@ -270,7 +271,7 @@ export class SystemConfigController {
     description: 'Interest rate deleted successfully',
   })
   async deleteInterestRate(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
   ): Promise<{ message: string }> {
     return this.systemConfigService.deleteInterestRate(id);
   }
@@ -316,9 +317,9 @@ export class SystemConfigController {
   })
   async findAllDepositSlabs(
     @Query('type') type?: DepositSlabType,
-    @Query('isActive') isActive?: boolean,
+    @Query('isActive', ParseOptionalBoolPipe) isActive?: boolean | string,
   ): Promise<DepositSlabResponseDto[]> {
-    return this.systemConfigService.findAllDepositSlabs(type, isActive);
+    return this.systemConfigService.findAllDepositSlabs(type, isActive as boolean | undefined);
   }
 
   @Get('deposit-slabs/:id')
@@ -332,7 +333,7 @@ export class SystemConfigController {
     type: DepositSlabResponseDto,
   })
   async findDepositSlabById(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
   ): Promise<DepositSlabResponseDto> {
     return this.systemConfigService.findDepositSlabById(id);
   }
@@ -348,7 +349,7 @@ export class SystemConfigController {
     type: DepositSlabResponseDto,
   })
   async updateDepositSlab(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body() updateDto: UpdateDepositSlabDto,
   ): Promise<DepositSlabResponseDto> {
     return this.systemConfigService.updateDepositSlab(id, updateDto);
@@ -364,7 +365,7 @@ export class SystemConfigController {
     description: 'Deposit slab deleted successfully',
   })
   async deleteDepositSlab(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
   ): Promise<{ message: string }> {
     return this.systemConfigService.deleteDepositSlab(id);
   }

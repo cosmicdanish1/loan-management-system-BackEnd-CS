@@ -325,11 +325,13 @@ describe('AiChatService', () => {
     expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).contents[0].parts[0].text.length).toBeLessThan(20000);
   });
 
-  it('a body without a proper message list is answered gracefully', async () => {
+  // ES-986: this used to answer 201 and log an empty question; a body without a proper message list is now a clear 400
+  it('a body without a proper message list is refused with a 400 and nothing is sent or logged', async () => {
     global.fetch = jest.fn(async () => gemini('x')) as any;
     const ctl = new AiChatController(new AiChatService(cfg({ GEMINI_API_KEYS: 'k' })));
-    await expect(ctl.chat({ messages: 'hello' } as any)).resolves.toBeDefined();
-    await expect(ctl.chat({} as any)).resolves.toBeDefined();
+    await expect(ctl.chat({ messages: 'hello' } as any)).rejects.toThrow('messages must be a non-empty list');
+    await expect(ctl.chat({} as any)).rejects.toThrow('messages must be a non-empty list');
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it('the Gemini API key is not put in the URL (it would end up in proxy and error logs)', async () => {

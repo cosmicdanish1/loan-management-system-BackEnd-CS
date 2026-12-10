@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -488,16 +488,26 @@ export class BackupService implements OnApplicationBootstrap {
   async cleanupOldBackups(backupPath?: string, retentionDays?: number): Promise<number> {
     try {
       const defaultBackupPath = this.configService.get('BACKUP_PATH', './backups');
-      const searchPath = backupPath || defaultBackupPath;
+      // ES-1015: a folder sent by the caller must be inside the configured backup folder (any path used to be accepted)
+      const root = path.resolve(defaultBackupPath);
+      const searchPath = backupPath ? path.resolve(backupPath) : defaultBackupPath;
+      if (backupPath) {
+        const rel = path.relative(root, searchPath);
+        if (rel.startsWith('..') || path.isAbsolute(rel)) {
+          throw new BadRequestException('backupPath must be inside the configured backup folder.');
+        }
+      }
       const retention = retentionDays || this.configService.get('BACKUP_RETENTION_DAYS', 30);
 
       const cutoffDate = new Date();
       cutoffDate.setDate(cutoffDate.getDate() - retention);
 
-      // Get logs to delete
-      const logsToDelete = await this.backupLogRepository.createQueryBuilder('log')
+      // ES-1015: the newest backup is never deleted, however old it is (a stopped schedule must not leave no backup at all)
+      const newest = await this.backupLogRepository.createQueryBuilder('log').orderBy('log.createdAt', 'DESC').getOne();
+      const logsToDelete = (await this.backupLogRepository.createQueryBuilder('log')
         .where('log.createdAt < :cutoffDate', { cutoffDate })
-        .getMany();
+        .getMany()).filter((l) => !newest || l.filePath !== newest.filePath);
+      const keepFile = newest ? path.resolve(newest.filePath) : null;
 
       let deletedCount = 0;
 
@@ -517,7 +527,7 @@ export class BackupService implements OnApplicationBootstrap {
           if (file.endsWith('.sql') || file.endsWith('.sql.gz')) {
             const filePath = path.join(searchPath, file);
             const stats = fs.statSync(filePath);
-            if (stats.birthtime < cutoffDate) {
+            if (stats.birthtime < cutoffDate && path.resolve(filePath) !== keepFile) {
               fs.unlinkSync(filePath);
               deletedCount++;
               // Delete from DB too if it exists
@@ -529,6 +539,7 @@ export class BackupService implements OnApplicationBootstrap {
 
       return deletedCount;
     } catch (error) {
+      if (error instanceof BadRequestException) throw error;
       this.logger.error('Failed to cleanup old backups', error.stack);
       return 0;
     }

@@ -10,7 +10,15 @@ export interface EventInput {
   message?: unknown; internalNote?: unknown; audience?: unknown; remindDays?: unknown;
 }
 
-const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+/** ES-926: a real calendar day only. Date.parse('2026-02-30') is valid in V8 (it rolls over), so the day is rebuilt and compared. */
+export const isDate = (v: unknown): v is string => {
+  if (typeof v !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
+};
 
 /** Staff side of the Society Calendar. Staff see Staff-only and Everyone events; the manage list shows all of them. */
 @Injectable()

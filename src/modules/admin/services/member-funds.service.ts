@@ -51,6 +51,9 @@ export class MemberFundsService {
         this.logger.log(`[MemberFunds] Looking up fundsmaster for mbno=${memberNo}`);
         const funds = await this.fundsRepository.findOne({ where: { memberNo } });
         if (!funds) {
+            // ES-986: a member that does not exist is a 404; a real member with no funds row yet still gets the zero defaults
+            const known = await this.fundsRepository.manager.query(`SELECT 1 FROM member_master WHERE mbno = $1::numeric LIMIT 1`, [memberNo]);
+            if (!known || known.length === 0) throw new NotFoundException(`Member ${memberNo} not found`);
             this.logger.warn(`[MemberFunds] No record found for mbno=${memberNo}, returning defaults`);
             return {
                 memberNo,

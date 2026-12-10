@@ -151,81 +151,55 @@ export class MemberCrudService {
      * Find all members with search and pagination
      */
     async findAll(searchDto: SearchMemberDto) {
-        const {
-            page = 1,
-            limit = 10,
-            search,
-            memberNumber,
-            firstName,
-            lastName,
-            phoneNumber,
-            email,
-            status,
-            sortBy = 'createdAt',
-            sortOrder = 'DESC',
-        } = searchDto;
-
-        const queryBuilder = this.memberRepository.createQueryBuilder('member');
-
-        // Apply filters
-        if (search) {
-            queryBuilder.andWhere(
-                '(member.memberNumber ILIKE :search OR member.firstName ILIKE :search OR member.lastName ILIKE :search OR member.phoneNumber ILIKE :search OR member.email ILIKE :search)',
-                { search: `%${search}%` },
-            );
+        // ES-888: members live in member_master. This used to read the retired ORM members table, so it always answered empty.
+        const page = Math.max(1, Math.floor(Number((searchDto as any).page) || 1));
+        const limit = Math.min(100, Math.max(1, Math.floor(Number((searchDto as any).limit) || 10)));
+        const { search, memberNumber, firstName, lastName, phoneNumber, email, status } = searchDto as any;
+        const sortBy = String((searchDto as any).sortBy ?? '');
+        const sortOrder = String((searchDto as any).sortOrder ?? '').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const SORTABLE: Record<string, string> = { memberNumber: 'mbno', firstName: 'f_name', lastName: 'l_name', phoneNumber: 'phoneno', email: 'email', createdAt: 'mbno' };
+        const sortCol = SORTABLE[sortBy] ?? 'mbno';
+        // a typed % _ \ is searched as itself, not as a wildcard
+        const like = (v: any) => `%${String(v).trim().replace(/[\\%_]/g, '\\$&')}%`;
+        const where: string[] = [];
+        const params: any[] = [];
+        const add = (sql: string, v: any) => { params.push(v); where.push(sql.replace(/\$#/g, '$' + params.length)); };
+        if (search && String(search).trim()) {
+            add(`(mbno::text ILIKE $# OR f_name ILIKE $# OR l_name ILIKE $# OR phoneno ILIKE $# OR email ILIKE $#)`.replace(/\$#/g, '$#'), like(search));
+            // the one parameter is used five times: repeat the placeholder number
+            where[where.length - 1] = where[where.length - 1].replace(/\$#/g, '$' + params.length);
         }
-
-        if (memberNumber) {
-            queryBuilder.andWhere('member.memberNumber ILIKE :memberNumber', {
-                memberNumber: `%${memberNumber}%`,
-            });
-        }
-
-        if (firstName) {
-            queryBuilder.andWhere('member.firstName ILIKE :firstName', {
-                firstName: `%${firstName}%`,
-            });
-        }
-
-        if (lastName) {
-            queryBuilder.andWhere('member.lastName ILIKE :lastName', {
-                lastName: `%${lastName}%`,
-            });
-        }
-
-        if (phoneNumber) {
-            queryBuilder.andWhere('member.phoneNumber ILIKE :phoneNumber', {
-                phoneNumber: `%${phoneNumber}%`,
-            });
-        }
-
-        if (email) {
-            queryBuilder.andWhere('member.email ILIKE :email', {
-                email: `%${email}%`,
-            });
-        }
-
+        if (memberNumber) add('mbno::text ILIKE $#', like(memberNumber));
+        if (firstName) add('f_name ILIKE $#', like(firstName));
+        if (lastName) add('l_name ILIKE $#', like(lastName));
+        if (phoneNumber) add('phoneno ILIKE $#', like(phoneNumber));
+        if (email) add('email ILIKE $#', like(email));
         if (status) {
-            queryBuilder.andWhere('member.status = :status', { status });
+            const st = String(status).toUpperCase();
+            if (st === 'ACTIVE') where.push(`isactive = 'Y'`);
+            else if (st === 'INACTIVE') where.push(`isactive = 'N'`);
+            else if (st === 'SUSPENDED') where.push('1 = 0'); // member_master has no suspended state
         }
-
-        // Apply sorting
-        queryBuilder.orderBy(`member.${sortBy}`, sortOrder);
-
-        // Apply pagination
-        const skip = (page - 1) * limit;
-        queryBuilder.skip(skip).take(limit);
-
-        const [members, total] = await queryBuilder.getManyAndCount();
-
+        const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+        const [{ n }] = await this.dataSource.query(`SELECT COUNT(*)::int AS n FROM member_master ${clause}`, params);
+        const rows = await this.dataSource.query(
+            `SELECT mbno, f_name, m_name, l_name, phoneno, email, isactive, memb_date FROM member_master ${clause}
+             ORDER BY ${sortCol} ${sortOrder} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+            [...params, limit, (page - 1) * limit],
+        );
+        const total = Number(n);
         return {
-            data: members.map(member => new MemberResponseDto(member)),
-            pagination: {
-                page,
-                limit,
-                total,
-                pages: Math.ceil(total / limit),
-            },
+            data: rows.map((r: any) => ({
+                memberNumber: String(r.mbno),
+                firstName: r.f_name,
+                middleName: r.m_name,
+                lastName: r.l_name,
+                phoneNumber: r.phoneno,
+                email: r.email,
+                status: r.isactive === 'Y' ? 'ACTIVE' : r.isactive === 'N' ? 'INACTIVE' : 'UNKNOWN',
+                membershipDate: r.memb_date,
+            })),
+            pagination: { page, limit, total, pages: Math.ceil(total / limit) },
         };
     }
 
@@ -233,22 +207,17 @@ export class MemberCrudService {
      * Get member statistics
      */
     async getStatistics() {
-        const totalMembers = await this.memberRepository.count();
-        const activeMembers = await this.memberRepository.count({
-            where: { status: 'ACTIVE' },
-        });
-        const inactiveMembers = await this.memberRepository.count({
-            where: { status: 'INACTIVE' },
-        });
-        const suspendedMembers = await this.memberRepository.count({
-            where: { status: 'SUSPENDED' },
-        });
-
+        // ES-888: counted from member_master (isactive Y / N)
+        const [r] = await this.dataSource.query(
+            `SELECT COUNT(*)::int AS total,
+                    COUNT(*) FILTER (WHERE isactive = 'Y')::int AS active,
+                    COUNT(*) FILTER (WHERE isactive = 'N')::int AS inactive
+             FROM member_master`);
         return {
-            totalMembers,
-            activeMembers,
-            inactiveMembers,
-            suspendedMembers,
+            totalMembers: Number(r.total),
+            activeMembers: Number(r.active),
+            inactiveMembers: Number(r.inactive),
+            suspendedMembers: 0,
         };
     }
 
@@ -417,7 +386,15 @@ export class MemberCrudService {
         }
         for (const [field, label] of [['dob', 'Date of birth'], ['dor', 'Retirement date'], ['memb_date', 'Membership date'], ['date_of_appt', 'Date of joining service']] as const) {
             const v = d?.[field];
-            if (!blank(v) && Number.isNaN(new Date(v).getTime())) problems.push({ field, label, code: 'FIELD_DATE', message: `${label} must be a valid date.` });
+            // ES-887: 1990-02-31 rolls over in new Date(); a calendar-impossible day is refused here, not by the database
+            if (!blank(v) && !MemberCrudService.isRealDate(v)) problems.push({ field, label, code: 'FIELD_DATE', message: `${label} must be a valid date.` });
+        }
+        // ES-887: the office is a number; text such as "abc" used to reach the database
+        if (!blank(d?.officeno) && !/^\d{1,9}$/.test(String(d.officeno).trim())) {
+            problems.push({ field: 'officeno', label: 'Office', code: 'FIELD_NUMBER', message: 'Office must be a number.' });
+        }
+        if (!blank(d?.mbno) && String(d.mbno).trim() !== 'auto' && !/^\d{1,12}$/.test(String(d.mbno).trim())) {
+            problems.push({ field: 'mbno', label: 'Member number', code: 'FIELD_NUMBER', message: 'Member number must be digits only (or "auto" for a new member).' });
         }
 
         // ---- ES-309 ----
@@ -467,12 +444,37 @@ export class MemberCrudService {
         if (Number.isFinite(dobT) && Number.isFinite(membT) && membT < dobT && (changed('dob') || changed('memb_date'))) {
             bad('memb_date', 'Membership date', 'FIELD_DATE_ORDER', 'Membership date cannot be before the date of birth.');
         }
+        // ES-887: a membership date cannot be in the future, and retirement cannot come before joining (changed values only)
+        const todayStr = MemberCrudService.todayLocal();
+        if (!blank(d?.memb_date) && MemberCrudService.isRealDate(d.memb_date) && changed('memb_date') && norm(d.memb_date) > todayStr) {
+            bad('memb_date', 'Membership date', 'FIELD_DATE_FUTURE', 'Membership date cannot be in the future.');
+        }
+        if (Number.isFinite(membT) && Number.isFinite(dorT) && dorT < membT
+            && (changed('memb_date') || (!blank(d?.dor) ? changed('dor') : changed('date_of_retirement')))) {
+            bad('dor', 'Retirement date', 'FIELD_DATE_ORDER', 'Retirement date cannot be before the membership date.');
+        }
         if (problems.length) {
             throw new BadRequestException({
                 statusCode: 400, error: 'Bad Request', code: 'VALIDATION_FAILED',
                 message: problems.map((p) => p.message), errors: problems,
             });
         }
+    }
+
+    /** ES-887: true only for a real calendar day (YYYY-MM-DD, optionally followed by a time); 1990-02-31 is false. */
+    static isRealDate(v: any): boolean {
+        if (v instanceof Date) return !Number.isNaN(v.getTime());
+        const s = String(v ?? '').trim();
+        const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/.exec(s);
+        if (!m) return !Number.isNaN(new Date(s).getTime());
+        const y = Number(m[1]), mo = Number(m[2]), da = Number(m[3]);
+        const t = new Date(Date.UTC(y, mo - 1, da));
+        return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === da && new Date(s).getTime() === new Date(s).getTime();
+    }
+
+    static todayLocal(): string {
+        const n = new Date();
+        return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
     }
 
     /** The one message shown whenever a Personal Number is already held by another member (ES-652). */
@@ -655,7 +657,6 @@ export class MemberCrudService {
                 // can switch this window to the system date. It is filled only when a nominee is named and no date was given.
                 const workDay = (await resolvePostingDate(this.dataSource, 'MEMBER_MASTER')).date;
                 if (String(memberData.nominee_name ?? '').trim() && !String(memberData.declare_date ?? '').trim()) memberData.declare_date = workDay;
-                const memberNumber = await this.sequenceGenerator.generateNextMemberNumber();
 
                 // Wrapped in a transaction (unlike the plain dataSource.query()
                 // used everywhere else in this method) because a new member
@@ -670,6 +671,8 @@ export class MemberCrudService {
                 await queryRunner.connect();
                 await queryRunner.startTransaction();
                 try {
+                    // ES-887: the number is taken inside the transaction, so a failed save hands it back (no gaps)
+                    const memberNumber = await this.sequenceGenerator.generateNextMemberNumber(queryRunner);
                     // BUG FIX 2: INSERT was missing aadharno, phoneno, pan_no, frs_no,
                     // fathers_name, branchmsno — all present in the UPDATE path but silently
                     // dropped on new member creation. Added as $31–$36.

@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, ILike, In, DataSource } from 'typeorm';
+import { Cron } from '@nestjs/schedule';
 import { UserRole, UserPermission } from '../../auth/entities/user.entity';
 import { UserMaster, UserLevelMaster, LoginTime } from '../../auth/entities';
 import { UserActivity } from '../entities/user-activity.entity';
@@ -311,6 +312,14 @@ export class UserManagementService implements OnModuleInit {
     return name;
   }
 
+  /** ES-791: e-mail addresses are the same whatever their case; `exceptUserId` leaves the user being edited out. */
+  private async emailTaken(email: string, exceptUserId?: number): Promise<boolean> {
+    const clean = String(email ?? '').trim();
+    if (!clean) return false;
+    const rows = await this.userMasterRepository.find({ where: { email: ILike(clean.replace(/[\\%_]/g, (c) => `\\${c}`)) } });
+    return rows.some((r) => r.userid !== exceptUserId);
+  }
+
   async createUser(createUserDto: CreateUserDto, actor?: any): Promise<UserResponseDto> {
     createUserDto.username = this.cleanUsername(createUserDto.username);
     this.assertCanAssignRole(actor?.role, createUserDto.role);
@@ -321,10 +330,7 @@ export class UserManagementService implements OnModuleInit {
     const stamp = await this.recordDate();
 
     if (createUserDto.email) {
-      const existingEmail = await this.userMasterRepository.findOne({
-        where: { email: createUserDto.email },
-      });
-      if (existingEmail) {
+      if (await this.emailTaken(createUserDto.email)) {
         throw new ConflictException('Email already exists');
       }
     }
@@ -393,7 +399,10 @@ export class UserManagementService implements OnModuleInit {
     // best-effort: a failure here shouldn't undo the user that was just created.
     try {
       // the window rights chosen on the screen, else the level's defaults (legacy: the lists start from the level)
-      const startRights = ownMenuIds ?? (await this.levelDefaultMenuIds(userLevel.userlevelid));
+      // ES-792: an unrestricted level (administrator / system) never keeps own rights, the same as when it is edited
+      const startRights = UserManagementService.isUnrestrictedLevel(userLevel.userlevel ?? '')
+        ? []
+        : (ownMenuIds ?? (await this.levelDefaultMenuIds(userLevel.userlevelid)));
       // always replaced, even with an empty list: user ids are MAX+1, so an id can be reused and rows left by an earlier
       // person of that id (see ES-651) must never become the new person's rights
       await this.replaceUserRights(saved.userid, startRights);
@@ -427,7 +436,8 @@ export class UserManagementService implements OnModuleInit {
       .skip((p - 1) * l)
       .take(l);
 
-    if (username) qb.andWhere('um.susername ILIKE :username', { username: `%${username}%` });
+    // ES-794: % and _ typed in the filter are letters to look for, not wildcards
+    if (username) qb.andWhere('um.susername ILIKE :username', { username: `%${String(username).replace(/[\\%_]/g, (c) => `\\${c}`)}%` });
     if (isActive !== undefined) qb.andWhere('um.enableDisable = :ed', { ed: isActive ? 'E' : 'D' });
     if (role) {
       const normalizedRole = role.replace(/_/g, ' ').toUpperCase();
@@ -464,6 +474,11 @@ export class UserManagementService implements OnModuleInit {
     if (updateUserDto.role !== undefined) this.assertCanAssignRole(await this.actorRoleById(actorId), updateUserDto.role);
     const ownMenuIds = (updateUserDto as any).menuIds !== undefined ? await this.cleanMenuIds((updateUserDto as any).menuIds) : null;
     const levelBefore = userMaster.userlevelid;
+    // ES-788: refuse an empty rights list BEFORE anything is saved (it used to be refused after the other fields were stored).
+    if (ownMenuIds !== null && ownMenuIds.length === 0 && !(updateUserDto.role !== undefined && UserManagementService.isUnrestrictedLevel(String(updateUserDto.role)))
+      && !UserManagementService.isUnrestrictedLevel(userMaster.userLevel?.userlevel ?? '')) {
+      throw new BadRequestException('A user needs at least one window right.');
+    }
 
     // The last enabled administrator can be neither demoted nor disabled, whichever endpoint is used (ES-400)
     const currentRole = roleFromLegacyLevel(userMaster.userLevel?.userlevel || '');
@@ -474,8 +489,7 @@ export class UserManagementService implements OnModuleInit {
     }
 
     if (updateUserDto.email && updateUserDto.email !== userMaster.email) {
-      const existingEmail = await this.userMasterRepository.findOne({ where: { email: updateUserDto.email } });
-      if (existingEmail) {
+      if (await this.emailTaken(updateUserDto.email, userMaster.userid)) {
         throw new ConflictException('Email already exists');
       }
     }
@@ -676,9 +690,13 @@ export class UserManagementService implements OnModuleInit {
       throw new NotFoundException('User not found');
     }
 
+    // ES-992: only the three text fields come from the caller, in bounded size; who/where is taken by the controller
     const activity = this.userActivityRepository.create({
       userId,
-      ...activityDto,
+      activityType: String(activityDto.activityType).slice(0, 50),
+      description: String(activityDto.description).slice(0, 1000),
+      ipAddress: activityDto.ipAddress ? String(activityDto.ipAddress).slice(0, 64) : undefined,
+      userAgent: activityDto.userAgent ? String(activityDto.userAgent).slice(0, 500) : undefined,
     });
 
     const savedActivity = await this.userActivityRepository.save(activity);
@@ -1026,6 +1044,33 @@ export class UserManagementService implements OnModuleInit {
     return r.d;
   }
 
+  /**
+   * ES-114 / ES-992: a user who has gone silent (closed app, power cut) is signed off in the table. This used to happen
+   * inside the GET that lists active sessions, so a read changed data; it now runs on a timer and the list only reads.
+   */
+  @Cron('*/2 * * * *')
+  async sweepStaleSessions(): Promise<number> {
+    const onlineIds = AlertBridge.get()?.onlineUserIds();
+    if (!onlineIds || process.uptime() <= 180) return 0; // right after a restart nobody has sent a heartbeat yet
+    let closed = 0;
+    try {
+      const activeUsers = await this.userMasterRepository.find({ where: { loginStatus: 'Y' } });
+      for (const user of activeUsers) {
+        if (onlineIds.has(String(user.userid))) continue;
+        const now = new Date();
+        const logoutTimeStr = now.toTimeString().split(' ')[0].substring(0, 8);
+        const open = await this.loginTimeRepository.find({ where: { userid: user.userid, logoutTime: '' } });
+        for (const s of open) { s.logoutTime = logoutTimeStr; s.logoutAt = now; await this.loginTimeRepository.save(s); }
+        user.loginStatus = 'N' as any;
+        await this.userMasterRepository.save(user);
+        closed++;
+      }
+    } catch (err: any) {
+      this.logger.warn(`Stale session sweep failed: ${err?.message}`);
+    }
+    return closed;
+  }
+
   async getActiveSessions(): Promise<any[]> {
     const activeUsers = await this.userMasterRepository.find({
       where: { loginStatus: 'Y' },
@@ -1042,16 +1087,7 @@ export class UserManagementService implements OnModuleInit {
 
     for (const user of activeUsers) {
       if (filterByHeartbeat && !onlineIds!.has(String(user.userid))) {
-        // gone silent: close the stale session so the flag and the list stay truthful
-        try {
-          const now = new Date();
-          const logoutTimeStr = now.toTimeString().split(' ')[0].substring(0, 8);
-          const open = await this.loginTimeRepository.find({ where: { userid: user.userid, logoutTime: '' } });
-          for (const s of open) { s.logoutTime = logoutTimeStr; s.logoutAt = now; await this.loginTimeRepository.save(s); }
-          user.loginStatus = 'N' as any;
-          await this.userMasterRepository.save(user);
-        } catch { /* cleanup is best effort; the user is still left out of the list */ }
-        continue;
+        continue; // gone silent: left out of the list; sweepStaleSessions closes the row on its timer
       }
       const lastSession = await this.loginTimeRepository.findOne({
         where: { userid: user.userid, logoutTime: '' },

@@ -44,7 +44,7 @@ export class SessionService {
        VALUES ($1, $2, $3, $4, now() + ($5 || ' days')::interval)`,
       [mbno, deviceDbId, family, sha256(refreshToken), String(this.refreshDays)],
     );
-    const accessToken = await this.tokens.signAccess(mbno, deviceDbId);
+    const accessToken = await this.tokens.signAccess(mbno, deviceDbId, family);
     const decoded: any = this.jwt.decode(accessToken);
     return { accessToken, refreshToken, expiresIn: decoded?.exp && decoded?.iat ? decoded.exp - decoded.iat : 900 };
   }

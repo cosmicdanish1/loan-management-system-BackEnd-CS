@@ -208,9 +208,14 @@ describe('NotificationCentreService', () => {
         expect(calls.find((c) => /INSERT INTO system_notification_reads/.test(c.sql))!.sql).toMatch(/ON CONFLICT DO NOTHING/);
       });
       it('markUnread only deletes that user\'s mark', async () => {
-        const { svc, calls } = build();
+        const { svc, calls } = build([[/SELECT 1 FROM system_notifications/, [{ x: 1 }]]]);
         await svc.markUnread(4, 'clerk');
-        expect(calls[0].params).toEqual([4, 'clerk']);
+        expect(calls.find((c) => /DELETE FROM system_notification_reads/.test(c.sql))!.params).toEqual([4, 'clerk']);
+      });
+      it('markUnread of a notification that does not exist is a 404 and deletes nothing (ES-993)', async () => {
+        const { svc, calls } = build();
+        await expect(svc.markUnread(99999, 'clerk')).rejects.toThrow(/not found/);
+        expect(calls.some((c) => /DELETE FROM system_notification_reads/.test(c.sql))).toBe(false);
       });
       it('markAllRead can be limited to one kind and reports how many it marked', async () => {
         const { svc, calls } = build([[/INSERT INTO system_notification_reads/, [{ notification_id: 1 }, { notification_id: 2 }]]]);

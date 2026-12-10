@@ -1,3 +1,4 @@
+import { BoundedIntQueryPipe } from '../../common/pipes/query-parse.pipes';
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -15,23 +16,23 @@ export class MemberStatusController {
 
   @Get('summary')
   @ApiOperation({ summary: 'Counts: ready to mark inactive / retired with RD left / retiring soon' })
-  async summary(@Query('months') months?: string) {
-    return { success: true, data: await this.service.summary(Number(months) || 12) };
+  async summary(@Query('months', new BoundedIntQueryPipe('months', 12, 1, 120)) months: number) {
+    return { success: true, data: await this.service.summary(months) };
   }
 
   @Get('list')
   @ApiOperation({ summary: 'Members for one category (ready | retired-rd | upcoming)' })
   async list(
     @Query('category') category: StatusCategory,
-    @Query('months') months?: string,
+    @Query('months', new BoundedIntQueryPipe('months', 12, 1, 120)) months: number,
     @Query('search') search?: string,
-    @Query('limit') limit?: string,
-    @Query('offset') offset?: string,
+    @Query('limit', new BoundedIntQueryPipe('limit', 100, 1, 500)) limit: number = 100,
+    @Query('offset', new BoundedIntQueryPipe('offset', 0, 0, 10000000)) offset: number = 0,
   ) {
     return {
       success: true,
       data: await this.service.list({
-        category, months: Number(months) || 12, search, limit: Number(limit) || 100, offset: Number(offset) || 0,
+        category, months, search, limit, offset,
       }),
     };
   }

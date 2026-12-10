@@ -91,6 +91,17 @@ export interface GuardConfig {
   enabled: boolean;
 }
 
+/** ES-1050: what an accepted approver code claimed, so it can be confirmed or handed back after the action runs. */
+export interface AuthCodeClaim {
+  performer: { id: number; username: string };
+  approver: { id: number; username: string };
+  actions: string[];
+  target: string;
+  step?: number;
+  previousStep?: number | null;
+  recoveryId?: number;
+}
+
 @Injectable()
 export class TwoFaService implements OnModuleInit {
   private readonly logger = new Logger(TwoFaService.name);
@@ -880,7 +891,7 @@ export class TwoFaService implements OnModuleInit {
     code: string,
     performerId: number,
     allowRecovery: boolean,
-  ): Promise<{ result: 'ok' | 'replay' | 'bad' | 'self'; approver?: { id: number; username: string } }> {
+  ): Promise<{ result: 'ok' | 'replay' | 'bad' | 'self'; approver?: { id: number; username: string }; step?: number; previousStep?: number | null; recoveryId?: number }> {
     const s = await this.getSettings();
     const approvers = await this.activeApprovers();
     const input = String(code || '').trim();
@@ -895,13 +906,15 @@ export class TwoFaService implements OnModuleInit {
       const eligible = matches.filter((m) => s.approverCanApproveOwn || m.a.id !== performerId);
       if (!eligible.length) return { result: 'self' };
       const m = eligible[0];
+      const before = await this.q<any>(`SELECT loan_totp_last_step AS s FROM usermaster WHERE userid = $1`, [m.a.id]);
+      const previousStep = before[0]?.s === null || before[0]?.s === undefined ? null : Number(before[0].s);
       // Conditional update = atomic one-use guard across concurrent requests.
       const claimed = await this.q(
         `UPDATE usermaster SET loan_totp_last_step = $2, totp_failed_count = 0
           WHERE userid = $1 AND (loan_totp_last_step IS NULL OR loan_totp_last_step < $2) RETURNING userid`,
         [m.a.id, m.step],
       );
-      return claimed.length ? { result: 'ok', approver: { id: m.a.id, username: m.a.username } } : { result: 'replay' };
+      return claimed.length ? { result: 'ok', approver: { id: m.a.id, username: m.a.username }, step: m.step, previousStep } : { result: 'replay' };
     }
 
     if (allowRecovery) {
@@ -913,7 +926,7 @@ export class TwoFaService implements OnModuleInit {
           for (const r of rows) {
             if (await bcrypt.compare(norm, r.code_hash)) {
               const used = await this.q(`UPDATE loan_recovery_codes SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id`, [r.id]);
-              if (used.length) return { result: 'ok', approver: { id: a.id, username: a.username } };
+              if (used.length) return { result: 'ok', approver: { id: a.id, username: a.username }, recoveryId: r.id };
             }
           }
         }
@@ -1019,10 +1032,10 @@ export class TwoFaService implements OnModuleInit {
    * code from an approver's authenticator (by default not the performer's own); one code covers every
    * action in the list. The approver's name goes into the audit log.
    */
-  async enforceActions(actions: string[], user: { id: number; username: string }, code: string | undefined, target: string): Promise<void> {
+  async enforceActions(actions: string[], user: { id: number; username: string }, code: string | undefined, target: string): Promise<AuthCodeClaim | null> {
     const guards = await this.getGuards();
     const active = actions.filter((a) => guards[a]?.enabled);
-    if (active.length === 0) return;
+    if (active.length === 0) return null;
     const first = active[0];
     const fail = (codeName: string, message: string): never => {
       throw new ForbiddenException({ statusCode: 403, code: codeName, authAction: first, authLabel: GUARD_ACTIONS[first].label, message });
@@ -1052,7 +1065,36 @@ export class TwoFaService implements OnModuleInit {
       }
     }
     await this.users.query(`UPDATE usermaster SET totp_failed_count = 0 WHERE userid = $1`, [user.id]);
-    for (const a of active) await this.audit(user.id, user.username, 'action_approved', `${a} ${target} approved by ${r.approver!.username}`);
+    // ES-1050: the "approved" audit rows are written only when the protected action succeeded (confirmClaim), and the
+    // approver's one-time code is given back when it did not (releaseClaim), so a request refused for its own reasons
+    // costs the operator no code and leaves no false approval in the audit log.
+    return { performer: user, approver: r.approver!, actions: active, target, step: r.step, previousStep: r.previousStep, recoveryId: r.recoveryId };
+  }
+
+  /** ES-1050: the protected action went through: write the audit rows. */
+  async confirmClaim(claim: AuthCodeClaim): Promise<void> {
+    for (const a of claim.actions) {
+      await this.audit(claim.performer.id, claim.performer.username, 'action_approved', `${a} ${claim.target} approved by ${claim.approver.username}`);
+    }
+  }
+
+  /** ES-1050: the protected action failed: give the approver's code back and record that nothing was done. */
+  async releaseClaim(claim: AuthCodeClaim, reason: string): Promise<void> {
+    try {
+      if (claim.step !== undefined) {
+        await this.q(
+          `UPDATE usermaster SET loan_totp_last_step = $3 WHERE userid = $1 AND loan_totp_last_step = $2`,
+          [claim.approver.id, claim.step, claim.previousStep ?? null],
+        );
+      }
+      if (claim.recoveryId !== undefined) {
+        await this.q(`UPDATE loan_recovery_codes SET used_at = NULL WHERE id = $1`, [claim.recoveryId]);
+      }
+      for (const a of claim.actions) {
+        await this.audit(claim.performer.id, claim.performer.username, 'action_not_performed',
+          `${a} ${claim.target}: approver ${claim.approver.username}'s code was accepted but the action failed (${String(reason).slice(0, 150)})`);
+      }
+    } catch { /* giving the code back is best effort; the original error is what the caller sees */ }
   }
 
   // -------------------------------------------------------- trusted device

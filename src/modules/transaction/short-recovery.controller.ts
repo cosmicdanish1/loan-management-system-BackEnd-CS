@@ -1,5 +1,5 @@
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
-import { Controller, Get, Post, Body, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, Request, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { ShortRecoveryService } from './services-v2/short-recovery.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -19,7 +19,8 @@ export class ShortRecoveryController {
     @RequireMenuAction('MODIFY_SHORT_RECOVERY') // ES-464
     @Post('adjust')
     @ApiOperation({ summary: 'Adjust a short recovery' })
-    adjust(@Body() body: { demandId: string, reason: string, amount: number }) {
-        return this.shortRecoveryService.adjust(body?.demandId, body?.reason as string, Number(body?.amount));
+    adjust(@Body() body: { demandId: string, reason: string, amount: number }, @Request() req?: any) {
+        // ES-875: the audit row carries the signed-in user
+        return this.shortRecoveryService.adjust(body?.demandId, body?.reason as string, Number(body?.amount), req?.user?.username);
     }
 }

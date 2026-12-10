@@ -1,6 +1,9 @@
 import { IsDateString, IsNotEmpty, IsBoolean } from 'class-validator';
 import { Transform } from 'class-transformer';
 
+// ES-931: read the value as it was sent (implicit conversion turns the text "false" into true before @Transform runs)
+const flag = ({ obj, key }: { obj: any; key: string }) => obj[key] === true || String(obj[key]).toLowerCase() === 'true';
+
 export class FinancialSummaryDto {
     @IsDateString()
     @IsNotEmpty()
@@ -11,14 +14,14 @@ export class FinancialSummaryDto {
     toDate: string; // e.g., '2016-03-31'
 
     @IsBoolean()
-    @Transform(({ value }) => value === 'true' || value === true)
+    @Transform(flag)
     includeOpBal: boolean; // Include opening balance
 
     @IsBoolean()
-    @Transform(({ value }) => value === 'true' || value === true)
+    @Transform(flag)
     hideZeroClosing: boolean; // Suppress accounts with zero closing balance
 
     @IsBoolean()
-    @Transform(({ value }) => value === 'true' || value === true)
+    @Transform(flag)
     hideZeroTrans: boolean; // Suppress accounts with zero transaction activity
 }

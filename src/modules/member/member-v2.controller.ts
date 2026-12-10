@@ -22,6 +22,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody, ApiParam } from '@nestjs/swagger';
 import { MemberCrudService, MemberLookupService, MemberBalanceService, SignatureService, MemberCompleteDetailService } from './services-v2';
+import { MemberNoPipe } from './pipes/member-no.pipe';
 import { signatureUploadConfig, photoUploadConfig, documentUploadConfig } from './config/multer.config';
 import { createReadStream, existsSync } from 'fs';
 import { join, extname } from 'path';
@@ -107,7 +108,7 @@ export class MemberV2Controller {
 
     @Get('details/:memberNo')
     @ApiOperation({ summary: 'Get member details by member number' })
-    async getMemberDetails(@Param('memberNo') memberNo: string) {
+    async getMemberDetails(@Param('memberNo', MemberNoPipe) memberNo: string) {
         return this.memberLookupService.getMemberDetailsByNumber(memberNo);
     }
 
@@ -115,7 +116,7 @@ export class MemberV2Controller {
     @Get('complete-detail/:memberNo')
     @ApiOperation({ summary: 'Get every detail held for one member (read-only)' })
     async getCompleteDetail(
-        @Param('memberNo') memberNo: string,
+        @Param('memberNo', MemberNoPipe) memberNo: string,
         @Query('fromDate') fromDate?: string,
         @Query('toDate') toDate?: string,
     ) {
@@ -124,7 +125,7 @@ export class MemberV2Controller {
 
     @Get('find/:memberNo')
     @ApiOperation({ summary: 'Find member by member number' })
-    async findByMemberNumber(@Param('memberNo') memberNo: string) {
+    async findByMemberNumber(@Param('memberNo', MemberNoPipe) memberNo: string) {
         return this.memberLookupService.findByMemberNumber(memberNo);
     }
 
@@ -162,13 +163,13 @@ export class MemberV2Controller {
 
     @Get('balance/:memberNo')
     @ApiOperation({ summary: 'Get comprehensive member balance' })
-    async getMemberBalance(@Param('memberNo') memberNo: string) {
+    async getMemberBalance(@Param('memberNo', MemberNoPipe) memberNo: string) {
         return this.memberBalanceService.getMemberBalance(memberNo);
     }
 
     @Get('balance/:memberNo/quick')
     @ApiOperation({ summary: 'Get quick balance summary' })
-    async getQuickBalance(@Param('memberNo') memberNo: string) {
+    async getQuickBalance(@Param('memberNo', MemberNoPipe) memberNo: string) {
         return this.memberBalanceService.getQuickBalance(memberNo);
     }
 
@@ -236,7 +237,7 @@ export class MemberV2Controller {
     @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary', description: 'Signature image, at most 2 MB' } } } })
     @UseInterceptors(FileInterceptor('file', signatureUploadConfig))
     async uploadSignatureMaster(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @UploadedFile(
             new ParseFilePipeBuilder()
                 // NOTE: addFileTypeValidator omitted — diskStorage does not populate file.buffer,
@@ -252,7 +253,7 @@ export class MemberV2Controller {
     @Get('master/:mbno/signature')
     @ApiOperation({ summary: 'Get signature image for legacy member_master member' })
     async getSignatureMaster(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @Res({ passthrough: true }) res: Response,
     ): Promise<StreamableFile> {
         const found = await this.signatureService.getSignatureForMaster(mbno);
@@ -271,7 +272,7 @@ export class MemberV2Controller {
 
     @Delete('master/:mbno/signature')
     @ApiOperation({ summary: 'Delete signature for legacy member_master member' })
-    async deleteSignatureMaster(@Param('mbno') mbno: string) {
+    async deleteSignatureMaster(@Param('mbno', MemberNoPipe) mbno: string) {
         await this.signatureService.deleteSignatureMaster(mbno);
         return { message: 'Signature deleted', mbno };
     }
@@ -286,7 +287,7 @@ export class MemberV2Controller {
     @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary', description: 'Photo, at most 5 MB' } } } })
     @UseInterceptors(FileInterceptor('file', photoUploadConfig))
     async uploadPhotoMaster(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @Param('type') type: string,
         @UploadedFile(
             new ParseFilePipeBuilder()
@@ -301,7 +302,7 @@ export class MemberV2Controller {
     @Get('master/:mbno/photo/:type')
     @ApiOperation({ summary: 'Get photo for member_master member' })
     async getPhotoMaster(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @Param('type') type: string,
         @Res({ passthrough: true }) res: Response,
     ): Promise<StreamableFile> {
@@ -317,7 +318,7 @@ export class MemberV2Controller {
 
     @Delete('master/:mbno/photo/:type')
     @ApiOperation({ summary: 'Delete photo for member_master member' })
-    async deletePhotoMaster(@Param('mbno') mbno: string, @Param('type') type: string) {
+    async deletePhotoMaster(@Param('mbno', MemberNoPipe) mbno: string, @Param('type') type: string) {
         await this.signatureService.deletePhotoMaster(mbno, type);
         return { message: `Photo (${type}) deleted`, mbno };
     }
@@ -329,7 +330,7 @@ export class MemberV2Controller {
     @ApiConsumes('multipart/form-data')
     @UseInterceptors(FileInterceptor('file', documentUploadConfig))
     async uploadDocument(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @Body('docType') docType: string,
         @UploadedFile(
             new ParseFilePipeBuilder()
@@ -343,14 +344,14 @@ export class MemberV2Controller {
 
     @Get('master/:mbno/documents')
     @ApiOperation({ summary: 'List KYC documents for a member' })
-    async listDocuments(@Param('mbno') mbno: string) {
+    async listDocuments(@Param('mbno', MemberNoPipe) mbno: string) {
         return this.signatureService.listDocuments(mbno);
     }
 
     @Get('master/:mbno/document/:id')
     @ApiOperation({ summary: 'Stream/download a KYC document file' })
     async getDocument(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @Param('id') id: string,
         @Res({ passthrough: true }) res: Response,
     ): Promise<StreamableFile> {
@@ -366,7 +367,7 @@ export class MemberV2Controller {
 
     @Delete('master/:mbno/document/:id')
     @ApiOperation({ summary: 'Delete a KYC document' })
-    async deleteDocument(@Param('mbno') mbno: string, @Param('id') id: string) {
+    async deleteDocument(@Param('mbno', MemberNoPipe) mbno: string, @Param('id') id: string) {
         await this.signatureService.deleteDocument(parseInt(id, 10), mbno);
         return { message: 'Document deleted', id };
     }

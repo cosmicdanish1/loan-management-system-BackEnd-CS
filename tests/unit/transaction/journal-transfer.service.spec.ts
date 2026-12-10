@@ -6,7 +6,7 @@ const dto = (rows: any[], over: Partial<Record<string, any>> = {}): any => ({
   transferType: 'headToHead', narration: 'test', rows, ...over,
 });
 
-const build = (opts: { heads?: string[]; members?: number[]; fail?: string; working?: string | null; closedYear?: boolean; policy?: 'WORKING' | 'SYSTEM' } = {}) => {
+const build = (opts: { heads?: string[]; members?: number[]; inactive?: number[]; fail?: string; working?: string | null; closedYear?: boolean; policy?: 'WORKING' | 'SYSTEM' } = {}) => {
   const calls: Array<{ sql: string; params?: any[] }> = [];
   const qr: any = {
     connect: jest.fn().mockResolvedValue(undefined),
@@ -30,8 +30,8 @@ const build = (opts: { heads?: string[]; members?: number[]; fail?: string; work
       if (/SELECT code FROM headmaster/.test(sql)) {
         return (params?.[0] || []).filter((c: string) => (opts.heads ?? ['A1001', 'L1001']).includes(c)).map((c: string) => ({ code: c }));
       }
-      if (/SELECT mbno FROM member_master/.test(sql)) {
-        return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001]).includes(Number(m))).map((m: number) => ({ mbno: m }));
+      if (/SELECT mbno(, isactive)? FROM member_master/.test(sql)) {
+        return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001]).includes(Number(m))).map((m: number) => ({ mbno: m, isactive: (opts.inactive ?? []).includes(Number(m)) ? 'N' : 'Y' }));
       }
       if (opts.fail && sql.includes(opts.fail)) throw new Error('db down');
       return [];
@@ -223,5 +223,16 @@ describe('JournalTransferService date setting (Day End > Date settings)', () => 
       expect(res.voucherDate).toBe('2026-08-25');
       expect(res.message).toMatch(/working date/);
     }
+  });
+});
+
+describe('ES-1004 journal transfer refuses an inactive member', () => {
+  it('names the inactive member and posts nothing', async () => {
+    const { service, qr } = build({ heads: ['A1001', 'A1047'], inactive: [1001] });
+    await expect(service.postJournalEntry(dto([
+      { code: 'A1001', mbno: 1001, debit: 25, credit: 0 },
+      { code: 'A1047', mbno: 1001, debit: 0, credit: 25 },
+    ]), 'clerk')).rejects.toThrow('Inactive member number(s): 1001');
+    expect(qr.query.mock.calls.some((c: any[]) => /INSERT INTO vouchers/.test(c[0]))).toBe(false);
   });
 });

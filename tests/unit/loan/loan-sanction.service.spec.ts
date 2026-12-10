@@ -12,7 +12,7 @@ describe('loan/LoanSanctionService.getLoanAccountCode', () => {
   const { svc } = mk();
   it('regular loan types go to A1002', () => { for (const t of ['R', 'REG', 'RLN', 'rln']) expect(svc.getLoanAccountCode(t)).toBe('A1002'); });
   it('emergency/against types go to A1047 / A1048', () => {
-    for (const t of ['E', 'EMR', 'ELN']) expect(svc.getLoanAccountCode(t)).toBe('A1047'); for (const t of ['A', 'ALN']) expect(svc.getLoanAccountCode(t)).toBe('A1048');
+    for (const t of ['E', 'EMR', 'ELN', 'ALN']) expect(svc.getLoanAccountCode(t)).toBe('A1047'); // ES-809: ALN is the Emergency loan
   });
   it('an unknown or missing type defaults to A1047', () => { expect(svc.getLoanAccountCode('ZZZ')).toBe('A1047'); expect(svc.getLoanAccountCode(undefined as any)).toBe('A1047'); });
 });
@@ -20,8 +20,10 @@ describe('loan/LoanSanctionService.getLoanAccountCode', () => {
 describe('loan/LoanSanctionService.getLoanDetailsByCaseNo', () => {
   beforeEach(() => { jest.spyOn(console, 'log').mockImplementation(() => undefined); jest.spyOn(console, 'error').mockImplementation(() => undefined); });
   afterEach(() => jest.restoreAllMocks());
-  it('null when the case does not exist; case number is a bound parameter', async () => {
-    const t = mk([]); expect(await t.svc.getLoanDetailsByCaseNo("7' OR 1=1")).toBeNull(); expect(t.ds.query.mock.calls[0][1]).toEqual(["7' OR 1=1"]);
+  // ES-986: an unknown case used to answer 200 with null; it is now a 404
+  it('404 when the case does not exist; a case number that is not a whole number is a 400 and never reaches the database (ES-810)', async () => {
+    const t = mk([]); await expect(t.svc.getLoanDetailsByCaseNo('7')).rejects.toThrow(/not found/); expect(t.ds.query.mock.calls[0][1]).toEqual(['7']);
+    await expect(t.svc.getLoanDetailsByCaseNo("7' OR 1=1")).rejects.toThrow(/whole number/); expect(t.ds.query).toHaveBeenCalledTimes(1);
   });
   it('maps the details, defaulting empty sureties to "0"', async () => {
     const t = mk([{ loancaseno: 7, mbno: 5, member_name: 'A B', loantype: 'RLN', applied_amt: 10, sanctioned_amt: 0, no_of_instal: 60, regular_loan_balance: '100.5', emergency_loan_balance: '50', application_kind: 'NEW', h_code: 'A1002' }]);
