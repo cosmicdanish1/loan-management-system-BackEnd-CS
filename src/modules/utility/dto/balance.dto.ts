@@ -90,6 +90,18 @@ export interface AccountStatement {
     totalCredits: number;
     transactionCount: number;
   };
+  /** ES-921: all-accounts statement only: one block per account head, each with its own opening, running balance and totals. */
+  heads?: AccountStatementHead[];
+}
+
+export interface AccountStatementHead {
+  headCode: string;
+  headName: string;
+  openingBalance: number;
+  closingBalance: number;
+  totalDebits: number;
+  totalCredits: number;
+  transactions: AccountStatementTransaction[];
 }
 
 export interface AccountStatementTransaction {

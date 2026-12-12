@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { IsString, IsNotEmpty, IsOptional, Matches } from 'class-validator';
 
 export class ActivateLicenseDto {
@@ -17,19 +18,26 @@ export class ActivateLicenseDto {
 
 export class LicenseStatusResponse {
   status: 'active' | 'grace' | 'expired' | 'not_activated';
+  @Type(() => Number)
   days_remaining: number;
+  @Type(() => Number)
   grace_days_remaining: number;
+  @Type(() => Date)
   activated_at: Date | null;
+  @Type(() => Date)
   expires_at: Date | null;
+  @Type(() => Date)
   grace_ends_at: Date | null;
   customer_name: string | null;
   /** Trial / Standard / Annual / Multi-year / Custom (null for older key formats) */
   license_type: string | null;
   /** Grace days of this license (30 for older key formats) */
+  @Type(() => Number)
   grace_days: number | null;
   /** This server's ID in XXXXX-XXXXX form, to send to the vendor when requesting a license */
   server_id: string;
   /** true when the active license is bound to a server */
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   server_bound: boolean;
   message: string;
 }

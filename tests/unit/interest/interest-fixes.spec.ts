@@ -8,9 +8,9 @@ afterAll(() => { if (sbBefore === undefined) delete process.env.SB_ENABLED; else
 
 function mk(calc?: (m: any) => any) {
   const calls: string[] = [];
-  const manager: any = { query: jest.fn(async (sql: string) => { calls.push(sql); if (/FROM headmaster WHERE head_name/.test(sql)) return [{ code: 'E1033' }]; /* the savings-interest expense head exists (ES-457) */ if (/UPDATE sbmaster/.test(sql)) return [{ mbno: 1 }]; return /FROM ledger WHERE receipt_vchr_no/.test(sql) ? [{ trans_type: 'DR', total: '100' }, { trans_type: 'CR', total: '100' }] : []; }), save: jest.fn(async (_e: any, x: any) => x), find: jest.fn().mockResolvedValue([]) };
+  const manager: any = { query: jest.fn(async (sql: string) => { calls.push(sql); if (/FROM vouchers/.test(sql)) return [{ n: 1 }]; if (/FROM headmaster WHERE head_name/.test(sql)) return [{ code: 'E1033' }]; /* the savings-interest expense head exists (ES-457) */ if (/UPDATE sbmaster/.test(sql)) return [{ mbno: 1 }]; return /FROM ledger WHERE receipt_vchr_no/.test(sql) ? [{ trans_type: 'DR', total: '100' }, { trans_type: 'CR', total: '100' }] : []; }), save: jest.fn(async (_e: any, x: any) => x), find: jest.fn().mockResolvedValue([]) };
   const qr: any = { connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(), manager };
-  const ds: any = { createQueryRunner: () => qr, query: jest.fn().mockResolvedValue([]) };
+  const ds: any = { manager, createQueryRunner: () => qr, query: jest.fn().mockResolvedValue([]) };
   const master: any = { findOne: jest.fn().mockResolvedValue(null) };
   const svc: any = new InterestService(master, {} as any, {} as any, {} as any, {} as any, {} as any, ds);
   svc.getEligibleMembers = jest.fn().mockResolvedValue([{ mbno: '1', fullName: 'A' }, { mbno: '2', fullName: 'B' }]);
@@ -34,7 +34,7 @@ describe('interest run checks (ES-408)', () => {
     }
   });
   it('edges are accepted: rate 0 and 50, exactly 365 days, rate sent as text', async () => {
-    for (const d of [dto({ interestRate: 0 }), dto({ interestRate: 50 }), dto({ fromDate: '2026-01-01', toDate: '2027-01-01' }), dto({ interestRate: '4.5' })]) expect((await mk().svc.validateInterestParameters(d)).valid).toBe(true);
+    for (const d of [dto({ interestRate: 0 }), dto({ interestRate: 50 }), dto({ fromDate: '2025-01-01', toDate: '2026-01-01' }), dto({ interestRate: '4.5' })]) expect((await mk().svc.validateInterestParameters(d)).valid).toBe(true);
   });
   it('a failing member stops the run, names the member, rolls back and commits nothing', async () => {
     const t = mk((m) => { if (m.mbno === '2') throw new Error('bad data'); return { memberNumber: '1', accountNumber: '1', openingBalance: 1, totalDebit: 0, totalCredit: 0, averageBalance: 1, interestAmount: 5, closingBalance: 6 }; });

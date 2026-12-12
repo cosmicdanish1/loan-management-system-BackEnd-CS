@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import { IsString, IsOptional, IsBoolean } from 'class-validator';
 
 export class UpdateAnalyticsConfigDto {
@@ -13,6 +14,7 @@ export class UpdateAnalyticsConfigDto {
 }
 
 export class AnalyticsSettingsDto {
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsOptional()
   @IsBoolean()
   analytics_enabled?: boolean;
@@ -25,10 +27,12 @@ export class AnalyticsSettingsDto {
   @IsString()
   data_retention_days?: string;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsOptional()
   @IsBoolean()
   auto_cleanup_enabled?: boolean;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsOptional()
   @IsBoolean()
   compression_enabled?: boolean;
@@ -53,14 +57,17 @@ export class AnalyticsSettingsDto {
   @IsString()
   performance_threshold_ms?: string;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsOptional()
   @IsBoolean()
   real_time_alerts_enabled?: boolean;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsOptional()
   @IsBoolean()
   anonymize_user_data?: boolean;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsOptional()
   @IsBoolean()
   exclude_sensitive_data?: boolean;

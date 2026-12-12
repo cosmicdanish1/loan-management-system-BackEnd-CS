@@ -21,7 +21,8 @@ import { RdMemberConfigService } from '../../rd/services/rd-member-config.servic
 import { postRdCdReceipt } from '../../rd/rd-cd-receipt';
 import type { FieldProblem } from '../../../common/validation/friendly-validation';
 import { loadMemberRules, rangeProblem, minAgeProblem } from '../member-rules';
-import { resolvePostingDate } from '../../shared/utils/posting-date';
+import { resolvePostingDate, assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { lockNextId } from '../../shared/utils/ledger-lock';
 
 /**
  * Member CRUD Service - Handles Create, Read, Update, Delete operations for members.
@@ -629,6 +630,19 @@ export class MemberCrudService {
             );
             if (dup?.length) problems.push({ field, label, code: 'FIELD_DUPLICATE', message: `This ${label} is already registered to member ${dup[0].mbno}.` });
         }
+        // ES-886: one mobile number belongs to one member. Only a new or changed number is checked, so members already
+        // stored with a shared number can still be edited (untouched phone is never compared).
+        {
+            const digits = String(d?.phoneno ?? '').replace(/\D/g, '');
+            const oldDigits = String(existing?.phoneno ?? '').replace(/\D/g, '');
+            if (digits.length >= 10 && (!existing || digits !== oldDigits)) {
+                const dup = await this.dataSource.query(
+                    `SELECT mbno FROM member_master WHERE regexp_replace(COALESCE(phoneno, ''), '\\D', '', 'g') = $1 AND ($2::text IS NULL OR mbno::text <> $2) LIMIT 1`,
+                    [digits, mbno],
+                );
+                if (dup?.length) problems.push({ field: 'phoneno', label: 'Phone number', code: 'FIELD_DUPLICATE', message: `This mobile number is already registered to member ${dup[0].mbno}. Two members cannot share one mobile number.` });
+            }
+        }
         // ES-883: the Active switch must not change a member's status silently; Member Status keeps the reason and the history
         const flagOf = (v: any): string => { const s = String(v ?? '').trim().toUpperCase(); return s === '1' ? 'Y' : s === '0' ? 'N' : s; };
         // a member stored with no flag at all (blank) may still be given one, which repairs the row
@@ -813,6 +827,15 @@ export class MemberCrudService {
                         );
                     }
 
+                    // ES-874: the share amount typed at signup is real money received: CR share capital L1001 / DR cash,
+                    // with a voucher, a cash-book line and the member's share balance. Done only here, in the insert of
+                    // a NEW member and in the same transaction, never on an edit, so it cannot be posted twice; later
+                    // share contributions (payroll / vouchers) simply add on top of this opening amount.
+                    const shareAtJoining = Math.round((Number(memberData.share_amount) || 0) * 100) / 100;
+                    if (shareAtJoining > 0) {
+                        await this.postInitialShare(queryRunner, memberNumber, shareAtJoining, postedBy || 'system', workDay);
+                    }
+
                     // FRS (MD) eligibility: a member who JOINS at age 50 or
                     // above is not eligible for the regular FRS contribution
                     // — only a nominal ₹2 is deducted instead. This is fixed
@@ -880,6 +903,60 @@ export class MemberCrudService {
             remarks: 'NEW_MEMBER_CD', username,
             createBalanceIfMissing: true,
         });
+    }
+
+    /** ES-874: books the share capital paid at joining (CR L1001 SHR / DR A1001 cash) on the caller's transaction. */
+    private async postInitialShare(qr: QueryRunner, mbno: string, amount: number, username: string, date: string): Promise<void> {
+        await assertPostingDateOpen(qr, date);
+        const voucherNo = await this.sequenceGenerator.getNextVoucherNumber();
+        const text = 'Share capital at joining - new member';
+        await lockNextId(qr, 'vouchers', 'id');
+        const vid = Number((await qr.query(`SELECT COALESCE(MAX(id), 0) + 1 AS n FROM vouchers`))[0].n);
+        await qr.query(
+            `INSERT INTO vouchers (id, "voucherNumber", "voucherDate", "voucherType", "totalAmount", description, "memberId", "payeeName", status, remarks, "createdAt")
+             VALUES ($1, $2, $3::date, 'RECEIPT', $4, $5, $6, '', 'POSTED', 'NEW_MEMBER_SHARE', NOW())`,
+            [vid, voucherNo, date, amount, text, mbno],
+        );
+        await lockNextId(qr, 'ledger', 'ledgerid');
+        let ledgerId = Number((await qr.query(`SELECT COALESCE(MAX(ledgerid), 0) + 1 AS n FROM ledger`))[0].n);
+        let transNo = Number((await qr.query(`SELECT COALESCE(MAX(trans_no), 0) + 1 AS n FROM ledger`))[0].n);
+        const upd = await qr.query(
+            `UPDATE member_balances SET shares = COALESCE(shares, 0) + $1 WHERE mbno::numeric = $2::numeric RETURNING shares::float AS balance`,
+            [amount, mbno],
+        );
+        const rows: any[] = Array.isArray(upd?.[0]) ? upd[0] : upd;
+        let balance = Number(rows?.[0]?.balance);
+        if (!rows || rows.length === 0) {
+            await qr.query(`INSERT INTO member_balances (mbno, shares) VALUES ($1, $2)`, [mbno, amount]);
+            balance = amount;
+        }
+        const legs: Array<[string, string, string, number]> = [
+            ['L1001', 'CR', 'SHR', balance],
+            ['A1001', 'DR', 'CINH', 0],
+        ];
+        for (const [code, dir, accType, plBal] of legs) {
+            await qr.query(
+                `INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type,
+                                     modeofpay, pl_balance, narration, username, ledgerid)
+                 VALUES ($1, $2::date, $3, $4, $5, 0, $6, $7, $8, 'R', 'C', $9, $10, $11, $12)`,
+                [transNo++, date, dir, code, mbno, accType, amount, voucherNo, plBal, text, username, ledgerId++],
+            );
+        }
+        await lockNextId(qr, 'transactions', 'trans_no');
+        let tNo = Number((await qr.query(`SELECT COALESCE(MAX(trans_no), 0) + 1 AS n FROM transactions`))[0].n);
+        for (const [type, code, accType] of [['R', 'L1001', 'SHR'], ['DR', 'A1001', 'CINH']] as Array<[string, string, string]>) {
+            await qr.query(
+                `INSERT INTO transactions (trans_no, trans_type, trans_date, mbno, trans_amt, receipt_vchr_no, vchr_type, modeofpay,
+                                           pass_flag, cashier_flag, narration, code, username, acc_type, cheq_amt)
+                 VALUES ($1, $2, $3::date, $4, $5, $6, 'R', 'C', 'Y', 'Y', $7, $8, $9, $10, 0)`,
+                [tNo++, type, date, mbno, amount, voucherNo, text, code, username, accType],
+            );
+        }
+        await qr.query(
+            `INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date, voucher_no, username)
+             VALUES ('L1001', $1, $2, 0, 0, 0, $3::date, $4, $5)`,
+            [text, amount, date, voucherNo, username],
+        );
     }
 
     /** Locks a member's FRS/MD monthly contribution (fundsmaster.mdamt) to

@@ -1,3 +1,4 @@
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsString,
@@ -63,6 +64,7 @@ export class CreateSystemConfigDto {
     example: true,
     default: true,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isActive?: boolean = true;
@@ -72,6 +74,7 @@ export class CreateSystemConfigDto {
     example: false,
     default: false,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isReadonly?: boolean = false;
@@ -157,6 +160,7 @@ export class UpdateSystemConfigDto {
     example: true,
     required: false,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -190,6 +194,7 @@ export class UpdateSystemConfigDto {
 }
 
 export class SystemConfigResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   id: number;
 
@@ -214,9 +219,11 @@ export class SystemConfigResponseDto {
   @ApiProperty({ enum: ConfigCategory })
   category: ConfigCategory;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty()
   isActive: boolean;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty()
   isReadonly: boolean;
 
@@ -229,9 +236,11 @@ export class SystemConfigResponseDto {
   @ApiProperty()
   unit?: string;
 
+  @Type(() => Date)
   @ApiProperty()
   createdAt: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   updatedAt: Date;
 }

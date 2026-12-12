@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -20,6 +21,7 @@ export class CreateBalanceTransferDto {
     description: 'Source member ID',
     example: 1,
   })
+  @Type(() => Number)
   @IsNumber()
   fromMemberId: number;
 
@@ -27,6 +29,7 @@ export class CreateBalanceTransferDto {
     description: 'Destination member ID',
     example: 2,
   })
+  @Type(() => Number)
   @IsNumber()
   toMemberId: number;
 
@@ -34,6 +37,7 @@ export class CreateBalanceTransferDto {
     description: 'Transfer amount',
     example: 5000.00,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
   amount: number;

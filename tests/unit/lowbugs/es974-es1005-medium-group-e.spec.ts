@@ -5,6 +5,7 @@ import * as path from 'path';
 jest.mock('../../../src/modules/shared/utils/posting-date', () => ({
   resolvePostingDate: jest.fn(async () => ({ date: '2026-12-10', mode: 'WORKING', source: 'working-date' })),
   assertPostingDateOpen: jest.fn(async () => undefined),
+  getWorkingDateText: jest.fn(async () => '2026-08-25'),
   postingDateAsDate: (d: string) => new Date(`${d}T00:00:00`),
 }));
 jest.mock('../../../src/modules/shared/utils/voucher-utils', () => ({ generateVoucherNo: jest.fn(async () => 'J-100') }));
@@ -109,7 +110,7 @@ describe('ES-985 consolidation chain follows other loan types', () => {
       if (/FROM loan_master WHERE mbno = \$1 AND loancaseno::text = \$2/.test(sql)) return loans[params[1]] ? [loans[params[1]]] : [];
       return [];
     });
-    const svc = new LoanQueryService({ query } as any, {} as any, {} as any, {} as any);
+    const svc = new (LoanQueryService as any)({ query } as any, {} as any);
     const res: any = await (svc as any).getConsolidationChain('20061', '610033240', 'ALN');
     expect(res.links.map((l: any) => l.loancaseno)).toEqual(['20061', '21055']);
     expect(res.links[1]).toMatchObject({ loantype: 'ELN', isActive: true });
@@ -196,5 +197,40 @@ describe('ES-978 / ES-980 / ES-983 / ES-1001 query shape', () => {
   });
   it('penal override is written by member + case + type', () => {
     expect(src('modules/transaction/services-v2/pass-transaction.service.ts')).toContain('WHERE mbno = $3 AND loancaseno::text = $2 AND loantype = $4');
+  });
+});
+
+describe('ES-991 (rest) unmeasured metrics, hours, working date', () => {
+  it('shows unmeasured metrics as null, not as a real-looking zero', async () => {
+    const svc: any = new SystemHealthMonitoringService({} as any, {} as any);
+    const app = await svc.getApplicationHealthMetrics();
+    expect(app.activeUsers).toBeNull();
+    const sys = svc.getSystemResourceMetrics();
+    expect(sys.network).toEqual({ bytesReceived: null, bytesSent: null, connectionsActive: null });
+    expect(sys.cpu.usage).toBeNull(); // first sample: nothing to compare with
+    const again = svc.getSystemResourceMetrics();
+    expect(again.cpu.usage === null || typeof again.cpu.usage === 'number').toBe(true);
+    expect(sys.disk.total === null || sys.disk.total > 0).toBe(true);
+  });
+
+  it('business metrics are counted on the working date', async () => {
+    const query = jest.fn(async () => [{}]);
+    const svc: any = new SystemHealthMonitoringService({} as any, { query } as any);
+    await svc.getBusinessHealthMetrics();
+    const bizCall = query.mock.calls.find((c: any[]) => /daily_transactions/.test(String(c[0]))) as any[];
+    expect(bizCall[0]).not.toMatch(/trans_date >= CURRENT_DATE/);
+    expect(bizCall[1]).toEqual(['2026-08-25']);
+  });
+
+  it('hours must be a whole number from 1 to 8760', async () => {
+    const { UtilityController } = require('../../../src/modules/utility/utility.controller');
+    const sys = { getHealthHistory: jest.fn(() => []), getAllAlerts: jest.fn(() => []) };
+    const c = Object.create(UtilityController.prototype);
+    c.systemHealthMonitoringService = sys;
+    for (const bad of ['abc', '-5', '0', '2.5', '99999']) await expect(Promise.resolve().then(() => c.getHealthHistory(bad))).rejects.toBeInstanceOf(BadRequestException);
+    await c.getAllAlerts('48');
+    expect(sys.getAllAlerts).toHaveBeenCalledWith(48);
+    await c.getAllAlerts(undefined);
+    expect(sys.getAllAlerts).toHaveBeenCalledWith(24);
   });
 });

@@ -1,3 +1,4 @@
+import { AuditLogService } from '../../../common/logging/audit.service';
 import {
   Injectable,
   Logger,
@@ -412,6 +413,7 @@ export class UserManagementService implements OnModuleInit {
       this.logger.error(`Failed to populate default rights for new user: ${err.message}`);
     }
 
+    AuditLogService.record('USER_CREATED', String(actor?.username ?? actor?.susername ?? 'system'), `User ${saved.susername ?? createUserDto.username} created`); // ES-910
     return this.mapUserMasterToResponseDto(saved);
   }
 
@@ -542,6 +544,7 @@ export class UserManagementService implements OnModuleInit {
     } else if (updated.userlevelid !== levelBefore) {
       await this.replaceUserRights(updated.userid, await this.levelDefaultMenuIds(updated.userlevelid));
     }
+    AuditLogService.record('ROLE_UPDATED', String(actorId ?? 'system'), `User ${updated.susername ?? updated.userid} changed (id ${updated.userid})`); // ES-910
     return this.mapUserMasterToResponseDto(updated);
   }
 
@@ -590,6 +593,7 @@ export class UserManagementService implements OnModuleInit {
     }
 
     await this.passwordHistory.assertNotReused(userMaster.userid, changePasswordDto.newPassword); // ES-207
+    AuditLogService.record('PASSWORD_CHANGED', String(userMaster.susername ?? userMaster.userid), 'Password changed by the user'); // ES-910
     userMaster.spassword = changePasswordDto.newPassword;
     await this.userMasterRepository.save(userMaster);
     await this.passwordHistory.recordHash(userMaster.userid, userMaster.spassword);
@@ -627,6 +631,7 @@ export class UserManagementService implements OnModuleInit {
     this.assertCanResetPassword(userMaster, actorId);
 
     await this.passwordHistory.assertNotReused(userMaster.userid, adminChangePasswordDto.newPassword); // ES-207
+    AuditLogService.record('PASSWORD_CHANGED', 'admin', `Password of user ${userMaster.userid} reset by an administrator`); // ES-910
     userMaster.spassword = adminChangePasswordDto.newPassword;
     // every token issued before the reset stops working, so a session that used the old password ends now
     userMaster.forceLogoutAt = UserManagementService.sessionCutoff();
@@ -885,6 +890,7 @@ export class UserManagementService implements OnModuleInit {
     // target's live token(s) (checked in JwtStrategy + AuthService.refreshToken)
     // — loginStatus alone is just the display flag this screen's own "Peek
     // Active" list reads.
+    AuditLogService.record('USER_DISABLED', 'admin', `User ${userMaster.userid} forced to sign out`); // ES-910
     userMaster.loginStatus = 'N';
     userMaster.forceLogoutAt = new Date();
     await this.userMasterRepository.save(userMaster);

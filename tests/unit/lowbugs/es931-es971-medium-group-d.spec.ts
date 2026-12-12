@@ -1,18 +1,9 @@
 import { BadRequestException, HttpException } from '@nestjs/common';
-import { UtilityReportsService } from '../../../src/modules/report/services-v2/utility-reports.service';
 import { LoanReportsService } from '../../../src/modules/report/services-v2/loan-reports.service';
 import { NoticeService } from '../../../src/modules/notice/services/notice.service';
 import { MemberFundsService } from '../../../src/modules/admin/services/member-funds.service';
 import { DepositController } from '../../../src/modules/deposit/deposit.controller';
 import { UtilitiesController } from '../../../src/modules/utilities/utilities.controller';
-
-describe('ES-931 financial summary date order', () => {
-  it('refuses a From date after the To date', async () => {
-    const svc = new UtilityReportsService({ query: jest.fn() } as any);
-    await expect(svc.getFinancialSummary({ fromDate: '2026-09-01', toDate: '2026-04-01', includeOpBal: true, hideZeroClosing: false, hideZeroTrans: false } as any))
-      .rejects.toBeInstanceOf(BadRequestException);
-  });
-});
 
 describe('ES-932 / ES-949 loan reports', () => {
   it('ES-932 loan ledger without a case excludes the cash head and includes the whole To day', async () => {

@@ -11,8 +11,9 @@ export class AddDividendMasterUniqueConstraint1757500100000 implements Migration
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`
-            ALTER TABLE "dividend_master"
-            ADD CONSTRAINT "uq_dividend_master_mbno_year" UNIQUE ("mbno", "year")
+            DO $ BEGIN
+                ALTER TABLE "dividend_master" ADD CONSTRAINT "uq_dividend_master_mbno_year" UNIQUE ("mbno", "year");
+            EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL; END $
         `);
     }
 

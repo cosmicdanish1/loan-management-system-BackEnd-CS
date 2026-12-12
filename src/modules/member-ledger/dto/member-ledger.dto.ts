@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { IsString, IsOptional, IsDateString, IsEnum, IsNumberString } from 'class-validator';
 
 export class GetMemberLedgerDto {
@@ -34,12 +35,17 @@ export class GetMemberDetailLedgerDto {
 }
 
 export class MemberLedgerEntryDto {
+  @Type(() => Number)
   transactionNo: number;
+  @Type(() => Date)
   transactionDate: Date;
   voucherNo: string;
   narration: string;
+  @Type(() => Number)
   debit: number;
+  @Type(() => Number)
   credit: number;
+  @Type(() => Number)
   balance: number;
   transactionType: 'DR' | 'CR';
   username: string;
@@ -50,9 +56,12 @@ export class MemberDetailLedgerEntryDto {
   accountHead: string;
   voucherNo: string;
   particulars: string;
+  @Type(() => Number)
   debit: number;
+  @Type(() => Number)
   credit: number;
   code: string;
+  @Type(() => Number)
   balance?: number;
 }
 
@@ -63,11 +72,16 @@ export class MemberLedgerSummaryDto {
   headName: string;
   fromDate: string;
   toDate: string;
+  @Type(() => Number)
   openingBalance: number;
+  @Type(() => Number)
   totalDebits: number;
+  @Type(() => Number)
   totalCredits: number;
+  @Type(() => Number)
   closingBalance: number;
   entries: MemberLedgerEntryDto[];
+  @Type(() => Number)
   totalTransactions: number;
 }
 
@@ -80,7 +94,9 @@ export class MemberDetailLedgerSummaryDto {
   toDate: string;
   openingByCode?: Record<string, number>;
   entries: MemberDetailLedgerEntryDto[];
+  @Type(() => Number)
   totalDebits: number;
+  @Type(() => Number)
   totalCredits: number;
 }
 

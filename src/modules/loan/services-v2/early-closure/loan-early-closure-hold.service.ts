@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { assertOneOpenLoanType } from '../loan-case-pick';
 import { DataSource, QueryRunner } from 'typeorm';
 import { SequenceGeneratorService } from '../../../shared/services';
 import { SystemConfigService } from '../../../admin/services/system-config.service';
@@ -33,6 +34,8 @@ export interface CreateClosureHoldDto {
     adjustment?: number;
     applyRdShare?: boolean;
     adjustPayrollLag?: boolean;
+    /** ES-945: required only when the member holds two open loan types under this case number. */
+    loantype?: string;
     /** true: close on next month's outstanding and wait for the awaited EMI. false: raise the voucher for immediate Pass. */
     nextMonth?: boolean;
     paymentMode?: 'CASH' | 'BANK';
@@ -171,7 +174,9 @@ export class LoanEarlyClosureHoldService {
         if (mode === 'BANK') await assertBankHead(this.dataSource, dto.bankCode); // ES-818
 
         const loanRows = await this.dataSource.query(
-            `SELECT mbno, loantype, balance FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 ORDER BY (balance > 0) DESC, balance DESC`, [caseNo, mbno]); // ES-945
+            `SELECT mbno, loantype, balance FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 AND ($3::text IS NULL OR loantype = $3::text) ORDER BY (balance > 0) DESC, balance DESC, loantype`,
+            [caseNo, mbno, dto.loantype || null]); // ES-945
+        assertOneOpenLoanType(loanRows, caseNo, mbno, dto.loantype);
         if (loanRows.length === 0) throw new NotFoundException(`Loan case ${caseNo} not found for member ${mbno}.`);
         if (num(loanRows[0].balance) <= 0) throw new BadRequestException(`Loan ${caseNo} is already fully repaid.`);
         const loantype = String(loanRows[0].loantype);
@@ -197,7 +202,7 @@ export class LoanEarlyClosureHoldService {
         // Dry run: the full closure is computed and written inside a transaction that is rolled back; we keep the rows.
         const dry = await this.loanRepayment.executeEarlyClosure(
             caseNo, dto.closureDate ?? postDate, dto.adjustment ?? 0, createdBy, voucherNo, dto.applyRdShare !== false, mbno,
-            dto.adjustPayrollLag === true, nextMonth, true,
+            dto.adjustPayrollLag === true, nextMonth, true, loantype,
         );
         const plan = dry.plan as EarlyClosurePlan;
         if (!plan) throw new BadRequestException('The closure could not be planned.');

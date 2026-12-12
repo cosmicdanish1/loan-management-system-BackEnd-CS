@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsString,
@@ -90,6 +91,7 @@ export class UpdateUserDto {
     example: true,
     required: false,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -109,6 +111,7 @@ export class UpdateUserDto {
     example: false,
     required: false,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   allowPassTransactions?: boolean;

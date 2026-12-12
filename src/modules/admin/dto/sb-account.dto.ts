@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsNotEmpty, IsNumber, IsOptional, IsString, IsDecimal, Matches, Min } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { PartialType } from '@nestjs/swagger';
@@ -16,10 +17,12 @@ export class CreateSbAccountDto {
     @IsString()
     memberNo: string;
 
+    @Type(() => Date)
     @ApiProperty({ description: 'Opening Date' })
     @IsOptional()
     openingDate: Date;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Opening Balance' })
     @IsOptional()
     @IsNumber()

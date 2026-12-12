@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsString, IsOptional, IsNumber } from 'class-validator';
 
 export class TrackErrorDto {
@@ -35,10 +36,12 @@ export class TrackErrorDto {
   @IsString()
   file_name?: string;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   line_number?: number;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   column_number?: number;

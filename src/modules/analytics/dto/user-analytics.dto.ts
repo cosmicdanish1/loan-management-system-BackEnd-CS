@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { IsString, IsOptional, IsDateString, IsNumber, IsIn, IsInt, Min, Max } from 'class-validator';
 
 export class UserAnalyticsQueryDto {
@@ -5,6 +6,7 @@ export class UserAnalyticsQueryDto {
   @IsString()
   username?: string; // System username
 
+  @Type(() => Number)
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -23,12 +25,14 @@ export class UserAnalyticsQueryDto {
   @IsDateString()
   end_date?: string; // Filter to date
 
+  @Type(() => Number)
   @IsOptional()
   @IsInt()
   @Min(1)
   @Max(1000)
   limit?: number; // Limit results
 
+  @Type(() => Number)
   @IsOptional()
   @IsInt()
   @Min(0)
@@ -118,6 +122,7 @@ export class BulkUserAnalyticsDto {
   @IsDateString()
   end_date?: string;
 
+  @Type(() => Number)
   @IsOptional()
   @IsInt()
   @Min(1)

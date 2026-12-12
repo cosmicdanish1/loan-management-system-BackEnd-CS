@@ -69,7 +69,17 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
 export class AuditLogService {
   private readonly logger = new Logger('Audit');
 
-  constructor(private readonly serviceLog: ServiceLogService) {}
+  /** ES-910: the running instance, so services that cannot easily inject it (or are built by hand in scripts) can still leave an audit row. */
+  static instance: AuditLogService | null = null;
+
+  /** Never throws: an audit write must not break the action it records. */
+  static record(action: AuditAction, user: string, details: string, meta?: { clientIP?: string; requestId?: string; memberNo?: string; amount?: number }): void {
+    try { AuditLogService.instance?.log(action, user, details, meta); } catch { /* ignore */ }
+  }
+
+  constructor(private readonly serviceLog: ServiceLogService) {
+    AuditLogService.instance = this;
+  }
 
   log(
     action: AuditAction,

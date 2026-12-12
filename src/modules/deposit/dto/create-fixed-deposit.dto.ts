@@ -1,8 +1,9 @@
 import { IsNumber, IsPositive, IsDateString, IsOptional, IsBoolean, Min, Max } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 
 export class CreateFixedDepositDto {
+  @Type(() => Number)
   @ApiProperty({ description: 'Member ID who owns the deposit' })
   @IsNumber()
   @IsPositive()
@@ -26,6 +27,7 @@ export class CreateFixedDepositDto {
   @IsDateString()
   depositDate: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Tenure in months', example: 12 })
   @IsNumber()
   @IsPositive()
@@ -33,6 +35,7 @@ export class CreateFixedDepositDto {
   @Max(120)
   tenureMonths: number;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Enable auto-renewal on maturity', required: false, default: false })
   @IsOptional()
   @IsBoolean()

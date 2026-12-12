@@ -1,4 +1,4 @@
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { NotificationChannel } from '../entities/notification-log.entity';
 
@@ -28,6 +28,7 @@ export class QueueTransactionAlertDto {
     @Transform(trim) @IsString() @IsNotEmpty({ message: 'Transaction type is required.' }) @MaxLength(50, { message: 'Transaction type can be at most 50 characters.' })
     transactionType: string;
 
+    @Type(() => Number)
     @IsNumber({ allowNaN: false, allowInfinity: false }, { message: 'Amount must be a number.' })
     amount: number;
 

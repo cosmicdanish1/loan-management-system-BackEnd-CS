@@ -29,6 +29,7 @@ export class DepositMaturityDto {
   @IsString()
   renewalAction?: 'RENEW' | 'CLOSE' | 'TRANSFER';
 
+  @Type(() => Number)
   @ApiProperty({ description: 'New tenure for renewal in months', required: false })
   @IsOptional()
   @IsNumber()

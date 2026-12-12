@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsString,
@@ -47,6 +48,7 @@ export class CreateInterestRateDto {
     minimum: 0,
     maximum: 100,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
@@ -67,6 +69,7 @@ export class CreateInterestRateDto {
     example: 10000,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @IsOptional()
@@ -77,6 +80,7 @@ export class CreateInterestRateDto {
     example: 1000000,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @IsOptional()
@@ -87,6 +91,7 @@ export class CreateInterestRateDto {
     example: 30,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   @IsOptional()
@@ -97,6 +102,7 @@ export class CreateInterestRateDto {
     example: 3650,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   @IsOptional()
@@ -107,6 +113,7 @@ export class CreateInterestRateDto {
     example: true,
     default: true,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isActive?: boolean = true;
@@ -154,6 +161,7 @@ export class UpdateInterestRateDto {
     maximum: 100,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
@@ -175,6 +183,7 @@ export class UpdateInterestRateDto {
     example: 10000,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @IsOptional()
@@ -185,6 +194,7 @@ export class UpdateInterestRateDto {
     example: 1000000,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @IsOptional()
@@ -195,6 +205,7 @@ export class UpdateInterestRateDto {
     example: 30,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   @IsOptional()
@@ -205,6 +216,7 @@ export class UpdateInterestRateDto {
     example: 3650,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   @IsOptional()
@@ -215,6 +227,7 @@ export class UpdateInterestRateDto {
     example: true,
     required: false,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -239,6 +252,7 @@ export class UpdateInterestRateDto {
 }
 
 export class InterestRateResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   id: number;
 
@@ -251,36 +265,46 @@ export class InterestRateResponseDto {
   @ApiProperty({ enum: InterestRateType })
   type: InterestRateType;
 
+  @Type(() => Number)
   @ApiProperty()
   rate: number;
 
   @ApiProperty({ enum: InterestCalculationMethod })
   calculationMethod: InterestCalculationMethod;
 
+  @Type(() => Number)
   @ApiProperty()
   minAmount?: number;
 
+  @Type(() => Number)
   @ApiProperty()
   maxAmount?: number;
 
+  @Type(() => Number)
   @ApiProperty()
   minTenure?: number;
 
+  @Type(() => Number)
   @ApiProperty()
   maxTenure?: number;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty()
   isActive: boolean;
 
+  @Type(() => Date)
   @ApiProperty()
   effectiveFrom: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   effectiveTo?: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   createdAt: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   updatedAt: Date;
 }

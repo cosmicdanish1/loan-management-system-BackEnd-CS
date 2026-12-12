@@ -1,3 +1,4 @@
+import { AuditLogService } from '../../common/logging/audit.service';
 import {
   Injectable,
   Logger,
@@ -231,6 +232,7 @@ export class AuthService {
 
     if (!user) {
       this.noteLoginFailure(loginDto.username);
+      AuditLogService.record('LOGIN_FAILED', String(loginDto.username ?? ''), 'Sign-in refused: invalid credentials'); // ES-910
       throw new UnauthorizedException('Invalid credentials');
     }
     this.loginFails.delete(this.loginLockKey(loginDto.username));
@@ -248,6 +250,7 @@ export class AuthService {
     // The login is complete here (no second step pending, or a trusted device): one sign-in row, written once.
     const um = await this.userMasterRepository.findOne({ where: { userid: user.id }, relations: ['userLevel'] });
     if (um) await this.recordLoginSession(um);
+    AuditLogService.record('LOGIN', String(user.username ?? loginDto.username), 'Signed in'); // ES-910
 
     const tokens = await this.generateTokens(user);
 

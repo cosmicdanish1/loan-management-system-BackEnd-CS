@@ -1,7 +1,8 @@
 import { IsString, IsBoolean, IsArray, ValidateNested, IsOptional, IsInt, IsNotEmpty } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 
 export class CertificateFieldDto {
+    @Type(() => Number)
     @IsOptional()
     @IsInt()
     id?: number;
@@ -14,12 +15,15 @@ export class CertificateFieldDto {
     @IsNotEmpty()
     dataKey: string;
 
+    @Type(() => Number)
     @IsInt()
     rowPos: number;
 
+    @Type(() => Number)
     @IsInt()
     colPos: number;
 
+    @Type(() => Number)
     @IsInt()
     @IsOptional()
     length: number;
@@ -28,6 +32,7 @@ export class CertificateFieldDto {
     @IsOptional()
     transformMode: string;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @IsBoolean()
     @IsOptional()
     isVisible: boolean;
@@ -42,6 +47,7 @@ export class CreateCertificateTemplateDto {
     @IsNotEmpty()
     accountType: string;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @IsBoolean()
     @IsOptional()
     isDefault: boolean;

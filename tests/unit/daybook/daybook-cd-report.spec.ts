@@ -44,8 +44,8 @@ describe('DayBookService CD report', () => {
     const report = await service.getDayBookReport({ date: '2026-09-20', filterType: 'cd' });
 
     expect(rowsQuery.andWhere).toHaveBeenCalledWith(
-      '(l.acc_type = :cdType OR l.code = :cdCode OR l.vchr_type = :cdVoucherType)',
-      { cdType: 'CD', cdCode: 'L1004', cdVoucherType: 'CD' },
+      '(l.acc_type = :cdType OR l.code = :cdCode)', // ES-980: no voucher-type clause
+      { cdType: 'CD', cdCode: 'L1004' },
     );
 
     // The CD opening balance is the members' CD amount rolled back by the CD movement,
@@ -56,7 +56,6 @@ describe('DayBookService CD report', () => {
     expect(movementQuery).toContain("trans_type IN ('CR','R')");
     expect(movementQuery).toContain("code = 'L1004'");
     expect(movementQuery).toContain("acc_type = 'CD'");
-    expect(movementQuery).toContain("vchr_type IN ('R','D')");
 
     expect(report.entries.map(entry => entry.transactionType)).toEqual(['CR', 'DR']);
     expect(report.entries[0]).toMatchObject({ headCode: 'L1004', headName: 'Compulsory Deposit' });

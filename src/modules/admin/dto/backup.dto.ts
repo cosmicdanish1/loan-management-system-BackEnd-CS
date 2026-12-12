@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, IsOptional, IsNotEmpty } from 'class-validator';
 
@@ -29,12 +30,14 @@ export class BackupResponseDto {
   @ApiProperty()
   path: string;
 
+  @Type(() => Number)
   @ApiProperty()
   size: number;
 
   @ApiProperty()
   checksum: string;
 
+  @Type(() => Date)
   @ApiProperty()
   createdAt: Date;
 }
@@ -46,26 +49,31 @@ export class BackupInfoDto {
   @ApiProperty()
   path: string;
 
+  @Type(() => Number)
   @ApiProperty()
   size: number;
 
   @ApiProperty()
   checksum: string;
 
+  @Type(() => Date)
   @ApiProperty()
   createdAt: Date;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty()
   isValid: boolean;
 }
 
 export class RestoreResultDto {
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty()
   success: boolean;
 
   @ApiProperty()
   message: string;
 
+  @Type(() => Date)
   @ApiProperty()
   restoredAt: Date;
 }
@@ -74,6 +82,7 @@ export class BackupVerificationDto {
   @ApiProperty()
   filename: string;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty()
   isValid: boolean;
 

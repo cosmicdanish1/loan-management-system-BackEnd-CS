@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -21,6 +22,7 @@ export class CreatePaymentVoucherDto {
     description: 'Member ID if payment is related to a member',
     example: 1,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   memberId?: number;
@@ -38,6 +40,7 @@ export class CreatePaymentVoucherDto {
     description: 'Payment amount',
     example: 5000.00,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
   amount: number;
@@ -116,6 +119,7 @@ export class CreatePaymentVoucherDto {
     description: 'Reference ID for linking to other entities',
     example: 123,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   referenceId?: number;

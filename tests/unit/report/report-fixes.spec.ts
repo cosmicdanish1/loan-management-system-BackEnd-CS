@@ -159,12 +159,4 @@ describe('report fixes: legacy R / P ledger rows are read like CR / DR everywher
     const r: any = await new MemberReportsService(d).getMemberLedger({ memberNo: '1', fromDate: '2026-09-01', toDate: '2026-09-30' });
     expect(r.map((x: any) => x.runningBalance)).toEqual(['100.00', '70.00', '75.00', '74.00', '74.00']);
   });
-  it('financial summary SQL reads CR/R as credit and DR/P as debit in opening, period and closing', async () => {
-    const d = ds([[/FROM\s+headmaster h/, []]]);
-    await new UtilityReportsService(d).getFinancialSummary({ fromDate: '2026-04-01', toDate: '2026-09-30', includeOpBal: true, hideZeroClosing: false, hideZeroTrans: false } as any);
-    const sql = d.calls[0].sql;
-    expect((sql.match(/IN \('CR', 'R'\)/g) || []).length).toBe(3);
-    expect((sql.match(/IN \('DR', 'P'\)/g) || []).length).toBe(3);
-    expect(sql).not.toMatch(/trans_type = 'DR'|trans_type = 'CR'/);
-  });
 });

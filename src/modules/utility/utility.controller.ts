@@ -49,6 +49,15 @@ import {
   PerformanceMetricsDto,
 } from './dto/data-maintenance.dto';
 
+/** ES-991: hours must be a whole number from 1 to 8760 (abc, -5, 0 gave an empty list before). */
+function parseHours(hours?: string): number {
+  if (hours === undefined || hours === '') return 24;
+  if (!/^\d+$/.test(String(hours).trim())) throw new BadRequestException('hours must be a whole number from 1 to 8760');
+  const n = parseInt(hours, 10);
+  if (n < 1 || n > 8760) throw new BadRequestException('hours must be a whole number from 1 to 8760');
+  return n;
+}
+
 @ApiTags('Utilities')
 @Controller('utilities')
 @UseGuards(JwtAuthGuard)
@@ -262,7 +271,7 @@ export class UtilityController {
   @ApiResponse({ status: 200, description: 'System health history returned successfully', type: [SystemHealthMetricsDto] })
   @ApiQuery({ name: 'hours', required: false, description: 'Number of hours to look back (default: 24)' })
   async getHealthHistory(@Query('hours') hours?: string): Promise<SystemHealthMetricsDto[]> {
-    const hoursNum = hours ? parseInt(hours) : 24;
+    const hoursNum = parseHours(hours);
     return this.systemHealthMonitoringService.getHealthHistory(hoursNum);
   }
 
@@ -278,7 +287,7 @@ export class UtilityController {
   @ApiResponse({ status: 200, description: 'All health alerts returned successfully', type: [HealthAlertDto] })
   @ApiQuery({ name: 'hours', required: false, description: 'Number of hours to look back (default: 24)' })
   async getAllAlerts(@Query('hours') hours?: string): Promise<HealthAlertDto[]> {
-    const hoursNum = hours ? parseInt(hours) : 24;
+    const hoursNum = parseHours(hours);
     return this.systemHealthMonitoringService.getAllAlerts(hoursNum);
   }
 

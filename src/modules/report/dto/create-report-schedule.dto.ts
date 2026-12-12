@@ -13,6 +13,7 @@ export class ReportScheduleDetailDto {
 }
 
 export class CreateReportScheduleDto {
+    @Type(() => Number)
     @IsOptional()
     @IsNumber()
     id?: number;

@@ -46,13 +46,18 @@ describe('LoanReportsService', () => {
       expect(page.metadata).toEqual({ totalCount: 4, limit: 2, offset: 1, unresolvedLoans: 0 });
     });
 
-    it('does not guess for loans that share a case number', async () => {
-      dataSource.query.mockResolvedValueOnce([{ ...cand('1', '50000'), case_loans: '2' }, cand('2', '40000')]);
-      repayment.getDueStatus.mockResolvedValue(late(0));
+    it('ES-935: loans that share a case number are checked per member + loan type', async () => {
+      dataSource.query.mockResolvedValueOnce([
+        { ...cand('1', '50000'), loan_case_no: 'SHARED', case_loans: '2' },
+        { ...cand('2', '40000'), loan_case_no: 'SHARED', case_loans: '2' },
+      ]);
+      repayment.getDueStatus.mockImplementation(async (_c: string, _d: Date, who: any) => who.mbno === '1' ? late(5) : notDue);
       const r = await service.getDefaulterList({ minBalance: 1 });
-      expect(repayment.getDueStatus).toHaveBeenCalledTimes(1);
-      expect(r.data.map((d: any) => d.memberNo)).toEqual(['2']);
-      expect(r.metadata.unresolvedLoans).toBe(1);
+      expect(repayment.getDueStatus).toHaveBeenCalledTimes(2);
+      expect(repayment.getDueStatus).toHaveBeenCalledWith('SHARED', expect.any(Date), { mbno: '1', loantype: 'RLN' });
+      expect(repayment.getDueStatus).toHaveBeenCalledWith('SHARED', expect.any(Date), { mbno: '2', loantype: 'RLN' });
+      expect(r.data.map((d: any) => d.memberNo)).toEqual(['1']);
+      expect(r.metadata.unresolvedLoans).toBe(0);
     });
 
     it('ES-949: filters by loanType in memory; the one cached query is not narrowed by the type', async () => {

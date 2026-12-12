@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsDateString, IsOptional, IsString, IsNumber } from 'class-validator';
 
 export class GetCashBookDto {
@@ -12,18 +13,26 @@ export class GetCashBookDto {
 export class CashBookEntryDto {
   code: string;
   headName: string;
+  @Type(() => Number)
   receipt: number;
+  @Type(() => Number)
   payment: number;
+  @Type(() => Number)
   balance?: number;
 }
 
 export class CashBookSummaryDto {
   date: string;
+  @Type(() => Number)
   totalReceipts: number;
+  @Type(() => Number)
   totalPayments: number;
+  @Type(() => Number)
   netBalance: number;
   entries: CashBookEntryDto[];
+  @Type(() => Number)
   openingBalance: number;
+  @Type(() => Number)
   closingBalance: number;
 }
 
@@ -44,9 +53,11 @@ export class CreateTransactionDto {
   @IsString()
   headName: string; // for display purposes
 
+  @Type(() => Number)
   @IsNumber()
   debit: number;
 
+  @Type(() => Number)
   @IsNumber()
   credit: number;
 

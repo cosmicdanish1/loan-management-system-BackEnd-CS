@@ -23,7 +23,6 @@ import {
     UtilityReportsService,
     FinancialStatementsService,
 } from './services-v2';
-import { FinancialSummaryDto } from './dto/financial-summary.dto';
 import { fyStartYearOf } from '../dividend/fy-dates';
 import { wholeNumber, pageWindow, isoDate, numberOrUndefined } from './report-input';
 
@@ -499,12 +498,6 @@ export class ReportV2Controller {
     @ApiOperation({ summary: 'Get division list' })
     async getDivisionList(@Query('wingNo') wingNo?: string) {
         return this.utilityReports.getDivisionList(wingNo);
-    }
-
-    @Get('financial-summary')
-    @ApiOperation({ summary: 'Get financial summary (Trial Balance)' })
-    async getFinancialSummary(@Query() dto: FinancialSummaryDto) {
-        return this.utilityReports.getFinancialSummary(dto);
     }
 
     @Get('account-closing')

@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -31,6 +32,7 @@ export class CreateTransactionDto {
     description: 'Transaction amount',
     example: 5000.00,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
   amount: number;
@@ -66,6 +68,7 @@ export class CreateTransactionDto {
     description: 'Member ID if transaction is related to a member',
     example: 1,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   memberId?: number;
@@ -100,6 +103,7 @@ export class CreateTransactionDto {
     description: 'Reference ID for linking to other entities',
     example: 123,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   referenceId?: number;

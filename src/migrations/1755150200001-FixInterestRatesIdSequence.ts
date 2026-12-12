@@ -7,8 +7,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 // not-null constraint", surfaced to the UI as the generic "Database
 // operation failed" message. Confirmed live while seeding sample interest
 // rate config data.
-export class FixInterestRatesIdSequence1755150200000 implements MigrationInterface {
-    name = 'FixInterestRatesIdSequence1755150200000';
+export class FixInterestRatesIdSequence1755150200001 implements MigrationInterface {
+    name = 'FixInterestRatesIdSequence1755150200001';
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         const hasTable = await queryRunner.hasTable('interest_rates');

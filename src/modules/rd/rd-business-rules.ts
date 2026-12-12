@@ -58,6 +58,11 @@ export interface RdRules {
      *  else waits for the employee's Allow / Deny (undecided = Deny). OFF: nothing is allowed automatically; every undecided
      *  member is Denied (interest only from the month the money was actually deposited). Explicit decisions are still used. */
     RULE_RD_AUTO_PATTERN_POSTING: boolean;
+
+    /** ES-918: ON: a month of the year with no instalment row and no deposit counts as a MISSED instalment (from the member's first
+     *  deposit month to the year end), so a member who skipped months is not "fully regular". OFF: only months that have a row or a
+     *  deposit are judged (the earlier behaviour). */
+    RULE_RD_COUNT_SKIPPED_MONTHS_AS_MISSED: boolean;
 }
 
 export const RD_RULE_DEFAULTS: RdRules = {
@@ -73,6 +78,7 @@ export const RD_RULE_DEFAULTS: RdRules = {
     RULE_RD_MAX_ARREARS_CLEARANCE_MONTHS: 3,
     RULE_RD_ALLOW_MULTIPLE_GAPS: false,
     RULE_RD_AUTO_PATTERN_POSTING: true,
+    RULE_RD_COUNT_SKIPPED_MONTHS_AS_MISSED: true,
 };
 
 export const RD_RULE_KEYS = Object.keys(RD_RULE_DEFAULTS) as Array<keyof RdRules>;

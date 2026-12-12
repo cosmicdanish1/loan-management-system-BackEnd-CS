@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsDateString, IsNumber, IsOptional, IsString, Min, Max } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -22,6 +23,7 @@ export class UpdateSavingInterestDto {
     minimum: 0,
     maximum: 50,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
   @Max(50)
@@ -50,6 +52,7 @@ export class UpdateSavingInterestDto {
     example: 1700000,
     required: false,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
@@ -103,32 +106,41 @@ export class InterestCalculationResultDto {
   @ApiProperty({ description: 'Account number' })
   accountNumber: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Opening balance for the period' })
   openingBalance: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total debits during the period' })
   totalDebit: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total credits during the period' })
   totalCredit: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Average minimum daily balance' })
   averageBalance: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Calculated interest amount' })
   interestAmount: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Closing balance after interest' })
   closingBalance: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Number of days in calculation period' })
   days: number;
 }
 
 export class InterestRunSummaryDto {
+  @Type(() => Number)
   @ApiProperty({ description: 'Total number of eligible members' })
   totalMembers: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total interest amount calculated' })
   totalInterestAmount: number;
 
@@ -138,6 +150,7 @@ export class InterestRunSummaryDto {
   @ApiProperty({ description: 'Interest calculation period end date' })
   toDate: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Interest rate used' })
   interestRate: number;
 
@@ -155,6 +168,7 @@ export class InterestRunSummaryDto {
 }
 
 export class InterestHistoryDto {
+  @Type(() => Number)
   @ApiProperty({ description: 'Interest run ID' })
   id: number;
 
@@ -167,12 +181,15 @@ export class InterestHistoryDto {
   @ApiProperty({ description: 'Period end date' })
   toDate: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Interest rate used' })
   rate: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total amount paid in this run' })
   totalAmount: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Number of members who received interest' })
   memberCount: number;
 }

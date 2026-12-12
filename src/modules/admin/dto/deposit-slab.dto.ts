@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsString,
@@ -42,6 +43,7 @@ export class CreateDepositSlabDto {
     description: 'Minimum amount for this slab',
     example: 100000,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   minAmount: number;
@@ -50,6 +52,7 @@ export class CreateDepositSlabDto {
     description: 'Maximum amount for this slab',
     example: 500000,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   maxAmount: number;
@@ -58,6 +61,7 @@ export class CreateDepositSlabDto {
     description: 'Minimum tenure in days',
     example: 365,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   minTenure: number;
@@ -66,6 +70,7 @@ export class CreateDepositSlabDto {
     description: 'Maximum tenure in days',
     example: 1825,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   maxTenure: number;
@@ -76,6 +81,7 @@ export class CreateDepositSlabDto {
     minimum: 0,
     maximum: 100,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
@@ -88,6 +94,7 @@ export class CreateDepositSlabDto {
     maximum: 100,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
@@ -99,6 +106,7 @@ export class CreateDepositSlabDto {
     example: true,
     default: true,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isActive?: boolean = true;
@@ -144,6 +152,7 @@ export class UpdateDepositSlabDto {
     example: 100000,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @IsOptional()
@@ -154,6 +163,7 @@ export class UpdateDepositSlabDto {
     example: 500000,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @IsOptional()
@@ -164,6 +174,7 @@ export class UpdateDepositSlabDto {
     example: 365,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   @IsOptional()
@@ -174,6 +185,7 @@ export class UpdateDepositSlabDto {
     example: 1825,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber()
   @Min(1)
   @IsOptional()
@@ -186,6 +198,7 @@ export class UpdateDepositSlabDto {
     maximum: 100,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
@@ -199,6 +212,7 @@ export class UpdateDepositSlabDto {
     maximum: 100,
     required: false,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
@@ -210,6 +224,7 @@ export class UpdateDepositSlabDto {
     example: true,
     required: false,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
@@ -234,6 +249,7 @@ export class UpdateDepositSlabDto {
 }
 
 export class DepositSlabResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   id: number;
 
@@ -246,36 +262,47 @@ export class DepositSlabResponseDto {
   @ApiProperty({ enum: DepositSlabType })
   type: DepositSlabType;
 
+  @Type(() => Number)
   @ApiProperty()
   minAmount: number;
 
+  @Type(() => Number)
   @ApiProperty()
   maxAmount: number;
 
+  @Type(() => Number)
   @ApiProperty()
   minTenure: number;
 
+  @Type(() => Number)
   @ApiProperty()
   maxTenure: number;
 
+  @Type(() => Number)
   @ApiProperty()
   interestRate: number;
 
+  @Type(() => Number)
   @ApiProperty()
   penaltyRate?: number;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty()
   isActive: boolean;
 
+  @Type(() => Date)
   @ApiProperty()
   effectiveFrom: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   effectiveTo?: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   createdAt: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   updatedAt: Date;
 }

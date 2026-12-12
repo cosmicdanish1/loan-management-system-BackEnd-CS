@@ -1,6 +1,7 @@
 import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
 import { FundsMaster } from '../entities/funds-master.entity';
 import { UpdateMemberFundsDto } from '../dto/member-funds.dto';
 import { MemberValidationUtil } from '../../member/utils';
@@ -162,7 +163,9 @@ export class MemberFundsService {
 
         if (cdChanged) {
             const manager = this.fundsRepository.manager;
-            const yr = await manager.query(`SELECT yearcode FROM yearend WHERE start_date <= CURRENT_DATE AND end_date >= CURRENT_DATE LIMIT 1`);
+            // ES-1007: the working date (not the PC clock) picks the year and the month the change starts in
+            const workDay = (await getWorkingDateText(manager).catch(() => null)) || systemDateText();
+            const yr = await manager.query(`SELECT yearcode FROM yearend WHERE start_date <= $1::date AND end_date >= $1::date LIMIT 1`, [workDay]);
             if (yr?.[0]?.yearcode != null) {
                 const latest = await manager.query(
                     `SELECT monthly_rd_amount::float AS amount FROM rd_member_config WHERE mbno::numeric = $1::numeric AND yearcode = $2
@@ -172,8 +175,8 @@ export class MemberFundsService {
                 if (!(Math.abs(Number(latest?.[0]?.amount ?? -1) - Number(newCdAmount)) < 0.004)) {
                     await manager.query(
                         `INSERT INTO rd_member_config (mbno, yearcode, monthly_rd_amount, effective_from_date, set_by)
-                         VALUES ($1, $2, $3, date_trunc('month', CURRENT_DATE)::date, 'MODIFY MEMBER BALANCE')`,
-                        [String(memberNo), yr[0].yearcode, newCdAmount],
+                         VALUES ($1, $2, $3, date_trunc('month', $4::date)::date, 'MODIFY MEMBER BALANCE')`,
+                        [String(memberNo), yr[0].yearcode, newCdAmount, workDay],
                     );
                 }
             }

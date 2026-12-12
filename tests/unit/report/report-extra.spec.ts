@@ -161,34 +161,6 @@ describe('report extra: member reports', () => {
   });
 });
 
-describe('report extra: financial summary', () => {
-  const svc = (rows: any[]) => new UtilityReportsService(ds([[/FROM\s+headmaster h/, rows]]));
-  const dto = (o: any = {}) => ({ fromDate: '2026-04-01', toDate: '2026-09-30', includeOpBal: true, hideZeroClosing: false, hideZeroTrans: false, ...o }) as any;
-
-  it('maps the rows and parses numbers', async () => {
-    const r: any = await svc([{ head_code: 'A1', head_name: 'H', headtype: 'A', opening_balance: '10', period_debit: '5', period_credit: '2', closing_balance: '7' }]).getFinancialSummary(dto());
-    expect(r[0]).toMatchObject({ headCode: 'A1', openingBalance: 10, periodDebit: 5, periodCredit: 2, closingBalance: 7 });
-  });
-  it('hideZeroClosing removes heads with a zero closing balance', async () => {
-    const r: any = await svc([{ head_code: 'A1', closing_balance: '0' }, { head_code: 'A2', closing_balance: '5' }]).getFinancialSummary(dto({ hideZeroClosing: true }));
-    expect(r.map((x: any) => x.headCode)).toEqual(['A2']);
-  });
-  it('hideZeroTrans removes heads with no period activity', async () => {
-    const r: any = await svc([{ head_code: 'A1', period_debit: '0', period_credit: '0' }, { head_code: 'A2', period_debit: '1', period_credit: '0' }]).getFinancialSummary(dto({ hideZeroTrans: true }));
-    expect(r.map((x: any) => x.headCode)).toEqual(['A2']);
-  });
-  it('SQL counts legacy R/P rows (CR/DR only would drop old data)', async () => {
-    const d = ds([[/FROM\s+headmaster h/, []]]);
-    await new UtilityReportsService(d).getFinancialSummary(dto());
-    expect(d.calls[0].sql).toMatch(/'R'/);
-  });
-  it('passes the dates and the opening-balance flag as bound parameters', async () => {
-    const d = ds([[/FROM\s+headmaster h/, []]]);
-    await new UtilityReportsService(d).getFinancialSummary(dto({ includeOpBal: false }));
-    expect(d.calls[0].params[2]).toBe(false);
-  });
-});
-
 describe('report extra: financial statements', () => {
   it('createReportSchedule rolls back and reports failure when a detail insert fails', async () => {
     const qr = { connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(), query: jest.fn() };

@@ -203,8 +203,8 @@ export class LoanV2Controller {
 
     @Get('master/:caseNo')
     @ApiOperation({ summary: 'Get loan from loan_master (active loans)' })
-    async getLoanFromMaster(@Param('caseNo') caseNo: string, @Query('memberNo') memberNo?: string) {
-        return this.loanQueryService.getMemberLoanFromMaster(caseNo, memberNo);
+    async getLoanFromMaster(@Param('caseNo') caseNo: string, @Query('memberNo') memberNo?: string, @Query('loantype') loantype?: string) {
+        return this.loanQueryService.getMemberLoanFromMaster(caseNo, memberNo, loantype);
     }
 
     @Get('pending/:caseNo')
@@ -244,8 +244,8 @@ export class LoanV2Controller {
 
     @Get('master/:caseNo/emi-schedule')
     @ApiOperation({ summary: 'Get EMI schedule for loan from loan_master with payment status' })
-    async getEmiScheduleFromMaster(@Param('caseNo') caseNo: string) {
-        return this.loanQueryService.getEmiScheduleFromMaster(caseNo);
+    async getEmiScheduleFromMaster(@Param('caseNo') caseNo: string, @Query('mbno') mbno?: string, @Query('loantype') loantype?: string) {
+        return this.loanQueryService.getEmiScheduleFromMaster(caseNo, { mbno: mbno || undefined, loantype: loantype || undefined }); // ES-945
     }
 
     @Post('calculate-emi')
@@ -380,8 +380,11 @@ export class LoanV2Controller {
     async getDueStatus(
         @Param('caseNo') caseNo: string,
         @Query('asOfDate') asOfDate?: string,
+        @Query('mbno') mbno?: string,
+        @Query('loantype') loantype?: string,
     ) {
-        return this.loanRepaymentService.getDueStatus(caseNo, parseSafeDate(asOfDate));
+        // ES-935: mbno + loantype are optional; they pick one loan when several members share the case number
+        return this.loanRepaymentService.getDueStatus(caseNo, parseSafeDate(asOfDate), { mbno, loantype });
     }
 
     @Get('member/:mbno/repayment-history')
@@ -392,8 +395,8 @@ export class LoanV2Controller {
 
     @Get('case/:caseNo/repayment-summary')
     @ApiOperation({ summary: 'Repayment totals (paid/principal/interest/penal) for one loan case' })
-    async getLoanRepaymentSummary(@Param('caseNo') caseNo: string, @Query('mbno') mbno?: string) {
-        return this.loanRepaymentService.getLoanRepaymentSummary(caseNo, mbno);
+    async getLoanRepaymentSummary(@Param('caseNo') caseNo: string, @Query('mbno') mbno?: string, @Query('loantype') loantype?: string) {
+        return this.loanRepaymentService.getLoanRepaymentSummary(caseNo, mbno, loantype);
     }
 
     // ES-765: the quote shows a member's loan figures, so it needs the right of a window that uses it (Early Closure or EMI Chart)
@@ -403,7 +406,7 @@ export class LoanV2Controller {
     @ApiOperation({ summary: 'Read-only early-closure quote using the true reducing-balance schedule' })
     async calculateEarlyClosure(
         @Param('caseNo') caseNo: string,
-        @Body() body: { closureDate?: string; adjustment?: number; applyRdShare?: boolean; mbno?: string; adjustPayrollLag?: boolean; nextMonth?: boolean },
+        @Body() body: { closureDate?: string; adjustment?: number; applyRdShare?: boolean; mbno?: string; adjustPayrollLag?: boolean; nextMonth?: boolean; loantype?: string },
     ) {
         return this.loanRepaymentService.calculateEarlyClosure(
             caseNo,
@@ -413,6 +416,7 @@ export class LoanV2Controller {
             body?.mbno,
             body?.adjustPayrollLag === true,
             body?.nextMonth === true,
+            body?.loantype || undefined, // ES-945
         );
     }
 
@@ -424,12 +428,12 @@ export class LoanV2Controller {
     @ApiOperation({ summary: 'Raise the early-closure voucher in Past Transaction (ES-556)' })
     async holdEarlyClosure(
         @Param('caseNo') caseNo: string,
-        @Body() body: { mbno?: string; closureDate?: string; adjustment?: number; applyRdShare?: boolean; adjustPayrollLag?: boolean; nextMonth?: boolean; paymentMode?: 'CASH' | 'BANK'; bankCode?: string; narration?: string },
+        @Body() body: { mbno?: string; closureDate?: string; adjustment?: number; applyRdShare?: boolean; adjustPayrollLag?: boolean; nextMonth?: boolean; paymentMode?: 'CASH' | 'BANK'; bankCode?: string; narration?: string; loantype?: string },
         @Req() req: any,
     ) {
         if (!body?.mbno) throw new BadRequestException('mbno is required.');
         return this.earlyClosureHold.create({
-            mbno: String(body.mbno), loancaseno: caseNo,
+            mbno: String(body.mbno), loancaseno: caseNo, loantype: body.loantype || undefined, // ES-945
             closureDate: optionalDate(body.closureDate), adjustment: body.adjustment ?? 0,
             applyRdShare: body.applyRdShare ?? true, adjustPayrollLag: body.adjustPayrollLag === true,
             nextMonth: body.nextMonth === true, paymentMode: body.paymentMode, bankCode: body.bankCode, narration: body.narration,
@@ -456,14 +460,14 @@ export class LoanV2Controller {
     @ApiOperation({ summary: 'Record that delayed predecessor-payroll principal was returned to the member (ES-522)' })
     async recordPayrollLagRefund(
         @Param('caseNo') caseNo: string,
-        @Body() body: { mbno: string; principal?: number; interest?: number; amount?: number; refundedOn?: string; voucherNo?: string; narration?: string },
+        @Body() body: { mbno: string; principal?: number; interest?: number; amount?: number; refundedOn?: string; voucherNo?: string; narration?: string; loantype?: string },
         @Req() req: any,
     ) {
         if (!body?.mbno) throw new BadRequestException('mbno is required.');
         return this.loanRepaymentService.recordPayrollLagRefundForLoan(caseNo, String(body.mbno), {
             principal: body.principal !== undefined ? Number(body.principal) : undefined,
             interest: body.interest !== undefined ? Number(body.interest) : undefined,
-            amount: body.amount !== undefined ? Number(body.amount) : undefined, refundedOn: body.refundedOn, voucherNo: body.voucherNo, narration: body.narration,
+            amount: body.amount !== undefined ? Number(body.amount) : undefined, refundedOn: body.refundedOn, voucherNo: body.voucherNo, narration: body.narration, loantype: body.loantype || undefined,
             recordedBy: req?.user?.username || 'system',
         });
     }
@@ -486,7 +490,7 @@ export class LoanV2Controller {
     @RequireMenuAction('DAY_END') // ES-943: was open to every signed-in user
     @Post('month-end/snapshot')
     @ApiOperation({ summary: 'Capture a month-end loan balance snapshot for every member with an active loan' })
-    async captureMonthEndSnapshot(@Body() body: { month: number; year: number }) {
+    async captureMonthEndSnapshot(@Body() body: { month: number; year: number }, @Req() req: any) {
         if (!body?.month || !body?.year) {
             throw new BadRequestException('month and year are required.');
         }
@@ -496,7 +500,7 @@ export class LoanV2Controller {
         if (yr * 12 + mo > now.getFullYear() * 12 + now.getMonth() + 1) throw new BadRequestException('A month-end snapshot can not be taken for a future month.');
         // ES-943: the data is always today's balances, so only the month being closed (this one or the one just ended) is allowed; an older month would forge history
         if (yr * 12 + mo < now.getFullYear() * 12 + now.getMonth()) throw new BadRequestException('A month-end snapshot can only be taken for the current month or the month just ended.');
-        return this.loanMonthEndService.captureMonthEndSnapshot(Number(body.month), Number(body.year));
+        return this.loanMonthEndService.captureMonthEndSnapshot(Number(body.month), Number(body.year), req?.user?.username || 'system'); // ES-943: audit row
     }
 
     @Get('month-end/report')

@@ -53,6 +53,7 @@ export class VoucherTransactionDto {
     description: 'Transaction amount',
     example: 5000.00,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
   amount: number;
@@ -70,6 +71,7 @@ export class VoucherTransactionDto {
     description: 'Reference ID for linking to other entities',
     example: 123,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   referenceId?: number;
@@ -107,6 +109,7 @@ export class CreateVoucherDto {
     description: 'Member ID if voucher is related to a member',
     example: 1,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   memberId?: number;

@@ -1,8 +1,10 @@
+import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { IsNumber, IsArray, IsString, IsEnum, IsOptional, ArrayMaxSize } from 'class-validator';
 import { UserRole, UserPermission } from '../../auth/entities/user.entity';
 
 export class UserLevelResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   userlevelid: number;
 
@@ -11,6 +13,7 @@ export class UserLevelResponseDto {
 }
 
 export class MenuResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   menuid: number;
 
@@ -25,6 +28,7 @@ export class MenuResponseDto {
 }
 
 export class UpdateDefaultRightsDto {
+  @Type(() => Number)
   @ApiProperty()
   @IsNumber()
   userlevelid: number;

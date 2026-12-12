@@ -103,7 +103,8 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
       transform: true,
       transformOptions: {
-        enableImplicitConversion: true,
+        // ES-1017: no implicit conversion; DTO number/boolean/Date properties carry explicit @Type / @Transform
+        enableImplicitConversion: false,
       },
     }),
   );

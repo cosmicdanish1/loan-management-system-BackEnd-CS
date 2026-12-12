@@ -1,7 +1,6 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { UtilitiesService } from '../../../src/modules/utilities/utilities.service';
-import { FinancialSummaryDto } from '../../../src/modules/report/dto/financial-summary.dto';
 import { CashBookReportsService } from '../../../src/modules/report/services-v2/cash-book-reports.service';
 import { LoanReportsService } from '../../../src/modules/report/services-v2/loan-reports.service';
 import { CompulsoryDepositService } from '../../../src/modules/transaction/services-v2/compulsory-deposit.service';
@@ -46,15 +45,6 @@ describe('assertVoucherInput', () => {
   });
   it('ES-840 Cash in Hand can not be a row', async () => {
     await expect(voucherSvc().assertVoucherInput(good({ rows: [{ code: 'A1001', amount: 5 }] }))).rejects.toThrow(/Cash in Hand/);
-  });
-});
-
-describe('ES-931 FinancialSummaryDto flags', () => {
-  it('"false" stays false, "true" is true', () => {
-    const d: any = plainToInstance(FinancialSummaryDto, { fromDate: '2026-04-01', toDate: '2027-03-31', includeOpBal: 'false', hideZeroClosing: 'true', hideZeroTrans: false });
-    expect(d.includeOpBal).toBe(false);
-    expect(d.hideZeroClosing).toBe(true);
-    expect(d.hideZeroTrans).toBe(false);
   });
 });
 

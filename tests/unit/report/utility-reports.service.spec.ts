@@ -38,52 +38,6 @@ describe('UtilityReportsService', () => {
     });
   });
 
-  describe('getFinancialSummary', () => {
-    it('calculates opening balance, period activity and closing balance per head', async () => {
-      dataSource.query.mockResolvedValueOnce([
-        {
-          head_code: 'A1001',
-          head_name: 'Cash in Hand',
-          headtype: 'ASSET',
-          opening_balance: '1000',
-          period_debit: '500',
-          period_credit: '200',
-          closing_balance: '1300',
-        },
-      ]);
-
-      const summary = await service.getFinancialSummary({
-        fromDate: '2026-09-01',
-        toDate: '2026-09-30',
-        includeOpBal: true,
-        hideZeroClosing: false,
-        hideZeroTrans: false,
-      });
-
-      expect(summary).toHaveLength(1);
-      expect(summary[0].headCode).toBe('A1001');
-      expect(summary[0].closingBalance).toBe(1300);
-    });
-
-    it('filters out zero closing balance accounts when hideZeroClosing is true', async () => {
-      dataSource.query.mockResolvedValueOnce([
-        { head_code: 'A1', closing_balance: '0.00' },
-        { head_code: 'A2', closing_balance: '500.00' },
-      ]);
-
-      const res = await service.getFinancialSummary({
-        fromDate: '2026-09-01',
-        toDate: '2026-09-30',
-        includeOpBal: true,
-        hideZeroClosing: true,
-        hideZeroTrans: false,
-      });
-
-      expect(res).toHaveLength(1);
-      expect(res[0].headCode).toBe('A2');
-    });
-  });
-
   describe('getAccountClosingRegister', () => {
     it('returns closed FD/RD accounts within specified month and year', async () => {
       dataSource.query.mockResolvedValueOnce([

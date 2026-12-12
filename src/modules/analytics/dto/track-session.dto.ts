@@ -1,9 +1,11 @@
+import { Type } from 'class-transformer';
 import { IsString, IsOptional, IsNumber, IsBoolean, IsDateString } from 'class-validator';
 
 export class TrackSessionDto {
   @IsString()
   session_id: string;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   user_id?: number; // System user ID

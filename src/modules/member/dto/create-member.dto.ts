@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -103,6 +104,7 @@ export class CreateMemberDto {
     example: 1000.00,
     minimum: 0,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   @Min(0)

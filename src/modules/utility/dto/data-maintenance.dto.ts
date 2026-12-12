@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { IsString, IsNumber, IsBoolean, IsOptional, IsArray, IsEnum, IsDateString , Min, Max, ArrayMaxSize} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -13,6 +14,7 @@ export class InterestRateUpdateDto {
   @IsEnum(InterestRateType)
   rateType: InterestRateType;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'New interest rate percentage' })
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
@@ -23,6 +25,7 @@ export class InterestRateUpdateDto {
   @IsDateString()
   effectiveDate: string;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether to apply to existing accounts' })
   @IsBoolean()
   applyToExisting: boolean;
@@ -33,16 +36,19 @@ export class InterestRateUpdateDto {
   @ArrayMaxSize(1000)
   accountIds?: number[];
 
+  @Type(() => Number)
   @ApiPropertyOptional({ description: 'Minimum amount for rate application' })
   @IsOptional()
   @IsNumber()
   minAmount?: number;
 
+  @Type(() => Number)
   @ApiPropertyOptional({ description: 'Maximum amount for rate application' })
   @IsOptional()
   @IsNumber()
   maxAmount?: number;
 
+  @Type(() => Number)
   @ApiPropertyOptional({ description: 'Tenure for rate application' })
   @IsOptional()
   @IsNumber()
@@ -62,6 +68,7 @@ export class BulkInterestRateUpdateDto {
   @IsDateString()
   effectiveDate: string;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether to apply to existing accounts' })
   @IsBoolean()
   applyToExisting: boolean;
@@ -93,6 +100,7 @@ export class OrphanedRecordFixDto {
   @IsString()
   recordType: 'loan' | 'deposit' | 'payment' | 'transaction';
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Record ID' })
   @IsNumber()
   recordId: number;
@@ -101,6 +109,7 @@ export class OrphanedRecordFixDto {
   @IsEnum(OrphanedRecordAction)
   action: OrphanedRecordAction;
 
+  @Type(() => Number)
   @ApiPropertyOptional({ description: 'New parent ID for reassignment' })
   @IsOptional()
   @IsNumber()
@@ -112,10 +121,12 @@ export class BalanceCorrectionRequestDto {
   @IsString()
   accountType: 'loan' | 'deposit';
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Account ID' })
   @IsNumber()
   accountId: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Corrected balance amount' })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(-99999999999.99)
@@ -126,6 +137,7 @@ export class BalanceCorrectionRequestDto {
   @IsString()
   reason: string;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether to create adjustment entry' })
   @IsBoolean()
   createAdjustmentEntry: boolean;
@@ -147,12 +159,14 @@ export class RemoveDuplicatesDto {
 }
 
 export class InterestRateUpdateResultDto {
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether the update was successful' })
   success: boolean;
 
   @ApiProperty({ description: 'Result message' })
   message: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Number of affected accounts' })
   affectedAccounts: number;
 
@@ -162,34 +176,41 @@ export class InterestRateUpdateResultDto {
   @ApiProperty({ description: 'Error messages', type: [String] })
   errors: string[];
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether rollback is available' })
   rollbackAvailable: boolean;
 }
 
 export class CorrectionResultDto {
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether the correction was successful' })
   success: boolean;
 
   @ApiProperty({ description: 'Result message' })
   message: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Number of corrected records' })
   correctedRecords: number;
 
   @ApiProperty({ description: 'Error messages', type: [String] })
   errors: string[];
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether rollback is available' })
   rollbackAvailable: boolean;
 }
 
 export class BulkCorrectionResultDto {
+  @Type(() => Number)
   @ApiProperty({ description: 'Total attempted corrections' })
   totalAttempted: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total successful corrections' })
   totalCorrected: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total failed corrections' })
   totalFailed: number;
 
@@ -216,6 +237,7 @@ export class SystemHealthMetricsDto {
   @ApiProperty({ description: 'Overall health status' })
   overall: any;
 
+  @Type(() => Date)
   @ApiProperty({ description: 'Timestamp of metrics collection' })
   timestamp: Date;
 }
@@ -233,12 +255,15 @@ export class HealthAlertDto {
   @ApiProperty({ description: 'Alert message' })
   message: string;
 
+  @Type(() => Date)
   @ApiProperty({ description: 'Alert timestamp' })
   timestamp: Date;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @ApiProperty({ description: 'Whether the alert is resolved' })
   resolved: boolean;
 
+  @Type(() => Date)
   @ApiPropertyOptional({ description: 'Resolution timestamp' })
   resolvedAt?: Date;
 }
@@ -250,15 +275,19 @@ export class PerformanceMetricsDto {
   @ApiProperty({ description: 'HTTP method' })
   method: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Average response time in milliseconds' })
   averageResponseTime: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total request count' })
   requestCount: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Error count' })
   errorCount: number;
 
+  @Type(() => Date)
   @ApiProperty({ description: 'Last accessed timestamp' })
   lastAccessed: Date;
 }

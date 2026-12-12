@@ -6,21 +6,24 @@ export class CreateNotificationLogs1748044800000 implements MigrationInterface {
     public async up(queryRunner: QueryRunner): Promise<void> {
         // Create enum types
         await queryRunner.query(`
-            CREATE TYPE "public"."notification_logs_channel_enum"
-            AS ENUM('SMS', 'WHATSAPP', 'EMAIL')
+            DO $ BEGIN
+                CREATE TYPE "public"."notification_logs_channel_enum" AS ENUM('SMS', 'WHATSAPP', 'EMAIL');
+            EXCEPTION WHEN duplicate_object THEN NULL; END $
         `);
         await queryRunner.query(`
-            CREATE TYPE "public"."notification_logs_type_enum"
-            AS ENUM('TRANSACTION', 'EMI_ALERT', 'LOAN_QUERY', 'MANUAL', 'MONTHLY_SUMMARY')
+            DO $ BEGIN
+                CREATE TYPE "public"."notification_logs_type_enum" AS ENUM('TRANSACTION', 'EMI_ALERT', 'LOAN_QUERY', 'MANUAL', 'MONTHLY_SUMMARY');
+            EXCEPTION WHEN duplicate_object THEN NULL; END $
         `);
         await queryRunner.query(`
-            CREATE TYPE "public"."notification_logs_status_enum"
-            AS ENUM('PENDING', 'SENT', 'FAILED', 'CANCELLED')
+            DO $ BEGIN
+                CREATE TYPE "public"."notification_logs_status_enum" AS ENUM('PENDING', 'SENT', 'FAILED', 'CANCELLED');
+            EXCEPTION WHEN duplicate_object THEN NULL; END $
         `);
 
         // Create table
         await queryRunner.query(`
-            CREATE TABLE "notification_logs" (
+            CREATE TABLE IF NOT EXISTS "notification_logs" (
                 "id"           SERIAL                                              NOT NULL,
                 "mbno"         numeric,
                 "channel"      "public"."notification_logs_channel_enum"           NOT NULL DEFAULT 'SMS',
@@ -39,13 +42,13 @@ export class CreateNotificationLogs1748044800000 implements MigrationInterface {
 
         // Index for fast member-based queries
         await queryRunner.query(`
-            CREATE INDEX "IDX_notification_logs_mbno" ON "notification_logs" ("mbno")
+            CREATE INDEX IF NOT EXISTS "IDX_notification_logs_mbno" ON "notification_logs" ("mbno")
         `);
         await queryRunner.query(`
-            CREATE INDEX "IDX_notification_logs_status" ON "notification_logs" ("status")
+            CREATE INDEX IF NOT EXISTS "IDX_notification_logs_status" ON "notification_logs" ("status")
         `);
         await queryRunner.query(`
-            CREATE INDEX "IDX_notification_logs_createdAt" ON "notification_logs" ("createdAt")
+            CREATE INDEX IF NOT EXISTS "IDX_notification_logs_createdAt" ON "notification_logs" ("createdAt")
         `);
     }
 

@@ -1,6 +1,5 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FinancialSummaryDto } from '../dto/financial-summary.dto';
 import { parseSafeDate } from '../../shared/utils/date-utils';
 import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL } from './ledger-types';
 
@@ -80,113 +79,6 @@ export class UtilityReportsService {
    */
   async getDivisionList(wingNo?: string) {
     return this.getOfficeList(wingNo);
-  }
-
-  /**
-   * Get financial summary (Trial Balance logic)
-   */
-  async getFinancialSummary(dto: FinancialSummaryDto) {
-    const { fromDate, toDate, includeOpBal, hideZeroClosing, hideZeroTrans } = dto;
-
-    // ES-931: a From date after the To date is a mistake, not an empty report
-    if (String(fromDate).slice(0, 10) > String(toDate).slice(0, 10)) {
-      throw new BadRequestException('fromDate must not be after toDate');
-    }
-
-    try {
-      // Build the raw SQL query with conditional aggregation
-      const query = `
-        SELECT 
-          h.code as head_code,
-          h.head_name,
-          h.headtype,
-          
-          -- 1. Calculate Opening Balance (Everything BEFORE fromDate)
-          COALESCE(SUM(CASE 
-            WHEN $3::boolean = true AND l.trans_date < $1::date
-            THEN (
-              CASE 
-                WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN l.trans_amt::numeric
-                WHEN l.trans_type IN ${DEBIT_TYPES_SQL} THEN -l.trans_amt::numeric
-                ELSE 0
-              END
-            )
-            ELSE 0 
-          END), 0) AS opening_balance,
-
-          -- 2. Calculate Period Activity (Between Dates)
-          COALESCE(SUM(CASE 
-            WHEN l.trans_date::date >= $1::date AND l.trans_date::date <= $2::date AND l.trans_type IN ${DEBIT_TYPES_SQL}
-            THEN l.trans_amt::numeric
-            ELSE 0 
-          END), 0) AS period_debit,
-          
-          COALESCE(SUM(CASE 
-            WHEN l.trans_date::date >= $1::date AND l.trans_date::date <= $2::date AND l.trans_type IN ${CREDIT_TYPES_SQL}
-            THEN l.trans_amt::numeric
-            ELSE 0 
-          END), 0) AS period_credit,
-
-          -- 3. Calculate Total Closing Balance (All transactions up to toDate)
-          COALESCE(SUM(CASE
-            WHEN l.trans_date::date <= $2::date
-            THEN (
-              CASE 
-                WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN l.trans_amt::numeric
-                WHEN l.trans_type IN ${DEBIT_TYPES_SQL} THEN -l.trans_amt::numeric
-                ELSE 0
-              END
-            )
-            ELSE 0
-          END), 0) AS closing_balance
-
-        FROM 
-          headmaster h
-        LEFT JOIN 
-          ledger l ON h.code = l.code
-        GROUP BY 
-          h.code, h.head_name, h.headtype
-        ORDER BY 
-          h.code
-      `;
-
-      const rawResults = await this.dataSource.query(query, [
-        parseSafeDate(fromDate),
-        parseSafeDate(toDate),
-        includeOpBal
-      ]);
-
-      // Filter results based on suppression options
-      let filteredResults = rawResults;
-
-      if (hideZeroClosing) {
-        filteredResults = filteredResults.filter((row: any) =>
-          Math.abs(parseFloat(row.closing_balance || '0')) > 0.01
-        );
-      }
-
-      if (hideZeroTrans) {
-        filteredResults = filteredResults.filter((row: any) => {
-          const periodActivity = parseFloat(row.period_debit || '0') + parseFloat(row.period_credit || '0');
-          return periodActivity > 0.01;
-        });
-      }
-
-      // Format the results
-      return filteredResults.map((row: any, index: number) => ({
-        key: index.toString(),
-        headCode: row.head_code,
-        headName: row.head_name,
-        headType: row.headtype,
-        openingBalance: parseFloat(row.opening_balance || '0'),
-        periodDebit: parseFloat(row.period_debit || '0'),
-        periodCredit: parseFloat(row.period_credit || '0'),
-        closingBalance: parseFloat(row.closing_balance || '0')
-      }));
-    } catch (error) {
-      console.error('Error in getFinancialSummary:', error);
-      throw error;
-    }
   }
 
   /**

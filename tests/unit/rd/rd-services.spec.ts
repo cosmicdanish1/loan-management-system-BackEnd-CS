@@ -37,7 +37,15 @@ describe('rd/RdMemberConfigService.setMonthlyAmount', () => {
   it('inserts a new history row (older amounts are kept) with the effective date or today', async () => {
     const t = mk(); await t.svc.setMonthlyAmount('5', 3, 500, 'bob', new Date('2026-06-01'));
     const ins = t.ds.query.mock.calls.find((c: any[]) => /INSERT INTO rd_member_config/.test(c[0])); expect(ins[1].slice(0, 5)).toEqual(['5', 3, 500, new Date('2026-06-01'), 'bob']);
-    expect(typeof ins[1][5]).toBe('string'); // ES-615: the default date (used when none is given) is the working date as text
+  });
+  it('ES-783: with no date given, the first amount starts on the 1st of the working month, a later change never before an older row', async () => {
+    const first = mk(); await first.svc.setMonthlyAmount('5', 3, 500, 'bob');
+    const i1 = first.ds.query.mock.calls.find((c: any[]) => /INSERT INTO rd_member_config/.test(c[0]));
+    expect(String(i1[1][3])).toMatch(/^\d{4}-\d{2}-01$/);
+    const ds: any = { query: jest.fn(async (sql: string) => (/FROM member_master/.test(sql) ? [{ mbno: 5 }] : /FROM yearend/.test(sql) ? [{ yearcode: 3 }] : /MAX\(effective_from_date\)/.test(sql) ? [{ d: '2999-12-01', n: 2 }] : [])) };
+    await new RdMemberConfigService(ds, { getRule: jest.fn().mockResolvedValue(200) } as any).setMonthlyAmount('5', 3, 700, 'bob');
+    const i2 = ds.query.mock.calls.find((c: any[]) => /INSERT INTO rd_member_config/.test(c[0]));
+    expect(i2[1][3]).toBe('2999-12-01');
   });
   it('a non numeric amount is refused (NaN < minimum is false)', async () => { await expect(mk().svc.setMonthlyAmount('5', 3, NaN, 'u')).rejects.toThrow(BadRequestException); });
   it('an absurd amount (1e12) is refused', async () => { await expect(mk().svc.setMonthlyAmount('5', 3, 1e12, 'u')).rejects.toThrow(BadRequestException); });
@@ -178,9 +186,23 @@ describe('rd/RdRepaymentService', () => {
     const t = mk({ config: [{ monthly_rd_amount: '700' }] }); await pay(t, 300);
     expect(t.ds.qr.query.mock.calls.find((c: any[]) => /INSERT INTO rd_installment_ledger/.test(c[0]))[0]).toMatch(/paid_amount = rd_installment_ledger\.paid_amount \+ EXCLUDED\.paid_amount/);
     const bad = mk({ config: [{ monthly_rd_amount: '700' }] });
-    bad.ds.qr.query.mockImplementation(async (sql: string) => { if (/UPDATE member_balances/.test(sql)) return [[], 0]; if (/INSERT INTO rd_installment_ledger/.test(sql)) return [{ paid_amount: '1', expected_amount: '1' }]; return []; });
-    await expect(pay(bad, 700)).rejects.toThrow(/no balance record/);
+    bad.ds.qr.query.mockImplementation(async (sql: string) => { if (/INSERT INTO rd_installment_ledger/.test(sql)) return [{ paid_amount: '1', expected_amount: '1' }]; if (/MAX\(/.test(sql)) return [{ n: 1 }]; if (/INSERT INTO vouchers/.test(sql)) throw new Error('boom'); if (/UPDATE member_balances/.test(sql)) return [[{ balance: 1 }], 1]; return []; });
+    await expect(pay(bad, 700)).rejects.toThrow(/boom/);
     expect(bad.ds.qr.rollbackTransaction).toHaveBeenCalled(); expect(bad.ds.qr.commitTransaction).not.toHaveBeenCalled();
+  });
+  it('ES-845: a month that is already fully paid is refused, nothing is posted', async () => {
+    const t = mk({ config: [{ monthly_rd_amount: '500' }] });
+    const base = t.ds.qr.query.getMockImplementation()!;
+    t.ds.qr.query.mockImplementation(async (sql: string, p?: any[]) => (/FROM rd_installment_ledger/.test(sql) ? [{ paid_amount: '500', expected_amount: '500' }] : base(sql, p)));
+    await expect(pay(t, 500)).rejects.toThrow(/already fully paid/);
+    expect(t.ds.qr.commitTransaction).not.toHaveBeenCalled();
+  });
+  it('ES-847: a member with no balance row gets one from the first payment', async () => {
+    const t = mk({ config: [{ monthly_rd_amount: '500' }] });
+    const base = t.ds.qr.query.getMockImplementation()!;
+    t.ds.qr.query.mockImplementation(async (sql: string, p?: any[]) => (/UPDATE member_balances/.test(sql) ? [[], 0] : base(sql, p)));
+    await pay(t, 500);
+    expect(t.ds.qr.query.mock.calls.some((c: any[]) => /INSERT INTO member_balances/.test(c[0]))).toBe(true);
   });
   it('a smaller payment is PARTIAL', async () => { expect((await pay(mk({ config: [{ monthly_rd_amount: '700' }] }), 300)).status).toBe('PARTIAL'); });
   it('a payment in a later month is flagged as arrear clearance, same month is not', async () => {

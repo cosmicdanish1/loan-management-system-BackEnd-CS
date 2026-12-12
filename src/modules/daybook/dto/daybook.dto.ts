@@ -1,4 +1,5 @@
- import { IsString, IsOptional, IsDateString, IsEnum, IsNumber, IsIn, Min, Max} from 'class-validator';
+ import { Type } from 'class-transformer';
+import { IsString, IsOptional, IsDateString, IsEnum, IsNumber, IsIn, Min, Max} from 'class-validator';
 
 export class GetDayBookDto {
   @IsDateString()
@@ -18,6 +19,7 @@ export class DayBookEntryDto {
   memberName: string;
   voucherNo: string;
   transactionType: 'CR' | 'DR';
+  @Type(() => Number)
   amount: number;
   headCode: string;
   headName: string;
@@ -25,17 +27,24 @@ export class DayBookEntryDto {
   username: string;
   /** Mode of payment from the ledger (C = cash, B / other = transfer). */
   modeOfPay: string;
+  @Type(() => Date)
   transactionTime: Date;
 }
 
 export class DayBookSummaryDto {
   date: string;
+  @Type(() => Number)
   totalReceipts: number;
+  @Type(() => Number)
   totalPayments: number;
+  @Type(() => Number)
   netBalance: number;
+  @Type(() => Number)
   openingBalance: number;
+  @Type(() => Number)
   closingBalance: number;
   entries: DayBookEntryDto[];
+  @Type(() => Number)
   totalTransactions: number;
 }
 
@@ -44,6 +53,7 @@ export class DayBookGroupEntryDto {
   mbNo: string;
   memberName: string;
   voucherNo: string;
+  @Type(() => Number)
   amount: number;
   username: string;
 }
@@ -52,6 +62,7 @@ export class DayBookHeadGroupDto {
   headCode: string;
   headName: string;
   entries: DayBookGroupEntryDto[];
+  @Type(() => Number)
   total: number;
 }
 
@@ -62,15 +73,23 @@ export class DayBookHeadGroupDto {
  */
 export class DayBookGroupedDto {
   date: string;
+  @Type(() => Number)
   openingBalance: number;
+  @Type(() => Number)
   totalReceipts: number;
+  @Type(() => Number)
   totalPayments: number;
+  @Type(() => Number)
   netBalance: number;
+  @Type(() => Number)
   closingBalance: number;
+  @Type(() => Number)
   cashReceipts: number;
+  @Type(() => Number)
   cashPayments: number;
   paymentGroups: DayBookHeadGroupDto[];
   receiptGroups: DayBookHeadGroupDto[];
+  @Type(() => Number)
   totalTransactions: number;
 }
 
@@ -84,6 +103,7 @@ export class InterestCalculationDto {
   @IsDateString()
   toDate: string;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   interestRate?: number;
@@ -93,6 +113,7 @@ export class InterestPaymentDto {
   @IsString()
   memberCode: string;
 
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(99999999999.99)

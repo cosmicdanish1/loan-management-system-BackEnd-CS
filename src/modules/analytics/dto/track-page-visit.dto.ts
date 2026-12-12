@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { IsString, IsOptional, IsNumber, IsBoolean } from 'class-validator';
 
 export class TrackPageVisitDto {
@@ -20,6 +21,7 @@ export class TrackPageVisitDto {
   @IsString()
   component_name?: string;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   page_load_time_ms?: number;
@@ -36,18 +38,22 @@ export class EndPageVisitDto {
   @IsString()
   page_name: string;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   duration_seconds?: number;
 
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsOptional()
   @IsBoolean()
   is_bounce?: boolean;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   scroll_depth_percentage?: number;
 
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   interactions_count?: number;

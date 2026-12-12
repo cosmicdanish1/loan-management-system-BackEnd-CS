@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsString, IsDateString, IsOptional, IsIn } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -21,6 +22,7 @@ export class GetGeneralLedgerDto {
 }
 
 export class GeneralLedgerEntryDto {
+  @Type(() => Number)
   @ApiProperty({ description: 'Transaction number' })
   transactionNo: number;
 
@@ -33,21 +35,26 @@ export class GeneralLedgerEntryDto {
   @ApiProperty({ description: 'Transaction narration' })
   narration: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Debit amount' })
   debit: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Credit amount' })
   credit: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Running balance' })
   balance: number;
 
   @ApiProperty({ description: 'Transaction type' })
   transactionType: 'DR' | 'CR';
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Member number (if applicable)' })
   memberNumber?: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Account number (if applicable)' })
   accountNumber?: number;
 
@@ -68,21 +75,26 @@ export class GeneralLedgerSummaryDto {
   @ApiProperty({ description: 'To date' })
   toDate: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Opening balance' })
   openingBalance: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total debits' })
   totalDebits: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total credits' })
   totalCredits: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Closing balance' })
   closingBalance: number;
 
   @ApiProperty({ description: 'Ledger entries', type: [GeneralLedgerEntryDto] })
   entries: GeneralLedgerEntryDto[];
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Total number of transactions' })
   totalTransactions: number;
 }

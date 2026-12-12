@@ -1,3 +1,4 @@
+import { Transform, Type } from 'class-transformer';
 import { BadRequestException, Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsNumber, IsOptional } from 'class-validator';
@@ -13,24 +14,29 @@ import { DiscordClientService } from './discord-client.service';
 import { JiraClientService } from '../support/services/jira-client.service';
 
 class UpdateAlertSettingDto {
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @IsOptional()
     @IsBoolean()
     enabled?: boolean;
 
+    @Type(() => Number)
     @IsOptional()
     @IsNumber()
     param?: number;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @IsOptional()
     @IsBoolean()
     telegram?: boolean;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @IsOptional()
     @IsBoolean()
     discord?: boolean;
 }
 
 class UpdateGroupDto {
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @IsBoolean()
     enabled: boolean;
 

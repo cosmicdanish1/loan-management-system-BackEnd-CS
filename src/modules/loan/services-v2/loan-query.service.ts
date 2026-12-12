@@ -3,6 +3,7 @@ import { loanHeadOpeningSql } from '../loan-opening-balance';
 import { DataSource } from 'typeorm';
 import { CalculationService } from '../../utility/services/calculation.service';
 import { installmentDueMonth } from './loan-rb-schedule.util';
+import { assertOneOpenLoanType } from './loan-case-pick';
 import { buildInstalmentPlan } from './emi-chart-rows.util';
 
 /**
@@ -21,7 +22,7 @@ export class LoanQueryService {
     /**
      * Get member loan details from loan_master table (active/disbursed loans)
      */
-    async getMemberLoanFromMaster(loanCaseNo: string, memberNo?: string) {
+    async getMemberLoanFromMaster(loanCaseNo: string, memberNo?: string, loantype?: string) {
         // ES-391: loan case numbers are not unique across members (e.g. case 1667 exists for 3 members), so a case
         // number alone can answer with someone else's loan. Pass the member to pick the right row; without one, an
         // ambiguous case number is not guessed (null).
@@ -37,10 +38,12 @@ export class LoanQueryService {
         LEFT JOIN division_master d ON mm.officeno = d.officeno AND mm.wingno = d.wingno
         WHERE lm.loancaseno = $1
           AND ($2::numeric IS NULL OR lm.mbno = $2::numeric)
-        ORDER BY (lm.balance > 0) DESC, lm.balance DESC
+          AND ($3::text IS NULL OR lm.loantype = $3::text)
+        ORDER BY (lm.balance > 0) DESC, lm.balance DESC, lm.loantype
       `;
 
-            const result = await this.dataSource.query(query, [loanCaseNo, memberNo ?? null]);
+            const result = await this.dataSource.query(query, [loanCaseNo, memberNo ?? null, loantype || null]);
+            assertOneOpenLoanType(result, loanCaseNo, memberNo, loantype); // ES-945
 
             if (result.length === 0) {
                 return null;
@@ -416,10 +419,11 @@ export class LoanQueryService {
                 WHERE lm.loancaseno = $1
                   AND ($2::numeric IS NULL OR lm.mbno = $2::numeric)
                   AND ($3::text IS NULL OR lm.loantype = $3::text)
-                ORDER BY (lm.balance > 0) DESC, lm.balance DESC
+                ORDER BY (lm.balance > 0) DESC, lm.balance DESC, lm.loantype
             `;
 
-            const loanResult = await this.dataSource.query(loanQuery, [loanCaseNo, scope?.mbno ?? null, scope?.loantype ?? null]);
+            const loanResult = await this.dataSource.query(loanQuery, [loanCaseNo, scope?.mbno ?? null, scope?.loantype || null]);
+            assertOneOpenLoanType(loanResult, loanCaseNo, scope?.mbno, scope?.loantype); // ES-945
 
             if (loanResult.length === 0) {
                 throw new NotFoundException(`Loan case ${loanCaseNo} not found in loan_master`);
@@ -695,13 +699,14 @@ export class LoanQueryService {
         let cursor = headCaseNo;
         for (let hops = 0; hops < 100; hops++) {
             const row = await this.dataSource.query(
-                `SELECT loancaseno FROM loan_master WHERE mbno = $1 AND consolidated_into_loancaseno::text = $2 AND loancaseno::text <> $2 LIMIT 1`,
+                `SELECT loancaseno FROM loan_master WHERE mbno = $1 AND consolidated_into_loancaseno::text = $2 AND loancaseno::text <> $2 ORDER BY payment_date, loancaseno`,
                 [mbno, cursor],
             );
-            const pred = row[0]?.loancaseno;
-            if (!pred || chainCaseNos.includes(String(pred))) break;
-            chainCaseNos.unshift(String(pred));
-            cursor = String(pred);
+            // ES-854: every absorbed predecessor is listed (two old cases folded into one new case used to collapse to one)
+            const preds = row.map((r: any) => String(r.loancaseno)).filter((c: string) => !chainCaseNos.includes(c));
+            if (preds.length === 0) break;
+            chainCaseNos.unshift(...preds);
+            cursor = preds[0];
         }
 
         const links = [];
@@ -717,7 +722,8 @@ export class LoanQueryService {
                 ? await this.dataSource.query(
                     `SELECT payment_date, payment_amount FROM loan_repayment_ledger
                      WHERE mbno = $1 AND loancaseno = $2
-                       AND narration = 'Legacy consolidation replay: closed, folded into successor case'
+                       AND (narration = 'Legacy consolidation replay: closed, folded into successor case'
+                            OR narration LIKE 'Consolidated into loan case%') -- ES-854: the closure row written by Pass
                      ORDER BY payment_date DESC LIMIT 1`,
                     [mbno, caseNo],
                 )
@@ -729,7 +735,7 @@ export class LoanQueryService {
                 loanAmt: parseFloat(lm.loan_amt) || 0,
                 currentBalance: parseFloat(lm.balance) || 0,
                 disbursementDate: lm.payment_date,
-                isActive: !isClosed,
+                isActive: !isClosed && (parseFloat(lm.balance) || 0) > 0, // ES-854: a fully repaid head is not active
                 closedIntoLoancaseno: lm.consolidated_into_loancaseno || null,
                 closedDate: closureRow[0]?.payment_date || null,
                 contributedAtClosure: closureRow[0] ? parseFloat(closureRow[0].payment_amount) || 0 : null,

@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
 import { systemDateText } from '../../shared/utils/posting-date';
+import { cashOpeningSql, DEBIT_TYPES_SQL, CREDIT_TYPES_SQL } from '../../report/services-v2/ledger-types';
 import { assertSaneClientDate } from '../../shared/utils/date-utils';
 import {
   DayEndProcess,
@@ -32,6 +33,7 @@ import {
 } from '../dto';
 import { BackupService } from './backup.service';
 import { takeHeadSnapshot, readHeadSnapshot } from './day-end-snapshot';
+import { captureLoanMonthEndAtDayEnd } from '../../loan/services-v2/loan-month-end.service';
 
 /** YYYY-MM-DD of the local calendar day (ES-1030). toISOString() gives the UTC day, which is the day before for IST midnight. */
 export function localDateText(d: Date): string {
@@ -40,6 +42,21 @@ export function localDateText(d: Date): string {
 
 /** ES-1014: an IN_PROGRESS day-end older than this is treated as dead. */
 export const DAY_END_STALE_MS = 30 * 60 * 1000;
+
+export interface CashFigures { opening: number; receipts: number; payments: number; closing: number }
+
+/** ES-963: the Day End tick is real only when the ledger Cash In Hand head and the cash book agree on all three figures. */
+export function reconcileCash(ledger: CashFigures, cashBook: CashFigures) {
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const difference = {
+    opening: r2(ledger.opening - cashBook.opening),
+    receipts: r2(ledger.receipts - cashBook.receipts),
+    payments: r2(ledger.payments - cashBook.payments),
+    closing: r2(ledger.closing - cashBook.closing),
+  };
+  const balanced = Math.abs(difference.opening) < 0.01 && Math.abs(difference.receipts) < 0.01 && Math.abs(difference.payments) < 0.01;
+  return { ledger, cashBook, difference, balanced };
+}
 
 @Injectable()
 export class DayEndService implements OnModuleInit {
@@ -290,8 +307,10 @@ export class DayEndService implements OnModuleInit {
       const totalCredit = await this.calculateTodayCredits(workingDate);
       const totalDebit = await this.calculateTodayDebits(workingDate);
       const closingBalance = openingBalance + totalCredit - totalDebit;
+      const reconciliation = await this.cashReconciliation(currentRow?.d ?? systemDateText());
 
       return {
+        reconciliation,
         // ES-625: read as text. toISOString() on a local-midnight Date printed the day BEFORE the open day.
         date: currentRow?.d ?? systemDateText(),
         openingBalance: Number(openingBalance.toFixed(2)),
@@ -352,6 +371,31 @@ export class DayEndService implements OnModuleInit {
     await this.dataSource.query(`DELETE FROM getworkingdate`);
     this.logger.log('getworkingdate reset (no completed day-end existed)');
     return { message: 'Working date cleared. Set a new one to continue.' };
+  }
+
+  /** ES-963: cash from the ledger Cash In Hand head (A1001) and from the cash book (cash only), for the open day. */
+  private async cashReconciliation(day: string) {
+    const num = (v: any) => Number(v || 0);
+    const ledgerOpen = await this.dataSource.query(cashOpeningSql('$1'), [day]);
+    const ledgerDay = await this.dataSource.query(
+      `SELECT COALESCE(SUM(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) AS receipts,
+              COALESCE(SUM(CASE WHEN trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) AS payments
+         FROM ledger WHERE code = 'A1001' AND trans_date::date = $1::date`, [day]);
+    const bookOpen = await this.dataSource.query(
+      `SELECT COALESCE(SUM(COALESCE(rcash,0)) - SUM(COALESCE(pcash,0)), 0)
+              + COALESCE((SELECT CAST(op_bal AS numeric) FROM headmaster WHERE code = 'A1001' LIMIT 1), 0) AS balance
+         FROM tblcashbook WHERE trans_date::date < $1::date`, [day]);
+    const bookDay = await this.dataSource.query(
+      `SELECT COALESCE(SUM(COALESCE(rcash,0)), 0) AS receipts, COALESCE(SUM(COALESCE(pcash,0)), 0) AS payments
+         FROM tblcashbook WHERE trans_date::date = $1::date`, [day]);
+    const fig = (opening: number, receipts: number, payments: number): CashFigures => ({
+      opening: Math.round(opening * 100) / 100, receipts: Math.round(receipts * 100) / 100,
+      payments: Math.round(payments * 100) / 100, closing: Math.round((opening + receipts - payments) * 100) / 100,
+    });
+    return reconcileCash(
+      fig(num(ledgerOpen[0]?.balance), num(ledgerDay[0]?.receipts), num(ledgerDay[0]?.payments)),
+      fig(num(bookOpen[0]?.balance), num(bookDay[0]?.receipts), num(bookDay[0]?.payments)),
+    );
   }
 
   private async calculateOpeningBalance(date: Date): Promise<number> {
@@ -554,6 +598,8 @@ export class DayEndService implements OnModuleInit {
       // ES-698: save every head's closing balance for this day (audit copy, as the legacy DAILY_GL_HISTORY) and check the
       // previous snapshot for drift. It must never stop Day-End, so it runs behind a savepoint and its failure is only reported.
       results.headSnapshot = await this.saveHeadSnapshot(queryRunner, process.processDate, processId);
+      // ES-943: on the last day of a month, save that month's loan balances for the Dashboard month-end widget (own savepoint, never stops Day-End)
+      results.loanMonthEnd = await this.saveLoanMonthEnd(queryRunner, process.processDate, processId);
 
       // Mark process as COMPLETED inside the same transaction
       process.status = DayEndStatus.COMPLETED;
@@ -635,6 +681,19 @@ export class DayEndService implements OnModuleInit {
       throw error;
     } finally {
       await queryRunner.release();
+    }
+  }
+
+  private async saveLoanMonthEnd(queryRunner: any, processDate: Date, processId: number): Promise<any> {
+    await queryRunner.query('SAVEPOINT loan_month_end');
+    try {
+      const result = await captureLoanMonthEndAtDayEnd((sql, params) => queryRunner.query(sql, params), new Date(processDate), processId);
+      await queryRunner.query('RELEASE SAVEPOINT loan_month_end');
+      return result;
+    } catch (error) {
+      await queryRunner.query('ROLLBACK TO SAVEPOINT loan_month_end');
+      this.logger.error('Day-End loan month-end snapshot failed (Day-End continues):', error);
+      return { skipped: true, message: String((error as any)?.message ?? error) };
     }
   }
 

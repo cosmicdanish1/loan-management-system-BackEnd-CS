@@ -7,7 +7,8 @@ import {
   MemberBalance,
   AccountBalance,
   AccountStatement,
-  AccountStatementTransaction
+  AccountStatementTransaction,
+  AccountStatementHead
 } from '../dto/balance.dto';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -156,10 +157,51 @@ export class BalanceService {
       [...params, from, toEnd],
     );
 
+    // ES-921: without an account the lines belong to different heads (share, CD, loans, cash legs). One running balance across
+    // them means nothing, so each head gets its own opening, running balance and totals.
+    let heads: AccountStatementHead[] | undefined;
+    const perRowBalance: number[] = [];
+    if (!account) {
+      const openings = await this.dataSource.query(
+        `SELECT code, COALESCE(SUM(CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END), 0) AS balance
+           FROM ledger WHERE ${where} AND trans_date < ${params.length + 1} GROUP BY code`,
+        [...params, from],
+      );
+      const names = await this.dataSource.query(`SELECT code, head_name FROM headmaster`).catch(() => []);
+      const nameOf = new Map<string, string>((names as any[]).map((n) => [String(n.code), String(n.head_name ?? '')]));
+      const byHead = new Map<string, AccountStatementHead>();
+      const ensure = (code: string): AccountStatementHead => {
+        let h = byHead.get(code);
+        if (!h) {
+          const op = round2(Number((openings as any[]).find((o) => String(o.code) === code)?.balance) || 0);
+          h = { headCode: code, headName: nameOf.get(code) || code, openingBalance: op, closingBalance: op, totalDebits: 0, totalCredits: 0, transactions: [] };
+          byHead.set(code, h);
+        }
+        return h;
+      };
+      for (const o of openings as any[]) ensure(String(o.code));
+      for (const r of rows as any[]) {
+        const h = ensure(String(r.code ?? ''));
+        const amount = Number(r.trans_amt) || 0;
+        const isCredit = r.trans_type === 'CR' || r.trans_type === 'R';
+        const debitAmount = isCredit ? 0 : amount;
+        const creditAmount = isCredit ? amount : 0;
+        h.closingBalance = round2(h.closingBalance + creditAmount - debitAmount);
+        h.totalDebits = round2(h.totalDebits + debitAmount);
+        h.totalCredits = round2(h.totalCredits + creditAmount);
+        perRowBalance.push(h.closingBalance);
+        h.transactions.push({
+          date: r.trans_date, transactionNumber: r.trans_no, description: r.narration || '', debitAmount, creditAmount,
+          balance: h.closingBalance, voucherNumber: r.receipt_vchr_no || undefined, headCode: r.code || undefined,
+        });
+      }
+      heads = [...byHead.values()].sort((a, b) => a.headCode.localeCompare(b.headCode));
+    }
+
     let running = openingBalance;
     let totalDebits = 0;
     let totalCredits = 0;
-    const transactions: AccountStatementTransaction[] = rows.map((r: any) => {
+    const transactions: AccountStatementTransaction[] = rows.map((r: any, idx: number) => {
       const amount = Number(r.trans_amt) || 0;
       const isCredit = r.trans_type === 'CR' || r.trans_type === 'R';
       const debitAmount = isCredit ? 0 : amount;
@@ -167,13 +209,14 @@ export class BalanceService {
       running = round2(running + creditAmount - debitAmount);
       totalDebits += debitAmount;
       totalCredits += creditAmount;
+      // in an all-accounts statement the balance of a line is its own head's running balance
       return {
         date: r.trans_date,
         transactionNumber: r.trans_no,
         description: r.narration || '',
         debitAmount,
         creditAmount,
-        balance: running,
+        balance: heads ? perRowBalance[idx] : running,
         voucherNumber: r.receipt_vchr_no || undefined,
         headCode: r.code || undefined,
       };
@@ -185,8 +228,9 @@ export class BalanceService {
         id: account?.id || 0,
         accountNumber: account?.accountNumber || 'ALL_ACCOUNTS',
         accountType: accountType || 'all',
-        openingBalance,
-        closingBalance: running,
+        // all-accounts: there is no single balance; the figures are per head in `heads`
+        openingBalance: account ? openingBalance : 0,
+        closingBalance: account ? running : 0,
       },
       period: { fromDate: from, toDate: to },
       transactions,
@@ -195,6 +239,7 @@ export class BalanceService {
         totalCredits: round2(totalCredits),
         transactionCount: transactions.length,
       },
+      ...(heads ? { heads } : {}),
     };
   }
 

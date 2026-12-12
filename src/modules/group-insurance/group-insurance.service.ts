@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { lockLedgerIds } from '../shared/utils/ledger-lock';
 import { DataSource } from 'typeorm';
+import { getWorkingDateText, systemDateText } from '../shared/utils/posting-date';
 import { generateVoucherNo } from '../shared/utils/voucher-utils';
 
 /**
@@ -53,7 +54,8 @@ export class GroupInsuranceService {
       `SELECT yearcode, to_char((start_date + interval '12 hours')::date, 'YYYY-MM-DD') AS fy_start,
               to_char((end_date + interval '12 hours')::date, 'YYYY-MM-DD') AS fy_end, closed_at
          FROM yearend ORDER BY yearcode DESC`);
-    const today = new Date().toISOString().slice(0, 10);
+    // ES-1007: the Day-End working date (PC clock only when Day-End is not set up)
+    const today = (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText();
     const current = years.find((y: any) => y.fy_start <= today && today <= y.fy_end) || years[0] || null;
     const runs = await this.runs();
     return {

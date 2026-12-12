@@ -10,6 +10,7 @@ import { FixedDeposit } from '../../deposit/entities/fixed-deposit.entity';
 import { Transaction } from '../../transaction/entities/transaction.entity';
 import { DataConsistencyService, DataConsistencyReport } from './data-consistency.service';
 import * as os from 'os';
+import { getWorkingDateText } from '../../shared/utils/posting-date';
 import * as v8 from 'v8';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -26,7 +27,7 @@ export interface SystemHealthMetrics {
 
 export interface DatabaseHealthMetrics {
   connectionStatus: 'HEALTHY' | 'WARNING' | 'CRITICAL';
-  connectionCount: number;
+  connectionCount: number | null;
   queryPerformance: {
     averageResponseTime: number;
     slowQueries: number;
@@ -37,10 +38,10 @@ export interface DatabaseHealthMetrics {
     issuesCount: number;
   };
   storage: {
-    totalSize: number;
-    usedSize: number;
-    freeSpace: number;
-    growthRate: number;
+    totalSize: number | null;
+    usedSize: number | null;
+    freeSpace: number | null;
+    growthRate: number | null; // null = not measured
   };
 }
 
@@ -52,15 +53,15 @@ export interface ApplicationHealthMetrics {
     percentage: number;
   };
   cpuUsage: number;
-  activeUsers: number;
+  activeUsers: number | null; // null = not measured
   errorRate: number;
   responseTime: number;
-  cacheHitRate: number;
+  cacheHitRate: number | null; // null = not measured
 }
 
 export interface SystemResourceMetrics {
   cpu: {
-    usage: number;
+    usage: number | null;
     loadAverage: number[];
     cores: number;
   };
@@ -71,15 +72,15 @@ export interface SystemResourceMetrics {
     percentage: number;
   };
   disk: {
-    total: number;
-    used: number;
-    free: number;
-    percentage: number;
+    total: number | null;
+    used: number | null;
+    free: number | null;
+    percentage: number | null;
   };
   network: {
-    bytesReceived: number;
-    bytesSent: number;
-    connectionsActive: number;
+    bytesReceived: number | null; // null = not measured
+    bytesSent: number | null;
+    connectionsActive: number | null;
   };
 }
 
@@ -312,7 +313,16 @@ export class SystemHealthMonitoringService {
       const responseTime = Date.now() - startTime;
 
       // Get connection pool info
-      const connectionCount = this.dataSource.isInitialized ? 1 : 0;
+      // ES-991: real figures from Postgres; null when the database does not answer
+      const stats = await this.dataSource.query(
+        `SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()) AS conns,
+                pg_database_size(current_database()) AS size,
+                (SELECT CASE WHEN blks_hit + blks_read > 0 THEN blks_hit * 100.0 / (blks_hit + blks_read) END FROM pg_stat_database WHERE datname = current_database()) AS cache_hit`,
+      ).catch(() => []);
+      const connectionCount = stats[0] ? Number(stats[0].conns) : null;
+      const dbSize = stats[0] ? Number(stats[0].size) : null;
+      this.lastCacheHitRate = stats[0]?.cache_hit != null ? Number(stats[0].cache_hit) : null;
+      const diskNow = this.readDisk();
 
       // Run quick data integrity check
       const integrityCheck = options.consistency ?? await this.getConsistencyReport(options.forceFresh);
@@ -342,17 +352,17 @@ export class SystemHealthMonitoringService {
           issuesCount: integrityCheck.failedChecks + integrityCheck.warningChecks,
         },
         storage: {
-          totalSize: 0, // Would need specific database queries
-          usedSize: 0,
-          freeSpace: 0,
-          growthRate: 0,
+          totalSize: diskNow.total,
+          usedSize: dbSize,
+          freeSpace: diskNow.free,
+          growthRate: null,
         },
       };
     } catch (error) {
       this.logger.error('Database health check failed', error.stack);
       return {
         connectionStatus: 'CRITICAL',
-        connectionCount: 0,
+        connectionCount: null,
         queryPerformance: {
           averageResponseTime: 0,
           slowQueries: 0,
@@ -363,10 +373,10 @@ export class SystemHealthMonitoringService {
           issuesCount: 1,
         },
         storage: {
-          totalSize: 0,
-          usedSize: 0,
-          freeSpace: 0,
-          growthRate: 0,
+          totalSize: null,
+          usedSize: null,
+          freeSpace: null,
+          growthRate: null,
         },
       };
     }
@@ -397,11 +407,41 @@ export class SystemHealthMonitoringService {
         percentage: (memUsage.heapUsed / (v8.getHeapStatistics().heap_size_limit || memUsage.heapTotal)) * 100,
       },
       cpuUsage: process.cpuUsage().user / 1000000, // Convert to seconds
-      activeUsers: 0, // Would need session tracking
+      activeUsers: null, // not measured: there is no session tracking
       errorRate,
       responseTime: avgResponseTime,
-      cacheHitRate: 0, // Would need cache metrics
+      cacheHitRate: this.lastCacheHitRate, // Postgres buffer-cache hit rate from the last database check; null until measured
     };
+  }
+
+  private lastCacheHitRate: number | null = null;
+  private lastCpuSample: { idle: number; total: number } | null = null;
+
+  /** ES-991: whole-machine CPU use between two health checks (null on the first one, nothing to compare with yet). */
+  private readCpuUsage(): number | null {
+    let idle = 0, total = 0;
+    for (const c of os.cpus()) {
+      const t = c.times;
+      idle += t.idle;
+      total += t.user + t.nice + t.sys + t.idle + t.irq;
+    }
+    const prev = this.lastCpuSample;
+    this.lastCpuSample = { idle, total };
+    if (!prev || total <= prev.total) return null;
+    return Math.round((1 - (idle - prev.idle) / (total - prev.total)) * 1000) / 10;
+  }
+
+  /** ES-991: disk the application runs on (null when the platform cannot say). */
+  private readDisk(): { total: number | null; used: number | null; free: number | null; percentage: number | null } {
+    try {
+      const s: any = (fs as any).statfsSync(process.cwd());
+      const total = Number(s.blocks) * Number(s.bsize);
+      const free = Number(s.bavail) * Number(s.bsize);
+      if (!Number.isFinite(total) || total <= 0) throw new Error('no size');
+      return { total, used: total - free, free, percentage: ((total - free) / total) * 100 };
+    } catch {
+      return { total: null, used: null, free: null, percentage: null };
+    }
   }
 
   private getSystemResourceMetrics(): SystemResourceMetrics {
@@ -411,7 +451,7 @@ export class SystemHealthMonitoringService {
 
     return {
       cpu: {
-        usage: 0, // Would need more sophisticated CPU monitoring
+        usage: this.readCpuUsage(),
         loadAverage: os.loadavg(),
         cores: os.cpus().length,
       },
@@ -421,22 +461,20 @@ export class SystemHealthMonitoringService {
         free: freeMem,
         percentage: (usedMem / totalMem) * 100,
       },
-      disk: {
-        total: 0, // Would need disk space monitoring
-        used: 0,
-        free: 0,
-        percentage: 0,
-      },
+      disk: this.readDisk(),
       network: {
-        bytesReceived: 0, // Would need network monitoring
-        bytesSent: 0,
-        connectionsActive: 0,
+        bytesReceived: null, // not measured
+        bytesSent: null,
+        connectionsActive: null,
       },
     };
   }
 
   private async getBusinessHealthMetrics(): Promise<BusinessHealthMetrics> {
     try {
+      // ES-991: "today" is the Day-End working date (the server clock when Day-End was never set up)
+      const workingDay = await getWorkingDateText(this.dataSource);
+      const asOn = workingDay || null;
       // The society's real data is in member_master / loan_master / fdmaster / ledger / demand_master. The ORM tables
       // this used to count (members, loan_accounts, transactions) are empty or demo tables (ES-427).
       const rows = await this.dataSource.query(`
@@ -446,11 +484,11 @@ export class SystemHealthMonitoringService {
           (SELECT COALESCE(SUM(CAST(balance AS numeric)), 0) FROM loan_master WHERE COALESCE(CAST(balance AS numeric), 0) > 0) AS total_loan_amount,
           (SELECT count(*) FROM fdmaster WHERE COALESCE(status, '') <> 'C') AS active_deposits,
           (SELECT COALESCE(SUM(fdamount), 0) FROM fdmaster WHERE COALESCE(status, '') <> 'C') AS total_deposit_amount,
-          (SELECT count(DISTINCT NULLIF(receipt_vchr_no, '')) FROM ledger WHERE trans_date >= CURRENT_DATE AND trans_date < CURRENT_DATE + 1) AS daily_transactions,
+          (SELECT count(DISTINCT NULLIF(receipt_vchr_no, '')) FROM ledger WHERE trans_date::date = COALESCE($1::date, CURRENT_DATE)) AS daily_transactions,
           (SELECT count(DISTINCT mbno) FROM demand_master
              WHERE COALESCE(balance_for_month, 0) > 0
-               AND (demand_for_year * 12 + demand_for_month) < (EXTRACT(YEAR FROM CURRENT_DATE) * 12 + EXTRACT(MONTH FROM CURRENT_DATE))) AS defaulter_count
-      `);
+               AND (demand_for_year * 12 + demand_for_month) < (EXTRACT(YEAR FROM COALESCE($1::date, CURRENT_DATE)) * 12 + EXTRACT(MONTH FROM COALESCE($1::date, CURRENT_DATE)))) AS defaulter_count
+      `, [asOn]);
       const r = rows?.[0] ?? {};
       const n = (v: any) => Number(v) || 0;
       const totalMembers = n(r.total_members);

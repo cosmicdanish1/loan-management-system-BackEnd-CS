@@ -1,3 +1,4 @@
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsDateString,
@@ -25,6 +26,7 @@ export class InitiateDayEndDto {
     example: false,
     default: false,
   })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
   @IsBoolean()
   @IsOptional()
   forceReprocess?: boolean = false;
@@ -42,21 +44,26 @@ export class InitiateDayEndDto {
 }
 
 export class DayEndProcessResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   id: number;
 
+  @Type(() => Date)
   @ApiProperty()
   processDate: Date;
 
   @ApiProperty({ enum: DayEndStatus })
   status: DayEndStatus;
 
+  @Type(() => Date)
   @ApiProperty()
   startedAt: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   completedAt?: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   failedAt?: Date;
 
@@ -69,35 +76,44 @@ export class DayEndProcessResponseDto {
   @ApiProperty()
   processSteps?: DayEndProcessStep[];
 
+  @Type(() => Number)
   @ApiProperty()
   initiatedBy?: number;
 
+  @Type(() => Number)
   @ApiProperty()
   duration?: number;
 
+  @Type(() => Date)
   @ApiProperty()
   createdAt: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   updatedAt: Date;
 }
 
 export class DayEndSummaryDto {
+  @Type(() => Date)
   @ApiProperty()
   processDate: Date;
 
+  @Type(() => Number)
   @ApiProperty()
   totalSteps: number;
 
+  @Type(() => Number)
   @ApiProperty()
   completedSteps: number;
 
+  @Type(() => Number)
   @ApiProperty()
   failedSteps: number;
 
   @ApiProperty()
   overallStatus: DayEndStatus;
 
+  @Type(() => Number)
   @ApiProperty()
   duration?: number;
 
@@ -125,6 +141,7 @@ export class DayEndSummaryDto {
 }
 
 export class InterestCalculationResultDto {
+  @Type(() => Number)
   @ApiProperty()
   accountId: number;
 
@@ -134,15 +151,19 @@ export class InterestCalculationResultDto {
   @ApiProperty()
   memberName: string;
 
+  @Type(() => Number)
   @ApiProperty()
   principalAmount: number;
 
+  @Type(() => Number)
   @ApiProperty()
   interestRate: number;
 
+  @Type(() => Number)
   @ApiProperty()
   interestAmount: number;
 
+  @Type(() => Date)
   @ApiProperty()
   calculationDate: Date;
 

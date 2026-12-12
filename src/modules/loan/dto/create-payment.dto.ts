@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsNotEmpty,
@@ -14,6 +15,7 @@ export class CreateLoanPaymentDto {
     description: 'Loan account ID',
     example: 1,
   })
+  @Type(() => Number)
   @IsNumber()
   @IsNotEmpty()
   loanAccountId: number;
@@ -23,6 +25,7 @@ export class CreateLoanPaymentDto {
     example: 5000,
     minimum: 1,
   })
+  @Type(() => Number)
   @IsNumber()
   @IsPositive()
   amount: number;
@@ -32,6 +35,7 @@ export class CreateLoanPaymentDto {
     example: 4000,
     required: false,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   @IsPositive()
@@ -42,6 +46,7 @@ export class CreateLoanPaymentDto {
     example: 1000,
     required: false,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   @IsPositive()
@@ -52,6 +57,7 @@ export class CreateLoanPaymentDto {
     example: 0,
     required: false,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)

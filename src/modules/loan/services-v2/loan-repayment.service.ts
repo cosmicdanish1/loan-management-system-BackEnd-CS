@@ -2,6 +2,7 @@ import { assertNoPendingVoucher, lockLoanForPendingVoucher } from './loan-pendin
 import { penalPrefixForLoanType } from './loan-rate-defaults.util';
 import { computeApClosureInterest } from './loan-closure.util';
 import { Injectable, BadRequestException } from '@nestjs/common';
+import { assertOneOpenLoanType } from './loan-case-pick';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { DataSource, QueryRunner } from 'typeorm';
 import { LoanEligibilityService } from './loan-eligibility.service';
@@ -291,7 +292,7 @@ export class LoanRepaymentService {
      */
     private penalOverrideColumnReady = false;
 
-    private async getLoanPenalOverride(runner: DataSource | QueryRunner, loancaseno?: string, loantype?: string): Promise<number | null> {
+    private async getLoanPenalOverride(runner: DataSource | QueryRunner, loancaseno?: string, loantype?: string, mbno?: string | number): Promise<number | null> {
         if (!loancaseno) return null;
         try {
             // Checked first (not caught afterwards): a failed query would abort an open transaction.
@@ -302,7 +303,7 @@ export class LoanRepaymentService {
                 this.penalOverrideColumnReady = true;
             }
             // ES-1001: the loan type narrows the lookup (case numbers are shared by several members' loans)
-            const rows = await runner.query(`SELECT penal_override FROM loan_master WHERE loancaseno::text = $1 AND ($2::text = '' OR loantype = $2) LIMIT 1`, [String(loancaseno), String(loantype ?? '')]);
+            const rows = await runner.query(`SELECT penal_override FROM loan_master WHERE loancaseno::text = $1 AND ($2::text = '' OR loantype = $2) AND ($3::text = '' OR mbno::text = $3) LIMIT 1`, [String(loancaseno), String(loantype ?? ''), String(mbno ?? '')]); // ES-935: member narrows it too
             const v = rows[0]?.penal_override;
             if (v === null || v === undefined) return null;
             const n = Number(v);
@@ -312,8 +313,8 @@ export class LoanRepaymentService {
         }
     }
 
-    private async getLoanPenaltyPolicy(runner: DataSource | QueryRunner, loantype?: string, loancaseno?: string): Promise<LoanPenaltyPolicy> {
-        const penalOverride = await this.getLoanPenalOverride(runner, loancaseno, loantype);
+    private async getLoanPenaltyPolicy(runner: DataSource | QueryRunner, loantype?: string, loancaseno?: string, mbno?: string | number): Promise<LoanPenaltyPolicy> {
+        const penalOverride = await this.getLoanPenalOverride(runner, loancaseno, loantype, mbno);
         const configRows = await runner.query(
             `SELECT key, value FROM system_configs
              WHERE key = ANY($1) AND "isActive" = true`,
@@ -558,11 +559,13 @@ export class LoanRepaymentService {
      */
     async recordPayrollLagRefundForLoan(
         loancaseno: string, mbno: string,
-        input: { principal?: number; interest?: number; amount?: number; refundedOn?: string; voucherNo?: string; narration?: string; recordedBy?: string },
+        input: { principal?: number; interest?: number; amount?: number; refundedOn?: string; voucherNo?: string; narration?: string; recordedBy?: string; loantype?: string },
     ): Promise<{ recordedPrincipal: number; recordedInterest: number; principalStillOwedBack: number; interestStillOwedBack: number }> {
         const loanRows = await this.dataSource.query(
-            `SELECT mbno, loantype, loan_amt, payment_date FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2`, [loancaseno, mbno],
+            `SELECT mbno, loantype, loan_amt, balance, payment_date FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 AND ($3::text IS NULL OR loantype = $3::text)
+              ORDER BY (balance > 0) DESC, balance DESC, loantype`, [loancaseno, mbno, input.loantype || null],
         );
+        assertOneOpenLoanType(loanRows, loancaseno, mbno, input.loantype); // ES-945
         if (!loanRows.length) throw new BadRequestException(`Loan case ${loancaseno} not found for member ${mbno}`);
         const loan = loanRows[0];
         // "amount" is the old principal-only field, kept so existing callers still work
@@ -694,7 +697,7 @@ export class LoanRepaymentService {
         const loanAmt = scheduleVersion ? parseFloat(String(scheduleVersion.opening_principal)) : (parseFloat(loan.loan_amt) || 0);
         const noOfInstal = scheduleVersion ? parseInt(String(scheduleVersion.installment_count), 10) : (parseInt(loan.no_of_instal, 10) || 0);
         const instalAmt = scheduleVersion ? parseFloat(String(scheduleVersion.monthly_installment)) : (parseFloat(loan.instal_amt) || 0);
-        const penaltyPolicy = await this.getLoanPenaltyPolicy(queryRunner, loan.loantype, loancaseno);
+        const penaltyPolicy = await this.getLoanPenaltyPolicy(queryRunner, loan.loantype, loancaseno, loan.mbno);
         const penalRateAnnual = penaltyPolicy.annualRate;
         const graceDayOfMonth = await this.getEffectiveGraceDay(queryRunner, loan);
         const sameMonthPenalPct = parseFloat(loan.smpenalpct) || 0;
@@ -2010,6 +2013,8 @@ export class LoanRepaymentService {
         adjustPayrollLag: boolean = false,
         /** ES-556: close on NEXT month's outstanding: the upcoming EMI (cut next month) is treated as already paid. */
         nextMonth: boolean = false,
+        /** ES-945: picks the loan when the member holds two open loan types under this case number. */
+        loantype?: string,
     ): Promise<any> {
         // loancaseno is NOT unique across members in this schema (legacy case
         // numbers collide between unrelated members' loans) — without mbno
@@ -2020,11 +2025,12 @@ export class LoanRepaymentService {
         const loanRows = await this.dataSource.query(
             mbno
                 ? `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
-                   FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 ORDER BY (balance > 0) DESC, balance DESC`
+                   FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 AND ($3::text IS NULL OR loantype = $3::text) ORDER BY (balance > 0) DESC, balance DESC, loantype`
                 : `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
                    FROM loan_master WHERE loancaseno::text = $1`,
-            mbno ? [loancaseno, mbno] : [loancaseno]
+            mbno ? [loancaseno, mbno, loantype || null] : [loancaseno]
         );
+        assertOneOpenLoanType(loanRows, loancaseno, mbno, loantype); // ES-945
         if (loanRows.length === 0) {
             throw new BadRequestException(`Loan case ${loancaseno} not found in loan_master${mbno ? ` for member ${mbno}` : ''}`);
         }
@@ -2362,6 +2368,8 @@ export class LoanRepaymentService {
          * rows it wrote and ROLLS EVERYTHING BACK. Nothing is posted; the returned plan is what Pass replays later.
          */
         holdPlan: boolean = false,
+        /** ES-945: picks the loan when the member holds two open loan types under this case number. */
+        loantype?: string,
     ): Promise<{
         success: boolean;
         message: string;
@@ -2384,11 +2392,12 @@ export class LoanRepaymentService {
             const loanRows = await queryRunner.query(
                 mbno
                     ? `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
-                       FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 ORDER BY (balance > 0) DESC, balance DESC FOR UPDATE`
+                       FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 AND ($3::text IS NULL OR loantype = $3::text) ORDER BY (balance > 0) DESC, balance DESC, loantype FOR UPDATE`
                     : `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
                        FROM loan_master WHERE loancaseno::text = $1 FOR UPDATE`,
-                mbno ? [loancaseno, mbno] : [loancaseno]
+                mbno ? [loancaseno, mbno, loantype || null] : [loancaseno]
             );
+            assertOneOpenLoanType(loanRows, loancaseno, mbno, loantype); // ES-945
             if (loanRows.length === 0) {
                 throw new BadRequestException(`Loan case ${loancaseno} not found in loan_master${mbno ? ` for member ${mbno}` : ''}`);
             }
@@ -2875,11 +2884,14 @@ export class LoanRepaymentService {
      * against (and what it'll cost, including penal) before they submit,
      * instead of a free-text month/year picker the backend no longer honors.
      */
-    async getDueStatus(loancaseno: string, asOfDate?: Date): Promise<any> {
+    // ES-935: `who` (member + loan type) picks one loan when several members share the case number. Without it the old
+    // behaviour stays: a case number used by more than one member is refused.
+    async getDueStatus(loancaseno: string, asOfDate?: Date, who?: { mbno?: string | number; loantype?: string }): Promise<any> {
         const loanRows = await this.dataSource.query(
             `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
-             FROM loan_master WHERE loancaseno::text = $1`,
-            [loancaseno]
+             FROM loan_master WHERE loancaseno::text = $1
+               AND ($2::text = '' OR mbno::text = $2) AND ($3::text = '' OR loantype = $3)`,
+            [loancaseno, String(who?.mbno ?? ''), String(who?.loantype ?? '')]
         );
         if (loanRows.length === 0) {
             throw new BadRequestException(`Loan case ${loancaseno} not found in loan_master`);
@@ -3012,7 +3024,7 @@ export class LoanRepaymentService {
     }
 
     /** `mbno` picks the right member when the same case number exists for more than one member. */
-    async getLoanRepaymentSummary(loancaseno: string, mbno?: string): Promise<any> {
+    async getLoanRepaymentSummary(loancaseno: string, mbno?: string, loantype?: string): Promise<any> {
         const rows = await this.dataSource.query(
             `SELECT
                 lm.loancaseno, lm.loantype, lm.mbno,
@@ -3051,10 +3063,13 @@ export class LoanRepaymentService {
                ON lrl.loancaseno = lm.loancaseno::text AND lrl.mbno = lm.mbno AND lrl.loantype = lm.loantype
              WHERE lm.loancaseno::text = $1
                AND ($2::text IS NULL OR lm.mbno::text = $2::text)
+               AND ($3::text IS NULL OR lm.loantype = $3::text)
              GROUP BY lm.loancaseno, lm.loantype, lm.mbno, lm.loan_amt, lm.balance, lm.no_of_instal, lm.instal_amt,
-                      schedule.effective_date, schedule.opening_principal`,
-            [loancaseno, mbno ?? null]
+                      schedule.effective_date, schedule.opening_principal
+             ORDER BY (lm.balance > 0) DESC, lm.balance DESC, lm.loantype`,
+            [loancaseno, mbno ?? null, loantype || null]
         );
+        assertOneOpenLoanType(rows.map((r: any) => ({ ...r, balance: r.current_balance })), loancaseno, mbno, loantype); // ES-945
         // ES-906: without the member number a shared case number is refused instead of answering for an arbitrary member
         if (!mbno && new Set(rows.map((r: any) => String(r.mbno ?? ''))).size > 1) {
             throw new BadRequestException(`Loan case number ${loancaseno} is used by several members. Give the member number.`);

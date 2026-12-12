@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsString, IsNumber, IsOptional, MaxLength, IsNotEmpty, Min, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -16,6 +17,7 @@ export class CreateDesignationDto {
     @Matches(/^[^<>]*$/, { message: 'must not contain < or >' })
     name: string;
 
+    @Type(() => Number)
     @ApiPropertyOptional({ description: 'Hierarchy level of the designation' })
     @IsOptional()
     @IsNumber()
@@ -32,6 +34,7 @@ export class UpdateDesignationDto {
     @Matches(/^[^<>]*$/, { message: 'must not contain < or >' })
     name?: string;
 
+    @Type(() => Number)
     @ApiPropertyOptional({ description: 'Hierarchy level of the designation' })
     @IsOptional()
     @IsNumber()

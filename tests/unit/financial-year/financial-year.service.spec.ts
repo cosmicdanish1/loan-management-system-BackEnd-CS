@@ -93,7 +93,7 @@ describe('financial-year/initiateTransfer (closing balances)', () => {
     expect(ins).toEqual([['A1', 120], ['L1', 80], ['I1', 70], ['E1', 40]]);
   });
   it('archives loans, CD, MD, SHR and SB balances and commits once', async () => {
-    const t = mk({ q: (sql) => (/FROM headmaster hm/.test(sql) ? heads : /FROM loan_master/.test(sql) ? [{ acc_type: 'RLN', mbno: '1', balance: '500' }] : /FROM fundsmaster/.test(sql) ? [{ mbno: '1', cd_bal: '10', md_bal: '0', shr_bal: '5' }] : /FROM sbmaster/.test(sql) ? [{ mbno: '1', sb_bal: '7' }] : /MAX\(trfid\)/.test(sql) ? [{ max: '0' }] : []) });
+    const t = mk({ q: (sql) => (/FROM headmaster hm/.test(sql) ? heads : /FROM loan_master/.test(sql) ? [{ acc_type: 'RLN', mbno: '1', balance: '500' }] : /FROM ledger l\s+WHERE l.code IN/.test(sql) ? [{ mbno: '1', cd_bal: '10', md_bal: '0', md1_bal: '0', shr_bal: '5' }] : /FROM sbmaster/.test(sql) ? [{ mbno: '1', sb_bal: '7' }] : /MAX\(trfid\)/.test(sql) ? [{ max: '0' }] : []) });
     const r = await t.svc.initiateTransfer(5, 'u');
     const types = t.calls.filter((c) => /INSERT INTO yearend_member/.test(c[0])).map((c) => c[0].match(/'(CD|MD|SHR|SB)'/)?.[1] ?? c[1][1]);
     expect(types).toEqual(['RLN', 'CD', 'SHR', 'SB']); expect(r.message).toContain('4 member balances'); expect(t.qr.commitTransaction).toHaveBeenCalledTimes(1);
@@ -117,7 +117,7 @@ describe('financial-year/initiateTransfer (closing balances)', () => {
 });
 
 describe('financial-year/performBalanceTransfer', () => {
-  const heads = (sql: string, p?: any[]) => (/SELECT code, head_name/.test(sql) ? [{ code: p![0], head_name: 'H' }] : /is_root/.test(sql) ? [{ is_root: false, has_children: false }] : /MAX\(trans_no/.test(sql) ? [{ next: '10' }] : /MAX\(ledgerid/.test(sql) ? [{ next: '20' }] : []);
+  const heads = (sql: string, p?: any[]) => (/SELECT code, head_name/.test(sql) ? [{ code: p![0], head_name: 'H' }] : /is_root/.test(sql) ? [{ is_root: false, has_children: false }] : /MAX\(trans_no/.test(sql) ? [{ next: '10' }] : /MAX\(ledgerid/.test(sql) ? [{ next: '20' }] : /MAX\(id\)/.test(sql) ? [{ n: '3' }] : []);
   const t0 = (o: any = {}) => ({ fromAccount: 'A1', toAccount: 'A2', amount: 100, ...o });
   it.each([[0], [-5], ['abc'], [NaN], [Infinity], [undefined]])('rejects amount %p', async (amount) => {
     await expect(mk({ q: heads }).svc.performBalanceTransfer(t0({ amount }), 'u')).rejects.toThrow(/amount must be a number greater than zero/);
@@ -143,7 +143,7 @@ describe('financial-year/performBalanceTransfer', () => {
     expect(r.success).toBe(true); expect(ins).toHaveLength(2);
     expect(ins[0][0]).toContain("'DR'"); expect(ins[1][0]).toContain("'CR'");
     expect(ins[0][1][4]).toBe(100.46); expect(ins[1][1][4]).toBe(100.46);
-    expect(ins[0][1][3]).toBe('A1'); expect(ins[1][1][3]).toBe('A2'); expect(ins[1][1][1]).toBe(ins[0][1][1] + 1);
+    expect(ins[0][1][3]).toBe('A1'); expect(ins[1][1][3]).toBe('A2'); expect(ins[1][1][1]).toBe(ins[0][1][1]); // ES-998: both legs share one trans_no
     expect(t.qr.commitTransaction).toHaveBeenCalled();
   });
   it('takes an advisory lock before reading the maximum numbers', async () => {

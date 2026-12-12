@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -21,6 +22,7 @@ export class CreateReceiptVoucherDto {
     description: 'Member ID for the receipt',
     example: 1,
   })
+  @Type(() => Number)
   @IsNumber()
   memberId: number;
 
@@ -28,6 +30,7 @@ export class CreateReceiptVoucherDto {
     description: 'Receipt amount',
     example: 5000.00,
   })
+  @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
   amount: number;
@@ -106,6 +109,7 @@ export class CreateReceiptVoucherDto {
     description: 'Reference ID for linking to other entities',
     example: 123,
   })
+  @Type(() => Number)
   @IsOptional()
   @IsNumber()
   referenceId?: number;

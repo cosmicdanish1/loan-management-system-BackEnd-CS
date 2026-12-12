@@ -1,7 +1,9 @@
+import { Type } from 'class-transformer';
 import { IsString, IsNumber, IsOptional, MaxLength, IsNotEmpty, Min, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateCastCategoryDto {
+    @Type(() => Number)
     @ApiProperty({ description: 'Unique category ID' })
     @IsNumber()
     @Min(0)

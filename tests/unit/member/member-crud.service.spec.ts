@@ -11,7 +11,7 @@ function mk(cfg: Record<string, number> = { RULE_MEMBER_MIN_AGE: 18, RULE_MEMBER
     createQueryBuilder: jest.fn(),
   };
   const qr: any = { connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(), query: jest.fn().mockResolvedValue([]) };
-  const ds: any = { query: jest.fn().mockResolvedValue([]), createQueryRunner: jest.fn(() => qr) };
+  const ds: any = { query: jest.fn(async (sql: string) => (/SELECT 1 FROM division_master WHERE officeno::text = \$1 LIMIT 1/.test(sql) ? [{ x: 1 }] : [])), createQueryRunner: jest.fn(() => qr) };
   const seq: any = { generateNextMemberNumber: jest.fn().mockResolvedValue('900000001'), peekNextMemberNumber: jest.fn().mockResolvedValue('900000001') };
   const sys: any = { getConfigValue: jest.fn(async (k: string) => cfg[k]) };
   const svc = new MemberCrudService(repo, repo, ds, seq, sys, { setMonthlyAmount: jest.fn() } as any);
@@ -157,13 +157,13 @@ describe('member/MemberCrudService.saveMemberMaster (legacy member_master form)'
     expect(err.getResponse().message).toEqual(expect.arrayContaining(['Age must be a number.', 'Gross salary cannot be less than 0.', 'Date of birth must be a valid date.']));
   });
   it('update path: 404 when no row was updated', async () => {
-    const { svc, ds } = mk(); ds.query.mockResolvedValue([]);
+    const { svc, qr } = mk(); qr.query.mockResolvedValue([]); // ES-1020: the update runs in its own transaction
     await expect(svc.saveMemberMaster(data({ mbno: '900000005' }))).rejects.toThrow(NotFoundException);
   });
   it('update path returns the updated row and copies date_of_retirement into dor', async () => {
-    const { svc, ds } = mk(); ds.query.mockResolvedValue([[{ mbno: '1' }, 1]]);
+    const { svc, qr } = mk(); qr.query.mockResolvedValue([[{ mbno: '1' }, 1]]);
     await svc.saveMemberMaster(data({ mbno: '900000005', date_of_retirement: '2040-01-01' }));
-    expect(ds.query.mock.calls.find((c: any[]) => /UPDATE member_master/.test(c[0]))[1][13]).toBe('2040-01-01');
+    expect(qr.query.mock.calls.find((c: any[]) => /UPDATE member_master/.test(c[0]))[1][13]).toBe('2040-01-01');
   });
   it('insert path allocates a member number and commits', async () => {
     const { svc, qr, seq } = mk(); qr.query.mockResolvedValue([{ mbno: '900000001' }]);

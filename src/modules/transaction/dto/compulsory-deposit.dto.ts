@@ -2,17 +2,20 @@ import { IsString, IsNumber, IsArray, ValidateNested, IsOptional , Min, Max, Arr
 import { Type } from 'class-transformer';
 
 export class CDDistributionItemDto {
+    @Type(() => Number)
     @IsNumber()
     memberNo: number;
 
     @IsString()
     memberName: string;
 
+    @Type(() => Number)
     @IsNumber({ maxDecimalPlaces: 2 })
     @Min(-99999999999.99)
     @Max(99999999999.99)
     currentBalance: number;
 
+    @Type(() => Number)
     @IsNumber({ maxDecimalPlaces: 2 })
     @Min(0)
     @Max(99999999999.99)
@@ -23,6 +26,7 @@ export class PostCDTransactionDto {
     @IsString()
     incomeHeadCode: string;
 
+    @Type(() => Number)
     @IsNumber({ maxDecimalPlaces: 2 })
     @Min(0)
     @Max(99999999999.99)
@@ -40,7 +44,9 @@ export class PostCDTransactionDto {
 }
 
 export class CDMemberSummaryDto {
+    @Type(() => Number)
     memberNo: number;
     memberName: string;
+    @Type(() => Number)
     currentBalance: number;
 }

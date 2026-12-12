@@ -5,12 +5,13 @@ export class CreateDashboardNotices1754236800000 implements MigrationInterface {
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`
-            CREATE TYPE "public"."dashboard_notices_type_enum"
-            AS ENUM('info', 'warning', 'success')
+            DO $ BEGIN
+                CREATE TYPE "public"."dashboard_notices_type_enum" AS ENUM('info', 'warning', 'success');
+            EXCEPTION WHEN duplicate_object THEN NULL; END $
         `);
 
         await queryRunner.query(`
-            CREATE TABLE "dashboard_notices" (
+            CREATE TABLE IF NOT EXISTS "dashboard_notices" (
                 "id"         SERIAL                                          NOT NULL,
                 "title"      character varying(200)                         NOT NULL,
                 "message"    text                                           NOT NULL,
@@ -24,7 +25,7 @@ export class CreateDashboardNotices1754236800000 implements MigrationInterface {
         `);
 
         await queryRunner.query(`
-            CREATE INDEX "IDX_dashboard_notices_sort_order" ON "dashboard_notices" ("sort_order")
+            CREATE INDEX IF NOT EXISTS "IDX_dashboard_notices_sort_order" ON "dashboard_notices" ("sort_order")
         `);
     }
 

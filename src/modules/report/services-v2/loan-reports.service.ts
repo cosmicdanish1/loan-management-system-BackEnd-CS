@@ -145,7 +145,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
               (SELECT MAX(r.payment_date) FROM loan_repayment_ledger r
                 WHERE r.mbno = loan.mbno AND r.loancaseno::text = loan.loancaseno::text) AS last_payment_date, -- ES-978: last repayment, not the disbursement date
               loan.gracedays AS grace_days,
-              (SELECT COUNT(*) FROM loan_master x WHERE x.loancaseno = loan.loancaseno) AS case_loans
+              (SELECT COUNT(*) FROM loan_master x WHERE x.loancaseno = loan.loancaseno) AS case_loans,
+              (SELECT working_date::date::text FROM getworkingdate WHERE dayend_flag = 'N' ORDER BY working_date ASC LIMIT 1) AS working_day -- ES-1007
          FROM loan_master loan
          LEFT JOIN member_master member ON member.mbno = loan.mbno
          LEFT JOIN division_master d ON member.officeno = d.officeno AND member.wingno = d.wingno
@@ -153,7 +154,9 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       params,
     );
 
-    const asOf = new Date();
+    // ES-1007: "today" is the Day-End working date, not the PC clock (the PC clock is only the fallback before Day-End is set up)
+    const workingDay: string | null = candidates[0]?.working_day ?? null;
+    const asOf = workingDay ? new Date(`${workingDay}T00:00:00`) : new Date();
     const result: any[] = [];
     let unresolved = 0;
     const CONCURRENCY = 8;
@@ -161,10 +164,9 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
     const worker = async () => {
       while (next < candidates.length) {
         const c = candidates[next++];
-        if (Number(c.case_loans) > 1) { unresolved++; continue; }
         let status: any;
         try {
-          status = await this.repayment.getDueStatus(c.loan_case_no, asOf);
+          status = await this.repayment.getDueStatus(c.loan_case_no, asOf, { mbno: c.member_no, loantype: c.loan_type }); // ES-935: member + type, so shared case numbers are checked too
         } catch {
           continue; // a loan whose schedule cannot be read is not guessed at
         }

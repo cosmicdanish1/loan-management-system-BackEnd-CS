@@ -1,3 +1,4 @@
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
 import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
 import { assertPostingDateOpen, getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
@@ -1357,6 +1358,7 @@ export class PassTransactionService {
 
             await queryRunner.commitTransaction();
             console.log(`[PassTransaction] ✅ Transaction passed successfully: ${voucherNo}`);
+            AuditLogService.record('VOUCHER_PASSED', postedBy, `Voucher ${voucherNo} passed`); // ES-910
 
             // ES-1034: an NR Repayment voucher is a payment on the loan too; a next-month early closure waiting on it may now be passed.
             // After the commit, and never able to fail the pass that is already done.
@@ -1609,6 +1611,7 @@ export class PassTransactionService {
 
             await queryRunner.commitTransaction();
             console.log(`[PassTransaction] ✅ Transaction reversed: ${voucherNo}`);
+            AuditLogService.record('VOUCHER_REVERSED', reversedBy, `Voucher ${voucherNo} reversed${reason ? ': ' + String(reason).slice(0, 200) : ''}`); // ES-910
 
             return { success: true, message: 'Transaction reversed and moved back to pending status' };
 

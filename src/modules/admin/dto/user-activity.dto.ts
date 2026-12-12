@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, IsNotEmpty, IsOptional, IsDateString, MaxLength } from 'class-validator';
 
@@ -40,9 +41,11 @@ export class UserActivityDto {
 }
 
 export class UserActivityResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   id: number;
 
+  @Type(() => Number)
   @ApiProperty()
   userId: number;
 
@@ -58,6 +61,7 @@ export class UserActivityResponseDto {
   @ApiProperty()
   userAgent?: string;
 
+  @Type(() => Date)
   @ApiProperty()
   createdAt: Date;
 

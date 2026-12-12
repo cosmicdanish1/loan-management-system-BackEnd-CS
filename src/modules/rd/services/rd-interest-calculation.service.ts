@@ -205,6 +205,22 @@ export class RdInterestCalculationService {
                 records.push({ dueDate: `${k}-01`, expectedAmount: sum, paidAmount: sum, paidDate: deps[0].date });
             }
         }
+        // ES-918 (switchable, Modify Business Rules > RD System): a month with neither an instalment row nor a deposit, from the
+        // member's first deposit month up to this month, is a MISSED instalment. Without it, skipped months were never judged.
+        if (records.length > 0 && (await this.rdRules.getRule('RULE_RD_COUNT_SKIPPED_MONTHS_AS_MISSED'))) {
+            const now = new Date();
+            const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const sorted = [...records].sort((x, y) => String(x.dueDate).localeCompare(String(y.dueDate)));
+            const firstKey = String(sorted[0].dueDate).slice(0, 7);
+            const have = new Set(records.map((r) => String(r.dueDate).slice(0, 7)));
+            const typical = Math.max(0, ...records.map((r) => Number(r.expectedAmount) || 0));
+            for (const k of fyMonths) {
+                if (k < firstKey || k > thisMonth || have.has(k)) continue;
+                missed.push({ due: `${k}-01` });
+                records.push({ dueDate: `${k}-01`, expectedAmount: typical, paidAmount: 0, paidDate: null });
+            }
+            records.sort((x, y) => String(x.dueDate).localeCompare(String(y.dueDate)));
+        }
         return { items, missed, notPosted, records, hasRows };
     }
 

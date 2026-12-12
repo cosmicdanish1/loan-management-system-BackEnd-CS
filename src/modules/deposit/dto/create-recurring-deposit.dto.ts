@@ -3,6 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
 export class CreateRecurringDepositDto {
+  @Type(() => Number)
   @ApiProperty({ description: 'Member ID who owns the deposit' })
   @IsNumber()
   @IsPositive()
@@ -26,6 +27,7 @@ export class CreateRecurringDepositDto {
   @IsDateString()
   startDate: string;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Tenure in months', example: 24 })
   @IsNumber()
   @IsPositive()

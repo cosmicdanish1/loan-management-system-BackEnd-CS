@@ -3,11 +3,13 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type, Expose } from 'class-transformer';
 
 export class CreateRdInstallmentDto {
+  @Type(() => Number)
   @ApiProperty({ description: 'Recurring deposit ID' })
   @IsNumber()
   @IsPositive()
   recurringDepositId: number;
 
+  @Type(() => Number)
   @ApiProperty({ description: 'Installment number' })
   @IsNumber()
   @IsPositive()
@@ -53,14 +55,17 @@ export class PayRdInstallmentDto {
 }
 
 export class RdInstallmentResponseDto {
+  @Type(() => Number)
   @ApiProperty()
   @Expose()
   id: number;
 
+  @Type(() => Number)
   @ApiProperty()
   @Expose()
   recurringDepositId: number;
 
+  @Type(() => Number)
   @ApiProperty()
   @Expose()
   installmentNumber: number;
@@ -70,10 +75,12 @@ export class RdInstallmentResponseDto {
   @Type(() => Number)
   amount: number;
 
+  @Type(() => Date)
   @ApiProperty()
   @Expose()
   dueDate: Date;
 
+  @Type(() => Date)
   @ApiProperty({ required: false })
   @Expose()
   paidDate?: Date;
@@ -104,10 +111,12 @@ export class RdInstallmentResponseDto {
   @Expose()
   paymentMode?: string;
 
+  @Type(() => Date)
   @ApiProperty()
   @Expose()
   createdAt: Date;
 
+  @Type(() => Date)
   @ApiProperty()
   @Expose()
   updatedAt: Date;

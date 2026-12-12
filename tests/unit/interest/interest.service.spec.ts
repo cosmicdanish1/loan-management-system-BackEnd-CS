@@ -12,6 +12,7 @@ function mk(o: { overlap?: any[]; members?: any[]; calc?: (m: any) => any; ledge
     query: jest.fn(async (sql: string, p?: any[]) => {
       calls.push([sql, p]);
       if (/FROM headmaster WHERE head_name/.test(sql)) return [{ code: 'E1033' }]; // the savings-interest expense head exists (ES-457)
+      if (/FROM vouchers/.test(sql)) return [{ n: 1 }]; // ES-866 voucher header
       if (/FROM interestmaster/.test(sql)) return o.overlap ?? [];
       if (/UPDATE sbmaster/.test(sql)) return [{ mbno: 1 }]; // the savings balance row exists (ES-366)
       if (/FROM ledger WHERE receipt_vchr_no/.test(sql)) return o.ledgerRows ?? [{ trans_type: 'DR', total: '100' }, { trans_type: 'CR', total: '100' }];
@@ -20,7 +21,7 @@ function mk(o: { overlap?: any[]; members?: any[]; calc?: (m: any) => any; ledge
     save: jest.fn(async (_e: any, x: any) => x), find: jest.fn().mockResolvedValue([]),
   };
   const qr: any = { connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(), manager };
-  const ds: any = { createQueryRunner: jest.fn(() => qr), query: jest.fn().mockResolvedValue([]) };
+  const ds: any = { manager, createQueryRunner: jest.fn(() => qr), query: jest.fn().mockResolvedValue([]) };
   const master: any = { findOne: jest.fn().mockResolvedValue(null), find: jest.fn().mockResolvedValue([]) };
   const svc: any = new InterestService(master, {} as any, {} as any, {} as any, {} as any, {} as any, ds);
   const members = o.members ?? [{ mbno: '1', fullName: 'A' }, { mbno: '2', fullName: 'B' }];
@@ -209,5 +210,21 @@ describe('interest/InterestService: Saving Bank switch', () => {
     try {
       await expect(mk().svc.updateSavingInterest(dto())).rejects.toThrow(/Saving Bank accounts are not enabled/);
     } finally { process.env.SB_ENABLED = 'true'; }
+  });
+});
+
+describe('ES-865 / ES-866 interest run date and voucher header', () => {
+  it('refuses a period that ends after the working date and posts nothing', async () => {
+    const t = mk();
+    await expect(t.svc.updateSavingInterest({ fromDate: '2026-12-01', toDate: '2099-12-31', interestRate: 4, accountType: 'SB' } as any)).rejects.toThrow(/after the working date|365 days/);
+    expect(t.qr.commitTransaction).not.toHaveBeenCalled();
+  });
+  it('writes a vouchers header for the run before commit', async () => {
+    const t = mk();
+    await t.svc.updateSavingInterest({ fromDate: '2026-04-01', toDate: '2026-06-30', interestRate: 4, accountType: 'SB' } as any);
+    const ins = t.calls.find((c: any) => /INSERT INTO vouchers/.test(c[0]));
+    expect(ins).toBeTruthy();
+    expect(ins[1][4]).toMatch(/^Interest SB 2026-04-01/);
+    expect(t.qr.commitTransaction).toHaveBeenCalledTimes(1);
   });
 });

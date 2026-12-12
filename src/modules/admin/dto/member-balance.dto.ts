@@ -7,6 +7,7 @@ import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateMemberBalanceDto {
+    @Type(() => Number)
     @ApiProperty({ description: 'Shares Balance' })
     @IsOptional()
     @IsNumber(AMT)
@@ -14,6 +15,7 @@ export class UpdateMemberBalanceDto {
     @Max(MAX_AMT)
     shares?: number;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Recurring Deposit Balance' })
     @IsOptional()
     @IsNumber(AMT)
@@ -21,6 +23,7 @@ export class UpdateMemberBalanceDto {
     @Max(MAX_AMT)
     rdAmount?: number;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Saving/Compulsory Deposit Balance' })
     @IsOptional()
     @IsNumber(AMT)
@@ -28,6 +31,7 @@ export class UpdateMemberBalanceDto {
     @Max(MAX_AMT)
     savingAmount?: number;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Regular Loan Balance' })
     @IsOptional()
     @IsNumber(AMT)
@@ -35,6 +39,7 @@ export class UpdateMemberBalanceDto {
     @Max(MAX_AMT)
     loanBalance?: number;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Emergency Loan Balance' })
     @IsOptional()
     @IsNumber(AMT)
@@ -42,6 +47,7 @@ export class UpdateMemberBalanceDto {
     @Max(MAX_AMT)
     emergencyLoanBalance?: number;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'FRS/Suspense Balance' })
     @IsOptional()
     @IsNumber(AMT)

@@ -1,3 +1,4 @@
+import { Type, Transform } from 'class-transformer';
 import { IsOptional, IsString, IsNumber, IsEnum, Min, Max, IsBoolean } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -12,6 +13,7 @@ export class UpdateUserPreferenceDto {
     @IsString()
     accentColor?: string;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Font scaling factor', minimum: 0.8, maximum: 1.5, required: false })
     @IsOptional()
     @IsNumber()
@@ -19,6 +21,7 @@ export class UpdateUserPreferenceDto {
     @Max(1.5)
     fontScale?: number;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'UI density factor', minimum: 0.7, maximum: 1.3, required: false })
     @IsOptional()
     @IsNumber()
@@ -26,6 +29,7 @@ export class UpdateUserPreferenceDto {
     @Max(1.3)
     density?: number;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Corner radius in pixels', minimum: 0, maximum: 20, required: false })
     @IsOptional()
     @IsNumber()
@@ -63,31 +67,37 @@ export class UpdateUserPreferenceDto {
     @IsString()
     textColor?: string;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @ApiProperty({ description: 'Enable notifications', required: false })
     @IsOptional()
     @IsBoolean()
     notifications?: boolean;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @ApiProperty({ description: 'Sync across windows', required: false })
     @IsOptional()
     @IsBoolean()
     syncAcrossWindows?: boolean;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @ApiProperty({ description: 'Enable sound effects', required: false })
     @IsOptional()
     @IsBoolean()
     soundEffects?: boolean;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @ApiProperty({ description: 'Enable inactivity logout', required: false })
     @IsOptional()
     @IsBoolean()
     inactivityLogout?: boolean;
 
+    @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
     @ApiProperty({ description: 'Show the floating chatbot', required: false })
     @IsOptional()
     @IsBoolean()
     showChatbot?: boolean;
 
+    @Type(() => Number)
     @ApiProperty({ description: 'Inactivity timeout in minutes', required: false })
     @IsOptional()
     @IsNumber()
