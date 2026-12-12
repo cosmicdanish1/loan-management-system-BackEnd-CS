@@ -1,12 +1,20 @@
-const q=require('./pgq.js');const ms=require('./ms.js');
-(async()=>{
- const p=(t,x)=>console.log(t,JSON.stringify(x));
- p('open loans',await q(`SELECT loancaseno::text c, loantype, loan_amt::float la, no_of_instal n, instal_amt::float ia, balance::float bal, payment_date::date::text pd FROM loan_master WHERE mbno::numeric=610024111 AND balance::numeric>0 ORDER BY payment_date`));
- p('schedule',await q(`SELECT loancaseno::text c, version_no v, source, effective_date::date::text eff, opening_principal::float op, monthly_principal::float mp, (monthly_installment::numeric-monthly_principal::numeric)::float i, installment_count n, delay_months dm FROM loan_schedule_versions WHERE mbno::numeric=610024111 AND loancaseno::text IN ('16003','20609') ORDER BY loancaseno::text, version_no`));
- p('interest credits',await q(`SELECT to_char(trans_date,'YYYY-MM-DD') d, sum(trans_amt)::float a FROM ledger WHERE mbno::numeric=610024111 AND code='I1002' AND trans_type='CR' AND trans_date > current_date - interval '9 months' GROUP BY trans_date ORDER BY trans_date`));
- p('principal repayments 20609',await q(`SELECT payment_date::date::text d, principal_amount::float p, interest_amount::float i FROM loan_repayment_ledger WHERE mbno::numeric=610024111 AND loancaseno::text='20609' ORDER BY payment_date`));
- p('flags',(await q(`SELECT flags FROM legacy_replay_batch_log WHERE mbno::numeric=610024111`))[0]);
- p('legacy loans since 2025',ms("SELECT LOANCASENO c,LOANTYPE t,LOAN_AMT la,NO_OF_INSTAL n,INSTAL_AMT ia,ISNULL(Intt_Amount,0) it,CONVERT(varchar(10),PAYMENT_DATE,120) pd FROM loan_master WHERE MBNO=610024111 AND PAYMENT_DATE>='2024-01-01' ORDER BY PAYMENT_DATE"));
- p('legacy demand last months',ms("SELECT TOP 6 demand_for_year y,demand_for_month m,RLN_installment_amount ri,RLN_interest rint,ALN_installment_amount ai,ALN_interest aint,TotalDemand td FROM demand_master WHERE MBNO=610024111 AND demand_posted='Y' ORDER BY demand_for_year DESC,demand_for_month DESC"));
- p('legacy ledger loan heads since 2026-04',ms("SELECT CONVERT(varchar(10),TRANS_DATE,120) d,TRANS_TYPE t,CODE,TRANS_AMT a,RECEIPT_VCHR_NO v FROM ledger WHERE MBNO=610024111 AND TRANS_DATE>='2026-04-01' AND CODE IN ('A1002','A1047','I1002') ORDER BY TRANS_DATE,TRANS_NO"));
-})().catch(e=>console.error('ERR',e.message));
+'use strict';
+// READ ONLY. Explains one member: what the new app holds and what the old system holds, side by side.
+//   node scripts/legacy-migration/tools/member-explain.js 610024111
+const q = require('./pgq');
+const ms = require('./ms');
+const m = String(process.argv[2] || '').replace(/\D/g, '');
+if (!m) { console.error('usage: node member-explain.js <member number>'); process.exit(1); }
+const show = (title, rows) => console.log(`\n== ${title}\n` + (Array.isArray(rows) ? rows.map(r => '  ' + JSON.stringify(r)).join('\n') : JSON.stringify(rows)));
+(async () => {
+  show('member (new app)', await q(`SELECT mbno::numeric::text mbno, trim(concat_ws(' ', f_name, m_name, l_name)) name, isactive, officeno FROM member_master WHERE mbno::numeric=$1::numeric`, [m]));
+  show('balances (new app)', await q(`SELECT compulsory_deposit::float cd, shares::float shares, frsbalance::float frs, regularloan::float regular, emergency_loan_balance::float emergency, rd_amt::float monthly_cd FROM member_balances WHERE mbno::numeric=$1::numeric`, [m]));
+  show('OPEN loans (new app)', await q(`SELECT loancaseno::text c, loantype, loan_amt::float amount, no_of_instal n, instal_amt::float instalment, balance::float balance, payment_date::date::text start FROM loan_master WHERE mbno::numeric=$1::numeric AND balance::numeric>0 ORDER BY payment_date`, [m]));
+  show('schedule versions of the open loans (new app)', await q(`SELECT sv.loancaseno::text c, sv.version_no v, sv.source, sv.effective_date::date::text effective, sv.opening_principal::float opening, sv.monthly_principal::float principal_emi, (sv.monthly_installment::numeric-sv.monthly_principal::numeric)::float interest_in_emi, sv.installment_count n, sv.delay_months delay FROM loan_schedule_versions sv JOIN loan_master lm ON lm.mbno::numeric=sv.mbno::numeric AND lm.loancaseno::text=sv.loancaseno::text AND lm.balance::numeric>0 WHERE sv.mbno::numeric=$1::numeric ORDER BY sv.loancaseno::text, sv.version_no`, [m]));
+  const log = (await q(`SELECT status, cases_processed, repayments_replayed, consolidations_applied, flags, left(error_message,160) err FROM legacy_replay_batch_log WHERE mbno::numeric=$1::numeric`, [m]))[0];
+  show('Phase 2 result and flags', log ? { status: log.status, loans: log.cases_processed, repayments: log.repayments_replayed, consolidations: log.consolidations_applied, error: log.err, flags: log.flags } : 'no Phase 2 record (not replayed yet)');
+  show('interest credited, last 12 months (new app ledger, head I1002)', await q(`SELECT to_char(trans_date,'YYYY-MM-DD') d, sum(trans_amt)::float amount FROM ledger WHERE mbno::numeric=$1::numeric AND code='I1002' AND trans_type='CR' AND trans_date > current_date - interval '12 months' AND trans_date <= current_date GROUP BY trans_date ORDER BY trans_date`, [m]));
+  show('legacy loan rows (MS SQL), since 2024', ms(`SELECT LOANCASENO c,LOANTYPE t,LOAN_AMT la,NO_OF_INSTAL n,INSTAL_AMT ia,ISNULL(Intt_Amount,0) monthly_interest,CONVERT(varchar(10),PAYMENT_DATE,120) start FROM loan_master WHERE MBNO=${m} AND PAYMENT_DATE>='2024-01-01' ORDER BY PAYMENT_DATE`));
+  show('legacy payroll demand, last 6 posted months (MS SQL)', ms(`SELECT TOP 6 demand_for_year y,demand_for_month mo,RLN_installment_amount rln_principal,RLN_interest rln_interest,ALN_installment_amount aln_principal,ALN_interest aln_interest,TotalDemand total FROM demand_master WHERE MBNO=${m} AND demand_posted='Y' ORDER BY demand_for_year DESC,demand_for_month DESC`));
+  show('legacy ledger, loan heads and interest, last 6 months (MS SQL)', ms(`SELECT CONVERT(varchar(10),TRANS_DATE,120) d,TRANS_TYPE t,CODE,TRANS_AMT amount,RECEIPT_VCHR_NO voucher,VCHR_TYPE vt FROM ledger WHERE MBNO=${m} AND TRANS_DATE>=DATEADD(month,-6,GETDATE()) AND CODE IN ('A1002','A1047','I1002') ORDER BY TRANS_DATE,TRANS_NO`));
+})().catch(e => { console.error('ERR', e.message); process.exit(1); });

@@ -13,8 +13,8 @@ const build = (opts: { balances?: Record<number, number>; heads?: string[]; memb
     query: jest.fn(async (sql: string, params?: any[]) => {
       calls.push({ sql, params });
       if (/FROM headmaster WHERE UPPER\(TRIM\(code\)\)/.test(sql)) return (opts.heads ?? ['L1007']).includes(params?.[0]) ? [{ '?column?': 1 }] : [];
-      if (/SELECT mbno FROM member_master/.test(sql)) {
-        return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001, 1002]).includes(Number(m))).map((m: number) => ({ mbno: m }));
+      if (/SELECT mbno(, isactive)? FROM member_master/.test(sql)) {
+        return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001, 1002]).includes(Number(m))).map((m: number) => ({ mbno: m, isactive: 'Y' }));
       }
       if (/FROM member_balances WHERE mbno::numeric = ANY/.test(sql)) {
         return (params?.[0] || []).filter((m: number) => balances[Number(m)] !== undefined).map((m: number) => ({ mbno: m, bal: balances[Number(m)] }));

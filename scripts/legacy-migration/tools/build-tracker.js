@@ -1,17 +1,19 @@
 const q=require('./pgq.js');
 const fs=require('fs');
-const XLSX=require('F:/company/main project/backend/node_modules/xlsx');
+const path=require('node:path');
+const XLSX=require(path.join(q.BACKEND,'node_modules','xlsx'));
 (async()=>{
- const base='F:/company/main project/backend/scripts/legacy-migration/reports/';
- const src=XLSX.readFile(base+'members-interest-check-2026-12-12.xlsx');
+ const base=q.REPORTS+'/';
+ const latest=(re)=>fs.readdirSync(q.REPORTS).filter(f=>re.test(f)).sort().pop();
+ const src=XLSX.readFile(base+latest(/^members-interest-check-.*\.xlsx$/));
  let all=[];for(const n of ['A Correct already','B Fix exactly','C Check','D E Cannot test'])all=all.concat(XLSX.utils.sheet_to_json(src.Sheets[n]));
- const gb=(require('fs').readFileSync('groupB.txt','utf8').split(/\r?\n/).filter(Boolean));
+ const gb=(fs.readFileSync(base+'group-b-members.txt','utf8').split(/\r?\n/).filter(Boolean));
  const logs=await q(`SELECT mbno::numeric::text m, flags FROM legacy_replay_batch_log WHERE mbno::numeric = ANY($1::numeric[])`,[gb]);
  const gbFlags=new Map(logs.map(l=>[l.m,(l.flags||[]).filter(f=>/INTEREST_/.test(f))]));
- const extra=fs.readFileSync(base+'group-b-members.txt.phase2b.log','utf8').split(/\r?\n/).filter(x=>/^\[\d+\] INTEREST_/.test(x));
+ const extra=(fs.existsSync(base+'group-b-members.txt.phase2b.log')?fs.readFileSync(base+'group-b-members.txt.phase2b.log','utf8'):'').split(/\r?\n/).filter(x=>/^\[\d+\] INTEREST_/.test(x));
  for(const x of extra){const m=x.slice(1,x.indexOf(']'));if(!gbFlags.has(m))gbFlags.set(m,[x.slice(x.indexOf(']')+2)]);}
- const today='2026-12-12';
- const cj=new Map(JSON.parse(fs.readFileSync('c-groupC.json','utf8')).map(o=>[String(o['Member no']),o]));
+ const today=new Date().toISOString().slice(0,10);
+ const cj=new Map(JSON.parse(fs.readFileSync(base+'c-groupC.json','utf8')).map(o=>[String(o['Member no']),o]));
  const rows=all.map(r=>{
   const m=String(r['Member no']);const cls=r.Class;const grp=cls.split('.')[0].trim();
   let status='Not re-migrated yet',result='',flagApp='',manual='',notes='',grp2;
@@ -52,6 +54,6 @@ const XLSX=require('F:/company/main project/backend/node_modules/xlsx');
  const sg=XLSX.utils.json_to_sheet(gbRows);sg['!cols']=cols;XLSX.utils.book_append_sheet(wb,sg,'Group B result');
  const sa=XLSX.utils.json_to_sheet(rows);sa['!cols']=cols;XLSX.utils.book_append_sheet(wb,sa,'All members');
  const sl=XLSX.utils.aoa_to_sheet(log);sl['!cols']=[{wch:12},{wch:140},{wch:18}];XLSX.utils.book_append_sheet(wb,sl,'Change log');
- XLSX.writeFile(wb,base+'migration-tracker-2026-12-12.xlsx');
+ XLSX.writeFile(wb,base+'migration-tracker-'+today+'.xlsx');
  console.log(JSON.stringify(cntRes,null,1),rows.length,manual.length,gbRows.length);
 })().catch(e=>console.error('ERR',e.message));

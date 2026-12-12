@@ -217,6 +217,8 @@ describe('ES-954 other routes', () => {
     const svc: any = Object.create(InterestService.prototype);
     svc.interestMasterRepository = { findOne: jest.fn(async () => null) };
     svc.getEligibleMembers = jest.fn(async () => [1, 2]);
+    // ES-984: the period end is checked against the working date, read through the data source
+    svc.dataSource = { manager: { query: jest.fn(async (sql: string) => (/to_regclass/.test(sql) ? [{ t: null }] : /FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql) ? [{ d: '2026-03-31' }] : [])) } };
     const base = { fromDate: '2026-01-01', toDate: '2026-03-31', interestRate: 4 };
     const xx = await svc.validateInterestParameters({ ...base, accountType: 'XX' });
     expect(xx.valid).toBe(false);

@@ -55,13 +55,13 @@ describe('LoanReportsService', () => {
       expect(r.metadata.unresolvedLoans).toBe(1);
     });
 
-    it('filters by loanType when provided', async () => {
-      dataSource.query.mockResolvedValueOnce([]);
-      await service.getDefaulterList({ loanType: 'ELN' });
-      expect(dataSource.query).toHaveBeenCalledWith(
-        expect.stringContaining('loan.loantype = $'),
-        expect.arrayContaining(['ELN']),
-      );
+    it('ES-949: filters by loanType in memory; the one cached query is not narrowed by the type', async () => {
+      dataSource.query.mockResolvedValueOnce([cand('1', '50000'), { ...cand('2', '40000'), loan_type: 'ELN' }]);
+      repayment.getDueStatus.mockResolvedValue(late(10));
+      const r = await service.getDefaulterList({ loanType: 'ELN' });
+      expect(r.data.map((d: any) => d.memberNo)).toEqual(['2']);
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
+      expect(dataSource.query.mock.calls[0][0]).not.toContain('loan.loantype = $');
     });
 
     it('skips a loan whose schedule cannot be read instead of guessing', async () => {

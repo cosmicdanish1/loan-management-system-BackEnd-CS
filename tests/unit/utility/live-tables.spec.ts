@@ -46,7 +46,7 @@ describe('BalanceService (live tables)', () => {
   it('statement: opening balance plus credits minus debits gives a running balance', async () => {
     const ds = dsFor([
       [/FROM member_master m/, [MEMBER]],
-      [/SUM\(CASE WHEN trans_type = 'CR'/, [{ balance: '1000' }]],
+      [/SUM\(CASE WHEN trans_type IN \('CR', 'R'\)/, [{ balance: '1000' }]],
       [/ORDER BY trans_date ASC/, [
         { trans_no: '1', trans_date: new Date('2025-02-01'), trans_type: 'CR', trans_amt: '500', receipt_vchr_no: 'R1', narration: 'a' },
         { trans_no: '2', trans_date: new Date('2025-03-01'), trans_type: 'DR', trans_amt: '200', receipt_vchr_no: 'P1', narration: 'b' },

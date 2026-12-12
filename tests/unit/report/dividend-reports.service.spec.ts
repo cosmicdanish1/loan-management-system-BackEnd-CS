@@ -140,12 +140,12 @@ describe('DividendReportsService', () => {
       expect(cert).toMatchObject({ fromDate: '2019-04-01', toDate: '2020-03-31', year: 2020, loanRepaid: 0, totalInterest: 5375 });
     });
 
-    it('reads the legacy rule: RLN repayments by demand receipt, and the income heads marked INTEREST = RLN, with the member as a number', async () => {
+    it('ES-894: loan repaid is principal on the regular and emergency loan heads by any voucher type; the income heads marked INTEREST = RLN; the member as a number', async () => {
       dataSource.query.mockResolvedValueOnce([member]).mockResolvedValueOnce(sums(0, 0));
       await service.getInterestCertificate({ memberNo: '610022854', year: 2025 });
       const sql = String(dataSource.query.mock.calls[1][0]);
-      expect(sql).toContain("l.acc_type = 'RLN'");
-      expect(sql).toContain("LEFT(l.receipt_vchr_no, 1) = 'D'");
+      expect(sql).toContain("l.code IN ('A1002', 'A1047')");
+      expect(sql).not.toContain("LEFT(l.receipt_vchr_no, 1) = 'D'"); // any voucher type counts, not only demand receipts
       expect(sql).toContain("UPPER(TRIM(interest)) = 'RLN'");
       expect(sql).toContain('l.mbno = $1::numeric');
       expect(String(dataSource.query.mock.calls[0][0])).toContain('m.mbno = $1::numeric');

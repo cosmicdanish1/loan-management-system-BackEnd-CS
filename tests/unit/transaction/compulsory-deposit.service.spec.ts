@@ -15,8 +15,8 @@ const build = (opts: { rows?: any[]; failOn?: string; heads?: string[]; members?
       // ES-699: the closed-day check (SELECT 1 FROM getworkingdate ...) also contains the text of the working-date query, so answer it first
       if (/SELECT 1 FROM getworkingdate/.test(sql)) return [];
       if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return [{ d: '2026-08-25' }]; // ES-615: the open Day-End working date
-      if (/SELECT mbno FROM member_master/.test(sql)) {
-        return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001, 1002]).includes(Number(m))).map((m: number) => ({ mbno: m }));
+      if (/SELECT mbno(, isactive)? FROM member_master/.test(sql)) {
+        return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001, 1002]).includes(Number(m))).map((m: number) => ({ mbno: m, isactive: 'Y' }));
       }
       if (/MAX\(CAST\("voucherNumber" AS INTEGER\)/.test(sql)) return [{ next_vchr: '1001' }];
       if (/MAX\(id\)/.test(sql)) return [{ next_id: '5' }];

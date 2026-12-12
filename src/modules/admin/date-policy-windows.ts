@@ -54,7 +54,7 @@ export const DATE_POLICY_WINDOWS: DatePolicyWindow[] = [
     { key: 'RD_FY_CLOSING', label: 'RD/CD Financial Year Closing', area: 'Year end', kind: 'posts', wired: false, fixedReason: AT_YEAR_END },
     { key: 'FIN_YEAR_TRANSFER', label: 'Financial Year: Transfer Entries For Closing', area: 'Year end', kind: 'posts', wired: false, fixedReason: AT_YEAR_END },
     { key: 'FIN_YEAR_CLOSING', label: 'Financial Year Closing', area: 'Year end', kind: 'posts', wired: false, fixedReason: AT_YEAR_END },
-    { key: 'FIN_YEAR_BALANCE_TRANSFER', label: 'Financial Year: Balance Transfer', area: 'Year end', kind: 'posts', wired: false, fixedReason: AT_YEAR_END },
+    { key: 'FIN_YEAR_BALANCE_TRANSFER', label: 'Financial Year: Balance Transfer', area: 'Year end', kind: 'posts', wired: true },
     { key: 'FIN_YEAR_PL_PROCESS', label: 'Financial Year: P and L Year End Process', area: 'Year end', kind: 'posts', wired: false, fixedReason: AT_YEAR_END },
 ];
 

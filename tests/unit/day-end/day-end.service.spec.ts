@@ -416,26 +416,28 @@ describe('DayEndService', () => {
           .mockResolvedValueOnce([{ n: 1 }]) // negative loans (count)
           .mockResolvedValueOnce([{ n: 3 }]) // all loans
           .mockResolvedValueOnce([{ voucher: 'J1', dr: 100, cr: 90 }]) // unbalanced vouchers of the day
-          .mockResolvedValueOnce([{ n: 4 }]); // vouchers on the day
+          .mockResolvedValueOnce([{ n: 4 }]) // vouchers on the day
+          .mockResolvedValueOnce([]); // ES-1014: no vouchers left PENDING on or before the day
 
         const result = await (service as any).validateData(processDate, mockQueryRunner);
 
         expect(mockQueryRunner.manager.find).not.toHaveBeenCalled();
-        expect(result.totalChecks).toBe(7); // 3 loans + 4 vouchers
-        expect(result.passedChecks).toBe(5);
+        expect(result.totalChecks).toBe(8); // 3 loans + 4 vouchers + the pending-voucher check
+        expect(result.passedChecks).toBe(6);
         expect(result.failedChecks).toBe(2);
         expect(result.warnings).toHaveLength(2);
         expect(result.warnings[0]).toContain('negative balance');
         expect(result.warnings[1]).toContain('Voucher J1 does not balance');
       });
 
-      it('ES-753: nothing to check means zero checks and no warnings', async () => {
+      it('ES-753: nothing to check means no loan or voucher checks and no warnings', async () => {
         mockQueryRunner.query.mockReset();
         mockQueryRunner.query
           .mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 0 }]).mockResolvedValueOnce([{ n: 0 }])
-          .mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 0 }]);
+          .mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 0 }])
+          .mockResolvedValueOnce([]); // ES-1014 pending vouchers: none
         const result = await (service as any).validateData(new Date('2024-01-15'), mockQueryRunner);
-        expect(result).toEqual({ totalChecks: 0, passedChecks: 0, failedChecks: 0, warnings: [] });
+        expect(result).toEqual({ totalChecks: 1, passedChecks: 1, failedChecks: 0, warnings: [] }); // only the ES-1014 pending-voucher check runs
       });
     });
   });

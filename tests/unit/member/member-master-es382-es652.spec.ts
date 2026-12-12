@@ -12,6 +12,8 @@ function mk(opts: { existing?: any; pfnoHolder?: boolean; insertError?: any } = 
       calls.push({ sql, params });
       if (/SELECT \* FROM member_master WHERE mbno/.test(sql)) return opts.existing ? [opts.existing] : [];
       if (/WHERE btrim\(pfno\)/.test(sql)) return opts.pfnoHolder ? [{ mbno: '111' }] : [];
+      // the wing and the office the member is placed in must exist (checked on a new member or a changed wing / office)
+      if (/FROM wingmast WHERE wingno::text/.test(sql) || /FROM division_master WHERE officeno::text/.test(sql)) return [{ '?column?': 1 }];
       if (/^\s*UPDATE member_master/.test(sql)) return [[row], 1];
       return [];
     }),

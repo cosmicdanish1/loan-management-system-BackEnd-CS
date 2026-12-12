@@ -74,6 +74,7 @@ describe('DepositReportsService', () => {
           { member_name: 'Asha Patil', cd_balance: '12000' },
         ]) // memberQuery
         .mockResolvedValueOnce([{ balance: '5000' }]) // opBalQuery
+        .mockResolvedValueOnce([{ cd: '0' }]) // ES-895: the CD statement also reads the carried-in opening CD (fundsmaster.cdopbal)
         .mockResolvedValueOnce([
           {
             date: '2026-08-01',

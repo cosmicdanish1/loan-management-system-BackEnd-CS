@@ -42,7 +42,12 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
   it('allocates a case number when none is given and uses the given one otherwise', async () => {
     const t = mk({ card: { max_amt: 1000000, max_inst: 120 } });
     expect((await t.svc.saveLoanApplication(app())).loanCaseNo).toBe('1001');
-    expect((await mk({ card: { max_amt: 1000000, max_inst: 120 } }).svc.saveLoanApplication(app({ loanCaseNo: '55' }))).loanCaseNo).toBe('55');
+    // ES-804: a given case number is only for editing an application that already exists
+    const open = { loancaseno: '55', mbno: '5', flg_sanctioned: 'N', flg_paid: 'N' };
+    expect((await mk({ card: { max_amt: 1000000, max_inst: 120 }, pending: [open] }).svc.saveLoanApplication(app({ loanCaseNo: '55' }))).loanCaseNo).toBe('55');
+  });
+  it('ES-804: a given case number that is not an open application is refused', async () => {
+    await expect(mk({ card: { max_amt: 1000000, max_inst: 120 } }).svc.saveLoanApplication(app({ loanCaseNo: '55' }))).rejects.toThrow(/is not an open application/);
   });
   it('a new case is inserted unsanctioned and unpaid with sanctioned amount 0', async () => {
     const t = mk({ card: { max_amt: 1000000, max_inst: 120 } }); await t.svc.saveLoanApplication(app());

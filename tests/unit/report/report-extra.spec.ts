@@ -248,10 +248,10 @@ describe('report extra: financial statements', () => {
 });
 
 describe('report extra: loan reports', () => {
-  it('defaulter list binds min balance and loan type', async () => {
+  it('defaulter list runs one query for everybody (ES-949); min balance and loan type are applied in memory', async () => {
     const d = ds([[/FROM loan_master/, []]]);
     await new LoanReportsService(d, { getDueStatus: jest.fn() } as any).getDefaulterList({ minBalance: 500, loanType: 'RLN' });
-    expect(d.calls[0].params).toEqual([500, 'RLN']);
+    expect(d.calls[0].params).toEqual([0]);
   });
   it('loan ledger for an unknown case returns an empty ledger', async () => {
     const d = ds([[/FROM member_master/, [{ member_name: 'A' }]]]);

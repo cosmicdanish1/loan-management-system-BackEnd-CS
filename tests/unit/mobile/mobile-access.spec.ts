@@ -16,7 +16,9 @@ describe('mobile AppCodeService.check', () => {
     const rows = { ...device };
     const ds: any = { query: jest.fn(async (sql: string, p: any[] = []) => {
       if (/^SELECT appcode_secret_enc/.test(sql.trim())) return device === null ? [] : [{ ...rows }];
-      if (/SET appcode_wrong = \$2, appcode_locked_until = \$3/.test(sql)) { rows.appcode_wrong = p[1]; rows.appcode_locked_until = p[2]; return []; }
+      // ES-909: a wrong code raises the counter inside the database and the new value comes back
+      if (/SET appcode_wrong = COALESCE\(appcode_wrong, 0\) \+ 1/.test(sql)) { rows.appcode_wrong = Number(rows.appcode_wrong || 0) + 1; return [{ appcode_wrong: rows.appcode_wrong }]; }
+      if (/SET appcode_wrong = 0, appcode_locked_until = \$2 WHERE/.test(sql)) { rows.appcode_wrong = 0; rows.appcode_locked_until = p[1]; return []; }
       if (/SET appcode_wrong = 0, appcode_locked_until = NULL, appcode_last_step = \$2/.test(sql)) { rows.appcode_wrong = 0; rows.appcode_locked_until = null; rows.appcode_last_step = p[1]; return []; }
       return [];
     }) };
@@ -164,10 +166,11 @@ describe('mobile MemberAuthService.login', () => {
   it('wrong MPIN counts attempts, tells how many are left, delays after the 3rd and 4th and locks on the 5th; the right MPIN is not checked while delayed', async () => {
     const left = await resp(mk(acct({ failed_attempts: 1 })).svc.login({ mbno: '5', mpin: '0000', deviceId: dev }, {} as any)); expect(left).toMatchObject({ code: 'INVALID_CREDENTIALS', attemptsLeft: MAX_MPIN_TRIES - 2 });
     const third = mk(acct({ failed_attempts: 2 })); await resp(third.svc.login({ mbno: '5', mpin: '0000', deviceId: dev }, {} as any));
-    expect(third.updates[0][1]).toEqual(['5', 3, false, 30]);
-    const fourth = mk(acct({ failed_attempts: 3 })); await resp(fourth.svc.login({ mbno: '5', mpin: '0000', deviceId: dev }, {} as any)); expect(fourth.updates[0][1]).toEqual(['5', 4, false, 60]);
+    expect(third.updates[0][1]).toEqual(['5']); // ES-909: the counter is raised by the database in one statement
+    expect(third.updates[1][1]).toEqual(['5', false, 30]); // then: not locked, wait 30 seconds
+    const fourth = mk(acct({ failed_attempts: 3 })); await resp(fourth.svc.login({ mbno: '5', mpin: '0000', deviceId: dev }, {} as any)); expect(fourth.updates[1][1]).toEqual(['5', false, 60]);
     const fifth = mk(acct({ failed_attempts: 4 })); const l = await resp(fifth.svc.login({ mbno: '5', mpin: '0000', deviceId: dev }, {} as any));
-    expect(l.code).toBe('MPIN_LOCKED'); expect(fifth.updates[0][1]).toEqual(['5', 5, true, 0]);
+    expect(l.code).toBe('MPIN_LOCKED'); expect(fifth.updates[1][1]).toEqual(['5', true, 0]);
   });
   it('an account with no MPIN set can never sign in, whatever is typed', async () => {
     for (const pin of ['', '0000', 'null', 'undefined']) expect((await resp(mk(acct({ mpin_hash: null })).svc.login({ mbno: '5', mpin: pin, deviceId: dev }, {} as any))).code).toBe('INVALID_CREDENTIALS');
