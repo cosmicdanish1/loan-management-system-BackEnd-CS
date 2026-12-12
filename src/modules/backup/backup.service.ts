@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, InternalServerErrorException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -161,6 +161,7 @@ export class BackupService implements OnApplicationBootstrap {
 
       const defaultPath = this.configService.get('BACKUP_PATH', './backups');
       const resolvedDestinationPath = path.resolve(options.destinationPath || defaultPath);
+      this.assertAllowedDestination(resolvedDestinationPath);
 
       // Ensure destination directory exists
       if (!fs.existsSync(resolvedDestinationPath)) {
@@ -377,11 +378,21 @@ export class BackupService implements OnApplicationBootstrap {
     }
   }
 
+  /** ES-1015: a dump may only be written inside the backup folder or a folder listed in BACKUP_ALLOWED_DESTINATIONS (comma separated). */
+  private assertAllowedDestination(resolved: string): void {
+    const roots = [this.configService.get('BACKUP_PATH', './backups'), this.configService.get('BACKUP_DIR', './backups'),
+      ...String(this.configService.get('BACKUP_ALLOWED_DESTINATIONS', '') || '').split(',')]
+      .map((r) => String(r || '').trim()).filter(Boolean).map((r) => path.resolve(r));
+    const ok = roots.some((r) => { const rel = path.relative(r, resolved); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); });
+    if (!ok) throw new BadRequestException('This folder is not an allowed backup destination. Use the backup folder or ask the administrator to list it in BACKUP_ALLOWED_DESTINATIONS.');
+  }
+
   /**
    * Validate backup destination
    */
   async validateDestination(destinationPath: string): Promise<{ valid: boolean; message: string }> {
     try {
+      this.assertAllowedDestination(path.resolve(destinationPath));
       if (!fs.existsSync(destinationPath)) {
         try {
           fs.mkdirSync(destinationPath, { recursive: true });
@@ -497,7 +508,9 @@ export class BackupService implements OnApplicationBootstrap {
           throw new BadRequestException('backupPath must be inside the configured backup folder.');
         }
       }
-      const retention = retentionDays || this.configService.get('BACKUP_RETENTION_DAYS', 30);
+      const retention = Math.max(7, Number(retentionDays || this.configService.get('BACKUP_RETENTION_DAYS', 30)) || 30); // ES-1015: never under 7 days
+      // ES-1015: only scheduled (auto_) and day-end (dayend_) dumps are cleaned; manual and pre_restore dumps are never removed here
+      const removable = (name: string) => /^(auto_|dayend_)/i.test(String(name || ''));
 
       const cutoffDate = new Date();
       cutoffDate.setDate(cutoffDate.getDate() - retention);
@@ -506,25 +519,29 @@ export class BackupService implements OnApplicationBootstrap {
       const newest = await this.backupLogRepository.createQueryBuilder('log').orderBy('log.createdAt', 'DESC').getOne();
       const logsToDelete = (await this.backupLogRepository.createQueryBuilder('log')
         .where('log.createdAt < :cutoffDate', { cutoffDate })
-        .getMany()).filter((l) => !newest || l.filePath !== newest.filePath);
+        .getMany()).filter((l) => (!newest || l.filePath !== newest.filePath) && removable(l.fileName));
       const keepFile = newest ? path.resolve(newest.filePath) : null;
 
       let deletedCount = 0;
 
       for (const log of logsToDelete) {
-        if (fs.existsSync(log.filePath)) {
-          fs.unlinkSync(log.filePath);
-          this.logger.log(`Deleted old backup file: ${log.fileName}`);
+        try {
+          if (fs.existsSync(log.filePath)) {
+            fs.unlinkSync(log.filePath);
+            this.logger.log(`Deleted old backup file: ${log.fileName}`);
+          }
+          await this.backupLogRepository.remove(log);
+          deletedCount++;
+        } catch (e: any) {
+          this.logger.warn(`Could not delete backup ${log.fileName}: ${e?.message}`); // one failure no longer aborts the rest
         }
-        await this.backupLogRepository.remove(log);
-        deletedCount++;
       }
 
       // Also scan filesystem for untracked files if needed
       if (fs.existsSync(searchPath)) {
         const files = fs.readdirSync(searchPath);
         for (const file of files) {
-          if (file.endsWith('.sql') || file.endsWith('.sql.gz')) {
+          if ((file.endsWith('.sql') || file.endsWith('.sql.gz')) && removable(file)) {
             const filePath = path.join(searchPath, file);
             const stats = fs.statSync(filePath);
             if (stats.birthtime < cutoffDate && path.resolve(filePath) !== keepFile) {
@@ -541,7 +558,7 @@ export class BackupService implements OnApplicationBootstrap {
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
       this.logger.error('Failed to cleanup old backups', error.stack);
-      return 0;
+      throw new InternalServerErrorException('Backup clean-up failed: ' + (error?.message || 'unknown error'));
     }
   }
 

@@ -74,8 +74,18 @@ export class InterestController {
   async previewYearlyFund(
     @Body() dto: UpdateSavingInterestDto,
   ): Promise<InterestRunSummaryDto> {
-    return this.interestService.processYearlyFundProcess(dto, true);
+    // ES-1040: the preview recomputes the whole RD/CD book (about a minute). Identical requests that arrive together share one
+    // run, and an identical result is reused for 60 seconds, so three users no longer triple the load.
+    const key = JSON.stringify(dto ?? {});
+    const hit = InterestController.previewCache.get(key);
+    if (hit && hit.expires > Date.now()) return hit.promise;
+    const promise = this.interestService.processYearlyFundProcess(dto, true);
+    InterestController.previewCache.set(key, { promise, expires: Date.now() + 60_000 });
+    promise.catch(() => InterestController.previewCache.delete(key));
+    return promise;
   }
+
+  private static readonly previewCache = new Map<string, { promise: Promise<InterestRunSummaryDto>; expires: number }>();
 
   @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST')
   @Post('process-yearly-fund')

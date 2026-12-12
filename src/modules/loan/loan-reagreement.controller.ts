@@ -111,6 +111,7 @@ export class LoanReagreementController {
         return this.service.getLog(id);
     }
 
+    @RequireMenuAction('LOAN_APP') // ES-1021: cancelling deletes the pending voucher, same right as applying
     @Post(':id/cancel')
     @ApiOperation({ summary: 'Cancel an open re-agreement (before it is passed)' })
     cancel(@Param('id') id: string, @Body() body: any, @Req() req: Request) {

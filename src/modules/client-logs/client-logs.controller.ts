@@ -3,7 +3,7 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { IsArray, IsOptional, IsString, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import { ClientLogsService } from './client-logs.service';
 import { AlertBridge } from '../alerts/alert-bridge';
 import { clientInfoOf } from '../alerts/client-info';
@@ -11,12 +11,16 @@ import { Public } from '../auth/decorators';
 
 class ClientLogEntryDto {
   @IsString()
+  @MaxLength(20)
   level: string;
 
   @IsString()
+  @MaxLength(300)
   route: string;
 
+  // ES-912: bounded message size (an unauthenticated sink)
   @IsString()
+  @MaxLength(4000)
   message: string;
 
   @IsString()
@@ -29,9 +33,12 @@ class ClientLogEntryDto {
 class ClientLogBatchDto {
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   hostname: string;
 
+  // ES-912: at most 100 entries per batch
   @IsArray()
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => ClientLogEntryDto)
   entries: ClientLogEntryDto[];
@@ -53,7 +60,8 @@ export class ClientLogsController {
     @Body() batch: ClientLogBatchDto,
     @Req() req: Request,
   ): Promise<{ received: number }> {
-    const hostname = batch.hostname || req.ip || 'unknown';
+    // ES-912: the host name becomes a file name, so only a safe character set survives
+    const hostname = (String(batch.hostname || req.ip || 'unknown').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64)) || 'unknown';
     const entries = Array.isArray(batch.entries) ? batch.entries : [];
 
     if (entries.length === 0) {

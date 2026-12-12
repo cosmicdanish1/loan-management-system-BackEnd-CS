@@ -103,6 +103,8 @@ export class LoanApplicationService {
         if (!Number.isFinite(amount) || amount <= 0 || amount > 999_999_999.99) {
             throw new BadRequestException('Loan amount must be a number greater than 0, with at most 2 decimals.');
         }
+        // ES-807: a paisa-sized amount (0.01) is not a loan; the smallest application is one rupee
+        if (amount < 1) throw new BadRequestException('Loan amount must be at least ₹1.');
         const rawInst = loanData.noOfInstallments;
         const installments = rawInst === undefined || rawInst === null || rawInst === '' ? 60 : Number(rawInst);
         if (!Number.isInteger(installments) || installments <= 0 || installments > 600) {
@@ -171,6 +173,11 @@ export class LoanApplicationService {
                 [String(loanCaseNo)]
             );
             const isUpdate = existing.length > 0;
+            // ES-804: a case number sent by the client is only for editing an application that already exists. An unused number,
+            // or one owned by a sanctioned loan, would create an application that can never be sanctioned.
+            if (!isUpdate && loanData.loanCaseNo) {
+                throw new BadRequestException(`Loan case ${loanCaseNo} is not an open application. Leave the case number empty to start a new application.`);
+            }
             if (isUpdate) {
                 // ES-316: a case number that belongs to another member must never be overwritten
                 if (String(existing[0].mbno).trim() !== String(loanData.memberNo).trim()) {

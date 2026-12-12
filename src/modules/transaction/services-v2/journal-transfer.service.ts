@@ -15,6 +15,20 @@ const JOURNAL_ACC_TYPE: Record<string, string> = {
     L1045: 'MD1', // member deposit 1
 };
 
+/** ES-868: cash in hand, bank heads (headtype BANK) and the "current account with bank" group (parent A1007) */
+export function isCashOrBankHead(h: { code?: any; headtype?: any; parent_code?: any }): boolean {
+    const type = String(h.headtype ?? '').trim().toUpperCase();
+    const code = String(h.code ?? '').trim().toUpperCase();
+    return type === 'CINH' || type === 'BANK' || code === 'A1001' || String(h.parent_code ?? '').trim().toUpperCase() === 'A1007';
+}
+
+/** ES-869: regular / emergency loan heads */
+export function isLoanHead(h: { code?: any; headtype?: any }): boolean {
+    const type = String(h.headtype ?? '').trim().toUpperCase();
+    const code = String(h.code ?? '').trim().toUpperCase();
+    return type === 'RLN' || type === 'ALN' || code === 'A1002' || code === 'A1047';
+}
+
 @Injectable()
 export class JournalTransferService {
     private readonly logger = new Logger(JournalTransferService.name);
@@ -101,12 +115,24 @@ export class JournalTransferService {
             // never join back to a real head in Trial Balance / General Ledger / Balance Sheet.
             const uniqueCodes = [...new Set(normalizedCodes)];
             const validHeads = await queryRunner.query(
-                `SELECT code FROM headmaster WHERE UPPER(TRIM(code)) = ANY($1)`, [uniqueCodes]
+                `SELECT code, headtype, parent_code FROM headmaster WHERE UPPER(TRIM(code)) = ANY($1)`, [uniqueCodes]
             );
             const validCodeSet = new Set(validHeads.map((h: any) => h.code.toString().trim().toUpperCase()));
             const invalidCodes = uniqueCodes.filter(code => !validCodeSet.has(code));
             if (invalidCodes.length > 0) {
                 throw new BadRequestException(`Unknown head code(s): ${invalidCodes.join(', ')}`);
+            }
+            // ES-868: a journal moves no cash. A cash-in-hand or bank head here would change the ledger cash with no
+            // Cash Book line, so ledger cash and the Cash Book would differ. Use a receipt / payment voucher for cash.
+            const cashHeads = validHeads.filter((h: any) => isCashOrBankHead(h)).map((h: any) => h.code.toString().trim());
+            if (cashHeads.length > 0) {
+                throw new BadRequestException(`Cash / bank head(s) ${cashHeads.join(', ')} cannot be used in a Journal Transfer because no cash is moved. Use a Receipt or Payment voucher.`);
+            }
+            // ES-869: loan heads are maintained by the loan screens (loan_master and the loan sub-ledger); a journal on
+            // them would change the ledger and the member balance but not the loan record.
+            const loanHeads = validHeads.filter((h: any) => isLoanHead(h)).map((h: any) => h.code.toString().trim());
+            if (loanHeads.length > 0) {
+                throw new BadRequestException(`Loan head(s) ${loanHeads.join(', ')} cannot be used in a Journal Transfer because the loan record would not change. Use the loan screens (disbursement, repayment, re-agreement).`);
             }
 
             // Reject any member number that doesn't exist — an unvalidated mbno posts a

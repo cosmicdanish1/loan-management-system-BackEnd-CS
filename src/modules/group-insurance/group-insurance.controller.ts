@@ -14,12 +14,14 @@ import { GroupInsuranceService } from './group-insurance.service';
 export class GroupInsuranceController {
   constructor(private readonly service: GroupInsuranceService) {}
 
+  @RequireMenuAction('GROUP_INSURANCE') // ES-1021
   @Get('context')
   @ApiOperation({ summary: 'Financial years and the insurance run already posted for each' })
   async context() {
     return { success: true, data: await this.service.context() };
   }
 
+  @RequireMenuAction('GROUP_INSURANCE') // ES-1021
   @Get('runs/:id')
   @ApiOperation({ summary: 'One posted run with the per-member charges' })
   async runDetail(
@@ -31,6 +33,7 @@ export class GroupInsuranceController {
     return { success: true, data: await this.service.runDetail(id, { search, limit: Math.min(Number(limit) || 100, 500), offset: Math.max(Number(offset) || 0, 0) }) };
   }
 
+  @RequireMenuAction('GROUP_INSURANCE') // ES-1021
   @Post('preview')
   @ApiOperation({ summary: 'Calculate the per-member charges for a lump sum without posting anything' })
   async preview(@Body() body: any) {

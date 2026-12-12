@@ -9,7 +9,7 @@ import { DataSource } from 'typeorm';
  */
 export type ChangeAuditAction =
     | 'HEAD_ADD' | 'HEAD_UPDATE' | 'HEAD_DELETE'
-    | 'OPENING_SAVE' | 'OPENING_APPLY' | 'TREE_REBUILD';
+    | 'OPENING_SAVE' | 'OPENING_APPLY' | 'TREE_REBUILD' | 'PL_YEAR_END';
 
 let tableReady: Promise<void> | null = null;
 

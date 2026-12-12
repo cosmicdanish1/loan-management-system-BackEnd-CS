@@ -285,16 +285,21 @@ export class RdBalanceEventsService {
             // placed between the check above and this point (a loan being
             // disbursed at the same moment) is now visible, and the withdrawal
             // must not slip past it.
+            // ES-1013: the minimum-balance check above ran before this member was serialised, so two withdrawals sent
+            // together both passed it against the same holdings. Repeat the whole check under the lock.
             const lockedNow = await this.getLockedAmount(mbno, queryRunner);
-            if (lockedNow > locked) {
-                const holdingsNow = await this.getTotalCurrentHoldings(mbno, yearcode);
-                if (holdingsNow - amount < minBalance + lockedNow) {
-                    throw new BadRequestException(
-                        `₹${lockedNow.toLocaleString('en-IN')} of this member's RD was just locked as security for a Loan Against RD, ` +
-                        `so this withdrawal can no longer be made. Maximum withdrawable now: ` +
-                        `₹${Math.max(0, holdingsNow - lockedNow - minBalance).toLocaleString('en-IN')}.`,
-                    );
-                }
+            const holdingsNow = await this.getTotalCurrentHoldings(mbno, yearcode, queryRunner);
+            if (holdingsNow - amount < minBalance + lockedNow) {
+                throw new BadRequestException(
+                    lockedNow > locked
+                        ? `₹${lockedNow.toLocaleString('en-IN')} of this member's RD was just locked as security for a Loan Against RD, ` +
+                          `so this withdrawal can no longer be made. Maximum withdrawable now: ` +
+                          `₹${Math.max(0, holdingsNow - lockedNow - minBalance).toLocaleString('en-IN')}.`
+                        : `Another withdrawal for this member was just recorded. Withdrawal would leave ` +
+                          `₹${(holdingsNow - amount).toLocaleString('en-IN')}, below the required minimum of ` +
+                          `₹${minBalance.toLocaleString('en-IN')}. Maximum withdrawable now: ` +
+                          `₹${Math.max(0, holdingsNow - lockedNow - minBalance).toLocaleString('en-IN')}.`,
+                );
             }
 
             const openingPotRows = await queryRunner.query(

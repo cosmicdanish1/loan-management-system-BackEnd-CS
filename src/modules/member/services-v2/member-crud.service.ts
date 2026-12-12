@@ -453,6 +453,23 @@ export class MemberCrudService {
             && (changed('memb_date') || (!blank(d?.dor) ? changed('dor') : changed('date_of_retirement')))) {
             bad('dor', 'Retirement date', 'FIELD_DATE_ORDER', 'Retirement date cannot be before the membership date.');
         }
+        // ES-886: Y / N flags are whitelisted, gender is stored upper-case, Aadhaar / PAN are stored in one normal form
+        for (const [field, label] of [['isactive', 'Active flag'], ['flg_retire', 'Retired flag']] as const) {
+            const v = d?.[field];
+            if (!blank(v) && changed(field) && !/^[YN]$/i.test(String(v).trim())) bad(field, label, 'FIELD_FORMAT', `${label} must be Y or N.`);
+            else if (!blank(v) && /^[yn]$/.test(String(v).trim())) d[field] = String(v).trim().toUpperCase();
+        }
+        if (!blank(d?.sex) && /^[mfot]$/i.test(String(d.sex).trim())) d.sex = String(d.sex).trim().toUpperCase();
+        if (!blank(d?.aadharno) && /^\d{12}$/.test(String(d.aadharno).replace(/[\s-]/g, ''))) {
+            const a = String(d.aadharno).replace(/[\s-]/g, '');
+            if (/^0{12}$/.test(a) && changed('aadharno')) bad('aadharno', 'Aadhaar number', 'FIELD_FORMAT', 'Aadhaar number cannot be all zeros.');
+            else d.aadharno = a;
+        }
+        if (!blank(d?.pan_no) && /^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(String(d.pan_no).trim())) d.pan_no = String(d.pan_no).trim().toUpperCase();
+        {
+            const digits = String(d?.phoneno ?? '').replace(/\D/g, '');
+            if (digits.length === 10 && changed('phoneno') && !/^[6-9]\d{9}$/.test(digits)) bad('phoneno', 'Phone number', 'FIELD_FORMAT', 'A 10-digit mobile number must start with 6, 7, 8 or 9.');
+        }
         if (problems.length) {
             throw new BadRequestException({
                 statusCode: 400, error: 'Bad Request', code: 'VALIDATION_FAILED',
@@ -571,12 +588,59 @@ export class MemberCrudService {
             const msg = rangeProblem('Monthly Contribution', md, rules.RULE_MEMBER_MD_MIN, rules.RULE_MEMBER_MD_MAX);
             if (msg) problems.push({ field: 'monthly_contribution', label: 'Monthly contribution', code: 'FIELD_RANGE', message: msg });
         }
+        // ES-782: the wing must be a real wing code and the office must belong to it. Only checked when the value is new or changed,
+        // so members already stored with an old value stay editable.
+        let wing = String(d?.wingno ?? '').trim();
+        const office = String(d?.officeno ?? '').trim();
+        if (wing && (!existing || wing !== String(existing.wingno ?? '').trim())) {
+            // a wing NAME that matches exactly one wing is turned into its code
+            const byCode = await this.dataSource.query(`SELECT 1 FROM wingmast WHERE wingno::text = $1 LIMIT 1`, [wing]);
+            if (!byCode?.length) {
+                const byName = await this.dataSource.query(`SELECT wingno FROM wingmast WHERE upper(trim(wname)) = upper($1)`, [wing]);
+                if (byName?.length === 1) { wing = String(byName[0].wingno).trim(); d.wingno = wing; }
+            }
+        }
+        const wingChanged = !existing || wing !== String(existing.wingno ?? '').trim();
+        const officeChanged = !existing || office !== String(existing.officeno ?? '').trim();
+        if (wing && wingChanged) {
+            const w = await this.dataSource.query(`SELECT 1 FROM wingmast WHERE wingno::text = $1 LIMIT 1`, [wing]);
+            if (!w || w.length === 0) {
+                problems.push({ field: 'wingno', label: 'Wing', code: 'WING_UNKNOWN', message: `Wing "${wing}" does not exist. Send the wing code, not the name.` });
+            }
+        }
+        if (wing && office && (wingChanged || officeChanged) && !problems.some((p) => p.field === 'wingno')) {
+            const o = await this.dataSource.query(`SELECT 1 FROM division_master WHERE officeno::text = $1 AND wingno::text = $2 LIMIT 1`, [office, wing]);
+            if (!o || o.length === 0) {
+                problems.push({ field: 'officeno', label: 'Office', code: 'OFFICE_NOT_IN_WING', message: `Office "${office}" does not belong to wing "${wing}".` });
+            }
+        }
+        // ES-886: the office must exist, and Aadhaar / PAN belong to one member (same idea as the Personal Number, ES-652).
+        // Only a new or changed value is checked, so members already stored stay editable.
+        if (office && /^\d{1,9}$/.test(office) && officeChanged) {
+            const o = await this.dataSource.query(`SELECT 1 FROM division_master WHERE officeno::text = $1 LIMIT 1`, [office]);
+            if (!o || o.length === 0) problems.push({ field: 'officeno', label: 'Office', code: 'OFFICE_UNKNOWN', message: `Office "${office}" does not exist.` });
+        }
+        for (const [field, label] of [['aadharno', 'Aadhaar number'], ['pan_no', 'PAN']] as const) {
+            const v = String(d?.[field] ?? '').trim();
+            if (!v || (existing && String(existing[field] ?? '').trim().toUpperCase() === v.toUpperCase())) continue;
+            const dup = await this.dataSource.query(
+                `SELECT mbno FROM member_master WHERE upper(btrim(${field})) = upper($1) AND ($2::text IS NULL OR mbno::text <> $2) LIMIT 1`,
+                [v, mbno],
+            );
+            if (dup?.length) problems.push({ field, label, code: 'FIELD_DUPLICATE', message: `This ${label} is already registered to member ${dup[0].mbno}.` });
+        }
+        // ES-883: the Active switch must not change a member's status silently; Member Status keeps the reason and the history
+        const flagOf = (v: any): string => { const s = String(v ?? '').trim().toUpperCase(); return s === '1' ? 'Y' : s === '0' ? 'N' : s; };
+        // a member stored with no flag at all (blank) may still be given one, which repairs the row
+        if (existing && flagOf(d?.isactive) !== '' && flagOf(existing.isactive) !== '' && flagOf(d.isactive) !== flagOf(existing.isactive)) {
+            problems.push({ field: 'isactive', label: 'Active flag', code: 'USE_MEMBER_STATUS', message: 'Active / Inactive cannot be changed here. Use the Member Status window, which records the reason and the history.' });
+        }
         if (problems.length) {
             throw new BadRequestException({ statusCode: 400, error: 'Bad Request', code: 'VALIDATION_FAILED', message: problems.map((p) => p.message), errors: problems });
         }
     }
 
-    async saveMemberMaster(memberData: any) {
+    async saveMemberMaster(memberData: any, postedBy?: string) {
         if (typeof memberData?.pfno === 'string') memberData.pfno = memberData.pfno.trim(); // spaces never count (ES-652)
         for (const f of ['dor', 'date_of_retirement', 'supanuationdate']) {
             if (MemberCrudService.isPlaceholderDate(memberData?.[f])) memberData[f] = null;
@@ -608,6 +672,7 @@ export class MemberCrudService {
             if (memberData.date_of_retirement && !memberData.dor) {
                 memberData.dor = memberData.date_of_retirement;
             }
+            const dorSent = 'dor' in memberData || 'date_of_retirement' in memberData;
             memberData.dor = memberData.dor || null;
             if (memberData.mbno && memberData.mbno !== 'auto') {
                 // Update existing member
@@ -626,30 +691,51 @@ export class MemberCrudService {
           RETURNING *
         `;
 
-                const result = await this.dataSource.query(updateQuery, [
-                    memberData.mbno, memberData.prefix, memberData.f_name, memberData.m_name,
-                    memberData.l_name, memberData.sex, memberData.desig, memberData.present_address,
-                    memberData.permanent_address, memberData.wingno, memberData.officeno, memberData.age,
-                    memberData.dob, memberData.dor, 'gross_salary' in memberData ? memberData.gross_salary : (existing?.gross_salary ?? 0), memberData.basic_pay,
-                    memberData.nominee_name, memberData.nominee_address, memberData.nominee_relation,
-                    memberData.declare_date, memberData.memb_date, memberData.pfno, memberData.flg_insured,
-                    memberData.insureamt, memberData.remarks, memberData.dept_name, memberData.isactive,
-                    memberData.flg_retire, memberData.aadharno, memberData.phoneno, memberData.pan_no,
-                    memberData.frs_no, memberData.fathers_name, memberData.branchmsno,
-                    memberData.supanuationdate || null, memberData.compulsory_deposit || 0,
-                    memberData.share_amount || 0, memberData.cast_category || '',
+                // ES-885: a field the caller did not send keeps its stored value (it used to be overwritten with NULL / 0)
+                const m: any = { ...memberData };
+                if (existing) {
+                    for (const k of Object.keys(existing)) if (m[k] === undefined) m[k] = existing[k];
+                    if (!dorSent) m.dor = existing.dor ?? existing.date_of_retirement ?? null;
+                    // the Active flag is changed only through Member Status (ES-883)
+                    if (existing.isactive !== null && existing.isactive !== undefined && String(existing.isactive).trim() !== '') m.isactive = existing.isactive;
+                }
+                // ES-1020: the member row and the funds / category rows are one unit
+                const updateRunner = this.dataSource.createQueryRunner();
+                await updateRunner.connect();
+                await updateRunner.startTransaction();
+                let updatedRows: any[];
+                try {
+                const result = await updateRunner.query(updateQuery, [
+                    memberData.mbno, m.prefix, m.f_name, m.m_name,
+                    m.l_name, m.sex, m.desig, m.present_address,
+                    m.permanent_address, m.wingno, m.officeno, m.age,
+                    m.dob, m.dor, 'gross_salary' in m ? m.gross_salary : (existing?.gross_salary ?? 0), m.basic_pay,
+                    m.nominee_name, m.nominee_address, m.nominee_relation,
+                    m.declare_date, m.memb_date, m.pfno, m.flg_insured,
+                    m.insureamt, m.remarks, m.dept_name, m.isactive,
+                    m.flg_retire, m.aadharno, m.phoneno, m.pan_no,
+                    m.frs_no, m.fathers_name, m.branchmsno,
+                    m.supanuationdate || null, m.compulsory_deposit || 0,
+                    m.share_amount || 0, m.cast_category || '',
                     // Joining date / email: a caller that does not send them leaves the stored value alone
-                    'date_of_appt' in memberData ? (memberData.date_of_appt || null) : (existing?.date_of_appt ?? null),
-                    'email' in memberData ? (String(memberData.email ?? '').trim() || null) : (existing?.email ?? null),
+                    'date_of_appt' in m ? (m.date_of_appt || null) : (existing?.date_of_appt ?? null),
+                    'email' in m ? (String(m.email ?? '').trim() || null) : (existing?.email ?? null),
                 ]);
 
                 // A pg UPDATE ... RETURNING through TypeORM answers [rows, rowCount]; unwrap it so an update returns the
                 // same single row object as a create, and an unknown member number is a 404, not a silent 201. (ES-311)
-                const updatedRows: any[] = Array.isArray(result[0]) ? result[0] : result;
+                updatedRows = Array.isArray(result[0]) ? result[0] : result;
                 if (!updatedRows || updatedRows.length === 0) {
                     throw new NotFoundException(`Member ${memberData.mbno} not found`);
                 }
-                await this.saveFundsAndCategory(this.dataSource, String(memberData.mbno).trim(), memberData);
+                await this.saveFundsAndCategory(updateRunner, String(memberData.mbno).trim(), memberData);
+                await updateRunner.commitTransaction();
+                } catch (e) {
+                    if (updateRunner.isTransactionActive) await updateRunner.rollbackTransaction();
+                    throw e;
+                } finally {
+                    await updateRunner.release();
+                }
                 return updatedRows[0];
             } else {
                 // Insert new member - use shared sequence generator
@@ -720,10 +806,10 @@ export class MemberCrudService {
                     // the monthly RD amount from the joining month.
                     if (compulsoryDeposit > 0) {
                         await this.postInitialCompulsoryDeposit(
-                            queryRunner, memberNumber, compulsoryDeposit, memberData.username || 'system', workDay,
+                            queryRunner, memberNumber, compulsoryDeposit, postedBy || 'system', workDay,
                         );
                         await this.setupInitialRd(
-                            queryRunner, memberNumber, compulsoryDeposit, memberData.username || 'system', workDay,
+                            queryRunner, memberNumber, compulsoryDeposit, postedBy || 'system', workDay,
                         );
                     }
 

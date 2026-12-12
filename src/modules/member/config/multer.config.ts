@@ -27,6 +27,10 @@ const safeExtension = (mimetype: unknown, fallback: string): string => EXTENSION
 export const photoUploadConfig: MulterOptions = {
   storage: diskStorage({
     destination: (req, _file, callback) => {
+      // ES-925: only the three real photo types get a folder (an unknown name used to create one per request)
+      if (!['profile', 'doc_front', 'doc_back'].includes(String(req.params.type))) {
+        return callback(new BadRequestException(`Unknown photo type: ${sanitizeSegment(req.params.type, '')}`), '');
+      }
       const type = sanitizeSegment(req.params.type, 'general');
       const dir = `./uploads/photos/${type}`;
       fs.mkdirSync(dir, { recursive: true });

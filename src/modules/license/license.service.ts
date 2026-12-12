@@ -183,6 +183,18 @@ export class LicenseService implements OnModuleInit {
       }
     }
 
+    // ES-1019: a key that ends sooner than the licence already running must not replace it (this route is public)
+    const running = await this.licenseRepo
+      .createQueryBuilder('l')
+      .where('l.status = :st', { st: LicenseStatus.ACTIVE })
+      .orderBy('l.expires_at', 'DESC')
+      .getOne();
+    if (running?.expires_at && running.key !== cleanKey && parsed.expiryDate.getTime() < new Date(running.expires_at).getTime()) {
+      throw new BadRequestException(
+        `This key ends on ${parsed.expiryDate.toISOString().slice(0, 10)}, before the current license (${new Date(running.expires_at).toISOString().slice(0, 10)}). It was not applied.`,
+      );
+    }
+
     const graceEndsAt = new Date(parsed.expiryDate.getTime() + parsed.graceDays * MS_PER_DAY);
 
     const license = await this.licenseRepo.manager.transaction(async (m) => {

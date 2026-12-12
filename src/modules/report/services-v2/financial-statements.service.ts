@@ -366,8 +366,14 @@ export class FinancialStatementsService {
 
         // Calculate totals
         const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-        const totalLiabilities = round2(liabilityRows.reduce((sum: number, r: any) => sum + r.closingBalance, 0));
-        const totalAssets = round2(assetRows.reduce((sum: number, r: any) => sum + r.closingBalance, 0));
+        // ES-979: the suppress options only hide rows; heads that carry an opening balance but no movement still belong in
+        // the totals, so the totals are summed over ALL heads of each side (plus the period-result line), not the shown rows.
+        const sideTotal = (maincd: number) => allRows
+            .filter((r: any) => r.maincd === maincd)
+            .reduce((sum: number, r: any) => sum + (parseFloat(r.closingbalance) || 0), 0);
+        const netLine = Math.abs(netResult) > 0.004 ? Math.abs(netResult) : 0;
+        const totalLiabilities = round2(sideTotal(1) + (netResult >= 0 ? netLine : 0));
+        const totalAssets = round2(sideTotal(2) + (netResult < 0 ? netLine : 0));
 
         return {
             success: true,

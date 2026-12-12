@@ -88,9 +88,9 @@ export class DataConsistencyService {
     if (!this.summary) {
       this.summary = this.dataSource.query(
         `SELECT mbno::text AS mbno, count(*) AS n,
-                SUM(CASE WHEN trans_type = 'DR' THEN (trans_amt * 10000)::bigint ELSE 0 END) AS dr,
-                SUM(CASE WHEN trans_type = 'CR' THEN (trans_amt * 10000)::bigint ELSE 0 END) AS cr,
-                SUM(CASE WHEN code = 'L1004' THEN CASE WHEN trans_type = 'CR' THEN (trans_amt * 10000)::bigint WHEN trans_type = 'DR' THEN -(trans_amt * 10000)::bigint ELSE 0 END ELSE 0 END) AS net,
+                SUM(CASE WHEN trans_type IN ('DR', 'P') THEN (trans_amt * 10000)::bigint ELSE 0 END) AS dr,
+                SUM(CASE WHEN trans_type IN ('CR', 'R') THEN (trans_amt * 10000)::bigint ELSE 0 END) AS cr,
+                SUM(CASE WHEN code = 'L1004' THEN CASE WHEN trans_type IN ('CR', 'R') THEN (trans_amt * 10000)::bigint WHEN trans_type IN ('DR', 'P') THEN -(trans_amt * 10000)::bigint ELSE 0 END ELSE 0 END) AS net,
                 count(*) FILTER (WHERE trans_amt <= 0) AS nonpos
            FROM ledger GROUP BY mbno`);
     }

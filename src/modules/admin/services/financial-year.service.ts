@@ -1,5 +1,8 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
-import { lockLedgerIds } from '../../shared/utils/ledger-lock';
+import { ensureChangeAuditTable, writeChangeAudit } from '../../shared/utils/change-audit';
+import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
+import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
+import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { FinancialYear } from '../entities/financial-year.entity';
@@ -246,38 +249,36 @@ export class FinancialYearService {
                 memberEntriesWritten++;
             }
 
-            // Archive member fund balances (CD, MD, Share)
+            // Archive member fund balances (CD, MD, MD1, Share) as at the year end, from the ledger.
+            // ES-872: this used to read fundsmaster opening balance + the MONTHLY instalment (cdamt / mdamt / shareamt),
+            // which is not the member's balance. These heads are credit-normal: balance = credits - debits up to the
+            // year-end date, per member and per head.
             const fundBalances = await queryRunner.query(`
-                SELECT mbno::text,
-                    COALESCE(cdopbal, 0) + COALESCE(cdamt, 0) as cd_bal,
-                    COALESCE(mdopbal, 0) + COALESCE(mdamt, 0) as md_bal,
-                    COALESCE(shareopbal, 0) + COALESCE(shareamt, 0) as shr_bal
-                FROM fundsmaster
-            `);
+                SELECT l.mbno::text AS mbno,
+                    SUM(CASE WHEN l.code = 'L1004' THEN (CASE WHEN l.trans_type = 'CR' THEN 1 ELSE -1 END) * l.trans_amt::numeric ELSE 0 END) as cd_bal,
+                    SUM(CASE WHEN l.code = 'L1002' THEN (CASE WHEN l.trans_type = 'CR' THEN 1 ELSE -1 END) * l.trans_amt::numeric ELSE 0 END) as md_bal,
+                    SUM(CASE WHEN l.code = 'L1045' THEN (CASE WHEN l.trans_type = 'CR' THEN 1 ELSE -1 END) * l.trans_amt::numeric ELSE 0 END) as md1_bal,
+                    SUM(CASE WHEN l.code = 'L1001' THEN (CASE WHEN l.trans_type = 'CR' THEN 1 ELSE -1 END) * l.trans_amt::numeric ELSE 0 END) as shr_bal
+                FROM ledger l
+                WHERE l.code IN ('L1004', 'L1002', 'L1045', 'L1001')
+                  AND l.mbno IS NOT NULL AND l.mbno <> 0
+                  AND l.trans_type IN ('CR', 'DR')
+                  AND l.trans_date <= $1::timestamp
+                GROUP BY l.mbno
+            `, [fy.endDate]);
 
             for (const row of fundBalances) {
-                const cd = parseFloat(row.cd_bal) || 0;
-                const md = parseFloat(row.md_bal) || 0;
-                const shr = parseFloat(row.shr_bal) || 0;
-
-                if (cd !== 0) {
+                const entries: Array<[string, number]> = [
+                    ['CD', parseFloat(row.cd_bal) || 0],
+                    ['MD', parseFloat(row.md_bal) || 0],
+                    ['MD1', parseFloat(row.md1_bal) || 0],
+                    ['SHR', parseFloat(row.shr_bal) || 0],
+                ];
+                for (const [accType, amount] of entries) {
+                    if (amount === 0) continue;
                     await queryRunner.query(
-                        `INSERT INTO yearend_member (yearcode, acc_type, mbno, balance) VALUES ($1, 'CD', $2, ROUND($3::numeric, 2))`,
-                        [yearCode, row.mbno, cd]
-                    );
-                    memberEntriesWritten++;
-                }
-                if (md !== 0) {
-                    await queryRunner.query(
-                        `INSERT INTO yearend_member (yearcode, acc_type, mbno, balance) VALUES ($1, 'MD', $2, ROUND($3::numeric, 2))`,
-                        [yearCode, row.mbno, md]
-                    );
-                    memberEntriesWritten++;
-                }
-                if (shr !== 0) {
-                    await queryRunner.query(
-                        `INSERT INTO yearend_member (yearcode, acc_type, mbno, balance) VALUES ($1, 'SHR', $2, ROUND($3::numeric, 2))`,
-                        [yearCode, row.mbno, shr]
+                        `INSERT INTO yearend_member (yearcode, acc_type, mbno, balance) VALUES ($1, $2, $3, ROUND($4::numeric, 2))`,
+                        [yearCode, accType, row.mbno, amount]
                     );
                     memberEntriesWritten++;
                 }
@@ -368,6 +369,11 @@ export class FinancialYearService {
         if (isNaN(parsedDate.getTime())) {
             throw new BadRequestException('Balance transfer failed: transfer date is not a valid date');
         }
+        // ES-998: a given date is taken as a plain YYYY-MM-DD day; without one the Day-End working date is used (not the PC clock)
+        const givenDay = transferDate ? String(transferDate).slice(0, 10) : '';
+        if (transferDate && !/^\d{4}-\d{2}-\d{2}$/.test(givenDay)) {
+            throw new BadRequestException('Balance transfer failed: transfer date must be YYYY-MM-DD');
+        }
 
         this.logger.log(`Performing balance transfer from ${fromAccount} to ${toAccount} of amount ${amount} by ${username}`);
 
@@ -376,6 +382,9 @@ export class FinancialYearService {
         await queryRunner.startTransaction();
 
         try {
+            const postingDay = givenDay || (await resolvePostingDate(queryRunner, 'FIN_YEAR_BALANCE_TRANSFER')).date;
+            // ES-998: a closed Day-End day or a closed financial year cannot receive the transfer
+            await assertPostingDateOpen(queryRunner, postingDay);
             const fromHead = await queryRunner.query(`SELECT code, head_name FROM headmaster WHERE code = $1`, [fromAccount]);
             const toHead = await queryRunner.query(`SELECT code, head_name FROM headmaster WHERE code = $1`, [toAccount]);
 
@@ -409,15 +418,26 @@ export class FinancialYearService {
             const ledgerIdResult = await queryRunner.query(`SELECT COALESCE(MAX(ledgerid), 0) + 1 as next FROM ledger`);
             let nextLedgerId = parseInt(ledgerIdResult[0]?.next || '1');
 
-            await queryRunner.query(`
-                INSERT INTO ledger (ledgerid, trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username)
-                VALUES ($1, $2, $3, 'DR', $4, 0, 0, 'OTH', $5, '', 'JV', 'T', 0, $6, $7)
-            `, [nextLedgerId, nextNo, transferDate || new Date(), fromAccount, amount, description || 'Balance Transfer', username]);
+            // ES-998: one voucher number and one trans_no for both legs, and a voucher header, so the transfer can be shown
+            const voucherNo = await generateVoucherNo(queryRunner, 'J');
 
             await queryRunner.query(`
                 INSERT INTO ledger (ledgerid, trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username)
-                VALUES ($1, $2, $3, 'CR', $4, 0, 0, 'OTH', $5, '', 'JV', 'T', 0, $6, $7)
-            `, [nextLedgerId + 1, nextNo + 1, transferDate || new Date(), toAccount, amount, description || 'Balance Transfer', username]);
+                VALUES ($1, $2, $3::date, 'DR', $4, 0, 0, 'OTH', $5, $8, 'JV', 'T', 0, $6, $7)
+            `, [nextLedgerId, nextNo, postingDay, fromAccount, amount, description || 'Balance Transfer', username, voucherNo]);
+
+            await queryRunner.query(`
+                INSERT INTO ledger (ledgerid, trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username)
+                VALUES ($1, $2, $3::date, 'CR', $4, 0, 0, 'OTH', $5, $8, 'JV', 'T', 0, $6, $7)
+            `, [nextLedgerId + 1, nextNo, postingDay, toAccount, amount, description || 'Balance Transfer', username, voucherNo]);
+
+            await lockNextId(queryRunner, 'vouchers', 'id');
+            const vid = Number((await queryRunner.query(`SELECT COALESCE(MAX(id), 0) + 1 AS n FROM vouchers`))[0].n);
+            await queryRunner.query(
+                `INSERT INTO vouchers (id, "voucherNumber", "voucherDate", "voucherType", "totalAmount", description, "payeeName", status, remarks, "createdAt")
+                 VALUES ($1, $2, $3::date, 'JOURNAL', $4, $5, '', 'POSTED', 'FY_BALANCE_TRANSFER', NOW())`,
+                [vid, voucherNo, postingDay, amount, `Balance transfer ${fromAccount} to ${toAccount}`.slice(0, 250)],
+            );
 
             await queryRunner.commitTransaction();
             return { success: true, message: `Balance of ${amount} transferred from ${fromAccount} to ${toAccount} successfully.` };
@@ -590,6 +610,9 @@ export class FinancialYearService {
             }
             const reserveCode = reserveHead[0].code;
 
+            // ES-1031: remember every opening balance before the year end changes them, for the audit row
+            const opBefore = await queryRunner.query(`SELECT code, op_bal::float AS op_bal FROM headmaster`);
+
             // Step 3: Carry forward A/L/R heads — set op_bal = closing_bal from yearend_head
             await queryRunner.query(`
                 UPDATE headmaster hm
@@ -615,6 +638,24 @@ export class FinancialYearService {
                 `UPDATE headmaster SET op_bal = 0 WHERE pflag IN ('I', 'E') AND code <> ALL($1::text[])`,
                 [PL_YEAR_END_EXCLUDED_HEAD_CODES]
             );
+
+            // ES-1031: P&L Year End rewrites the opening balance of every head and adds the profit to the reserve; leave a trace
+            try {
+                await ensureChangeAuditTable(this.dataSource);
+                const opAfter = await queryRunner.query(`SELECT code, op_bal::float AS op_bal FROM headmaster`);
+                const was = new Map<string, number>(opBefore.map((r: any) => [String(r.code), Number(r.op_bal) || 0]));
+                const changes = opAfter
+                    .filter((r: any) => Math.abs((Number(r.op_bal) || 0) - (was.get(String(r.code)) ?? 0)) > 0.004)
+                    .map((r: any) => ({ code: r.code, old: was.get(String(r.code)) ?? 0, new: Number(r.op_bal) || 0 }));
+                await writeChangeAudit(queryRunner, {
+                    action: 'PL_YEAR_END', changedBy: username, yearcode: yearCode, headCode: reserveCode,
+                    newValue: { profit, totalIncome, totalExpense, changed: changes.length, changes: changes.slice(0, 500) },
+                    note: changes.length > 500 ? `only the first 500 of ${changes.length} changes are listed` : undefined,
+                });
+            } catch (e: any) {
+                this.logger.warn(`P&L Year End audit row not written: ${e?.message}`);
+                throw e;
+            }
 
             // Step 6: Create new financial year row (dates +1 year)
             const newYearCode = yearCode + 1;

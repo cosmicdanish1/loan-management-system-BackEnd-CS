@@ -141,7 +141,7 @@ export class BalanceService {
     const where = filters.join(' AND ');
 
     const opening = await this.dataSource.query(
-      `SELECT COALESCE(SUM(CASE WHEN trans_type = 'CR' THEN trans_amt ELSE -trans_amt END), 0) AS balance
+      `SELECT COALESCE(SUM(CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END), 0) AS balance
          FROM ledger WHERE ${where} AND trans_date < $${params.length + 1}`,
       [...params, from],
     );
@@ -150,7 +150,7 @@ export class BalanceService {
     // the "to" day is included in full
     const toEnd = new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1);
     const rows = await this.dataSource.query(
-      `SELECT trans_no::text AS trans_no, trans_date, trans_type, trans_amt, receipt_vchr_no, narration
+      `SELECT trans_no::text AS trans_no, code, trans_date, trans_type, trans_amt, receipt_vchr_no, narration
          FROM ledger WHERE ${where} AND trans_date >= $${params.length + 1} AND trans_date < $${params.length + 2}
         ORDER BY trans_date ASC, trans_no ASC, ledgerid ASC`,
       [...params, from, toEnd],
@@ -161,7 +161,7 @@ export class BalanceService {
     let totalCredits = 0;
     const transactions: AccountStatementTransaction[] = rows.map((r: any) => {
       const amount = Number(r.trans_amt) || 0;
-      const isCredit = r.trans_type === 'CR';
+      const isCredit = r.trans_type === 'CR' || r.trans_type === 'R';
       const debitAmount = isCredit ? 0 : amount;
       const creditAmount = isCredit ? amount : 0;
       running = round2(running + creditAmount - debitAmount);
@@ -175,6 +175,7 @@ export class BalanceService {
         creditAmount,
         balance: running,
         voucherNumber: r.receipt_vchr_no || undefined,
+        headCode: r.code || undefined,
       };
     });
 

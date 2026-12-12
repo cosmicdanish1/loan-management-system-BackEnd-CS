@@ -153,7 +153,20 @@ export class BackupService {
     }
   }
 
+  /** ES-1015: one restore at a time (two parallel psql --single-transaction runs would fight over the same database). */
+  private static restoreRunning = false;
+
   async restoreDatabase(backupFilename: string): Promise<RestoreResult> {
+    if (BackupService.restoreRunning) throw new BadRequestException('Another restore is already running. Wait for it to finish.');
+    BackupService.restoreRunning = true;
+    try {
+      return await this.restoreDatabaseUnlocked(backupFilename);
+    } finally {
+      BackupService.restoreRunning = false;
+    }
+  }
+
+  private async restoreDatabaseUnlocked(backupFilename: string): Promise<RestoreResult> {
     try {
       const backupPath = this.resolveBackupFile(backupFilename);
 
@@ -467,7 +480,7 @@ export class BackupService {
 
       const oldBackups = backups.filter(backup =>
         backup.createdAt < cutoffDate &&
-        backup.filename.startsWith('auto_')
+        (backup.filename.startsWith('auto_') || backup.filename.startsWith('dayend_'))
       );
 
       for (const backup of oldBackups) {

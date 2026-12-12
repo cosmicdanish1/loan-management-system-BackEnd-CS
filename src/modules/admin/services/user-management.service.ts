@@ -245,6 +245,9 @@ export class UserManagementService implements OnModuleInit {
     try {
       await qr.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`userrights:${userid}`]);
       await qr.query(`DELETE FROM userrights WHERE userid = $1`, [userid]);
+      // ES-1025: remember that the person's own list was set, so an EMPTY list means "no rights" and not "use the level defaults"
+      await qr.query(`ALTER TABLE usermaster ADD COLUMN IF NOT EXISTS own_rights_set boolean NOT NULL DEFAULT false`);
+      await qr.query(`UPDATE usermaster SET own_rights_set = true WHERE userid = $1`, [userid]);
       if (menuIds.length > 0) {
         await qr.query(`INSERT INTO userrights (userid, menuid) SELECT $1, m FROM unnest($2::int[]) AS m ON CONFLICT DO NOTHING`, [userid, menuIds]);
       }
@@ -295,8 +298,7 @@ export class UserManagementService implements OnModuleInit {
     if (UserManagementService.isUnrestrictedLevel(um.userLevel?.userlevel ?? '')) {
       throw new BadRequestException('Administrators and SYSTEM users always have every right, so their window rights cannot be set.');
     }
-    if (ids.length === 0) throw new BadRequestException('A user needs at least one window right.');
-    await this.replaceUserRights(id, ids);
+    await this.replaceUserRights(id, ids); // ES-1025: an empty list is allowed and means no window rights
     return { userid: id, count: ids.length };
   }
 
@@ -475,10 +477,6 @@ export class UserManagementService implements OnModuleInit {
     const ownMenuIds = (updateUserDto as any).menuIds !== undefined ? await this.cleanMenuIds((updateUserDto as any).menuIds) : null;
     const levelBefore = userMaster.userlevelid;
     // ES-788: refuse an empty rights list BEFORE anything is saved (it used to be refused after the other fields were stored).
-    if (ownMenuIds !== null && ownMenuIds.length === 0 && !(updateUserDto.role !== undefined && UserManagementService.isUnrestrictedLevel(String(updateUserDto.role)))
-      && !UserManagementService.isUnrestrictedLevel(userMaster.userLevel?.userlevel ?? '')) {
-      throw new BadRequestException('A user needs at least one window right.');
-    }
 
     // The last enabled administrator can be neither demoted nor disabled, whichever endpoint is used (ES-400)
     const currentRole = roleFromLegacyLevel(userMaster.userLevel?.userlevel || '');
@@ -540,7 +538,6 @@ export class UserManagementService implements OnModuleInit {
     if (unrestricted) {
       if (updated.userlevelid !== levelBefore) await this.replaceUserRights(updated.userid, []);
     } else if (ownMenuIds !== null) {
-      if (ownMenuIds.length === 0) throw new BadRequestException('A user needs at least one window right.');
       await this.replaceUserRights(updated.userid, ownMenuIds);
     } else if (updated.userlevelid !== levelBefore) {
       await this.replaceUserRights(updated.userid, await this.levelDefaultMenuIds(updated.userlevelid));

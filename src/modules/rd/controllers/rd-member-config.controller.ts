@@ -12,7 +12,7 @@ import { RdMemberConfigService } from '../services/rd-member-config.service';
 export class RdMemberConfigController {
     constructor(private readonly service: RdMemberConfigService) { }
 
-    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC') // ES-464
+    @RequireMenuAction('RD_MEMBER_SETUP', 'RD_AC_OPENING', 'PASS_RD_AC') // ES-464, ES-997
     @Post(':mbno/:yearcode')
     @ApiOperation({ summary: "Set a member's monthly RD amount for a financial year" })
     async setMonthlyAmount(
@@ -27,12 +27,8 @@ export class RdMemberConfigController {
         // The FIRST amount a member gets in a year counts from the start of the current month: there is no older amount
         // to protect, and without this a member set up after the 5th showed nothing due for the current month. Later
         // changes keep the rule on the screen (each month uses the amount in effect on its due date).
-        let effectiveFrom: Date | undefined;
-        if (!(await this.service.hasAmount(mbno, yearcode))) {
-            const now = new Date();
-            effectiveFrom = new Date(now.getFullYear(), now.getMonth(), 1);
-        }
-        await this.service.setMonthlyAmount(mbno, yearcode, Number(body.monthlyRdAmount), actingUser, effectiveFrom);
+        // ES-783: the service picks the date (first amount = start of the Day-End working month, later change = working date)
+        await this.service.setMonthlyAmount(mbno, yearcode, Number(body.monthlyRdAmount), actingUser);
         // No manual {success,data} wrapper here -- the global
         // TransformInterceptor (main.ts) already wraps every controller's
         // return value in {success,statusCode,message,data,timestamp}.

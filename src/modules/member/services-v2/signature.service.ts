@@ -237,7 +237,9 @@ export class SignatureService {
     }
 
     async uploadPhotoMaster(mbno: string, filePath: string, type: string): Promise<void> {
-        const col = this.photoColumn(type);
+        // ES-925: an unknown type removes the file the upload already stored, like an unknown member does
+        let col: string;
+        try { col = this.photoColumn(type); } catch (err) { try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ } throw err; }
         const rows = await this.requireMemberOrCleanup(
             mbno, filePath, `SELECT mbno, ${col} FROM member_master WHERE mbno = $1`,
         );

@@ -156,8 +156,9 @@ export class ActivationService {
 
     const ok = this.crypto.safeEqualHex(this.crypto.keyedHash(normalizeCode(input.code)), rows[0].code_hash);
     if (!ok) {
-      const attempts = Number(rows[0].wrong_attempts) + 1;
-      await this.ds.query(`UPDATE mobile_activation_code SET wrong_attempts = $2, burned = $3 WHERE id = $1`, [rows[0].id, attempts, attempts >= MAX_CODE_ATTEMPTS]);
+      // ES-909: atomic counter (parallel guesses used to share one value)
+      const upd: any[] = await this.ds.query(`UPDATE mobile_activation_code SET wrong_attempts = wrong_attempts + 1, burned = (wrong_attempts + 1 >= $2) WHERE id = $1 RETURNING wrong_attempts`, [rows[0].id, MAX_CODE_ATTEMPTS]);
+      const attempts = Number(upd?.[0]?.wrong_attempts ?? Number(rows[0].wrong_attempts) + 1);
       return fail(attempts >= MAX_CODE_ATTEMPTS ? 'code_burned' : 'wrong_code', member.mbno);
     }
     const acct: any[] = await this.ds.query(`SELECT status FROM mobile_account WHERE mbno = $1`, [member.mbno]);

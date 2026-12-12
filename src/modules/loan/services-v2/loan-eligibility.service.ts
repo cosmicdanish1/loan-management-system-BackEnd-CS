@@ -269,7 +269,27 @@ export class LoanEligibilityService {
         }
         const found = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno = $1::numeric LIMIT 1`, [m]);
         if (found.length === 0) throw new NotFoundException(`Member ${m} not found`);
-        return this.checkEligibility(m, loanAmount, type, undefined, limitOptions);
+        const status = await this.checkEligibility(m, loanAmount, type, undefined, limitOptions);
+        // ES-806: the save refuses an amount above the Max Amount on the loan type's own card in Business Rules (busrules.*maxloanamt),
+        // so the panel must say the same; before, it read only the general RLN limit for every type.
+        const cardCol = ({ RLN: 'rlnmaxloanamt', ALN: 'alnmaxloanamt' } as Record<string, string>)[type];
+        if (cardCol && Number(loanAmount) > 0) {
+            let cardMax = 0;
+            try {
+                const r = await this.dataSource.query(`SELECT ${cardCol} AS max_amt FROM busrules ORDER BY appdate DESC LIMIT 1`);
+                cardMax = Number(r?.[0]?.max_amt) || 0;
+            } catch { cardMax = 0; }
+            if (cardMax > 0) {
+                const label = type === 'ALN' ? 'Emergency' : 'Regular';
+                if (status.maxLimit > cardMax) status.maxLimit = cardMax;
+                if (Number(loanAmount) > cardMax) {
+                    status.withinMaxLimit = false;
+                    status.isEligible = false;
+                    status.message = `Loan amount exceeds the maximum ₹${cardMax.toLocaleString('en-IN')} for ${label} loans set in Business Rules.`;
+                }
+            }
+        }
+        return status;
     }
 
     async checkEligibility(

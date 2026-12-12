@@ -234,6 +234,25 @@ export class RdRepaymentService {
             await assertPostingDateOpen(qr, paidDate); // ES-458
             await qr.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`rd_repay_${mbno}`]);
 
+            // ES-845: the lock above serialises repeated / parallel submits for this member, so this read is reliable. A month that is
+            // already fully paid is not paid again (a double click, or a stale screen, would book the cash twice), and the month's total
+            // can not run past 10 times the instalment (the same typo guard as a single payment).
+            const already = await qr.query(
+                `SELECT paid_amount, expected_amount FROM rd_installment_ledger
+                  WHERE mbno = $1 AND yearcode = $2 AND installment_month = $3 AND installment_year = $4`,
+                [mbno, yearcode, installmentMonth, installmentYear],
+            );
+            if (already[0]) {
+                const paidSoFar = Number(already[0].paid_amount) || 0;
+                const dueSoFar = Number(already[0].expected_amount) || 0;
+                if (dueSoFar > 0 && paidSoFar >= dueSoFar) {
+                    throw new BadRequestException(`${installmentMonth}/${installmentYear} is already fully paid (₹${paidSoFar.toLocaleString('en-IN')} of ₹${dueSoFar.toLocaleString('en-IN')}). Nothing more is taken for this month.`);
+                }
+                if (dueSoFar > 0 && paidSoFar + amount > dueSoFar * 10) {
+                    throw new BadRequestException(`With this payment the month would hold ₹${(paidSoFar + amount).toLocaleString('en-IN')}, more than 10 times the instalment ₹${dueSoFar.toLocaleString('en-IN')}. Check the amount.`);
+                }
+            }
+
             // a second payment for the month ADDS to the first (before, it replaced it)
             const saved = await qr.query(
                 `INSERT INTO rd_installment_ledger
@@ -257,6 +276,7 @@ export class RdRepaymentService {
                 text: `RD/CD ${installmentMonth}/${installmentYear} instalment`,
                 description: `RD/CD ${installmentMonth}/${installmentYear} - ${narration || 'Collected at counter'}`,
                 remarks: 'RD_CD_COUNTER', username: recordedBy,
+                createBalanceIfMissing: true, // ES-847: a member created without a starting deposit has no balance row yet; the first payment creates it
             });
 
             await qr.commitTransaction();

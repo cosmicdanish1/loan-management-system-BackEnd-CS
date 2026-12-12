@@ -24,6 +24,7 @@ import {
 import { AgreementData } from './reagreement-agreement.layout';
 import { ReagreementDocumentService } from './reagreement-document.service';
 import { lockLedgerIds, lockNextId } from '../../../shared/utils/ledger-lock';
+import { ensureVoucherAuditTable } from '../../../shared/utils/voucher-audit';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../../shared/utils/posting-date';
 
 // ------------------------------------------------------------------ constants
@@ -666,6 +667,27 @@ export class LoanReagreementService {
         }, { excludeReagreementId: ra.id });
         this.assertValid(quote);
         const neu = quote.neu!, pos = quote.position!, old = quote.old!;
+        // ES-856: a re-agreement obeys the same card limits as a normal sanction (Business Rules, per loan type): the maximum number of
+        // installments, and a rate below the card rate needs a reason.
+        {
+            const instCol = ({ RLN: 'rlnmaxnoinst', ALN: 'alnmaxnoinst', ELN: 'elnmaxnoinst' } as Record<string, string>)[String(ra.loantype ?? '').trim().toUpperCase()];
+            if (instCol) {
+                let cardMaxInst = 0;
+                try {
+                    const rows = await this.dataSource.query(`SELECT ${instCol} AS max_inst FROM busrules ORDER BY appdate DESC LIMIT 1`);
+                    cardMaxInst = Number(rows?.[0]?.max_inst) || 0;
+                } catch { cardMaxInst = 0; }
+                if (cardMaxInst > 0 && neu.installments > cardMaxInst) {
+                    throw new BadRequestException(`${neu.installments} installments is more than the maximum ${cardMaxInst} set in Business Rules for this loan type.`);
+                }
+            }
+            const cardRate = await resolveLoanRateDefaults(this.dataSource, String(ra.loantype));
+            if (Number(neu.rate) < cardRate.rate - 0.0001) {
+                const rateReason = String(data.rateOverrideReason ?? '').trim();
+                if (!rateReason) throw new BadRequestException(`The rate ${neu.rate}% is below the Business Rules rate ${cardRate.rate}% for this loan type. Give a reason for the lower rate.`);
+                if (rateReason.length > 200) throw new BadRequestException('The reason for the rate change can be at most 200 characters.');
+            }
+        }
         const workingDay = toYmd(postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_REAGREEMENT')).date)); // ES-615
         const sanctionDate = data.sanctionDate ? (parseYmd(String(data.sanctionDate)) ? String(data.sanctionDate).slice(0, 10) : workingDay) : workingDay;
 
@@ -816,7 +838,7 @@ export class LoanReagreementService {
         // lock the old loan and make sure it is still the same active loan
         const oldLoan = await this.loadOldLoan(qr, String(ra.mbno), String(ra.old_loancaseno), ra.loantype, true);
         if (!oldLoan || num(oldLoan.balance) <= 0 || oldLoan.consolidated_into_loancaseno !== null) {
-            throw new Error(`Old loan case ${ra.old_loancaseno} is no longer active; reject this voucher`);
+            throw new BadRequestException(`Old loan case ${ra.old_loancaseno} is no longer active; reject this voucher`);
         }
 
         // ES-615: posted on the voucher's own date (raised on the Day-End working date); if that day has been closed since,
@@ -904,7 +926,8 @@ export class LoanReagreementService {
             `SELECT penalrate, rate_override_reason FROM loan_pending WHERE loancaseno::text = $1 AND application_kind = 'REAGREEMENT' LIMIT 1`,
             [String(newCase)]);
         if (lpOverride[0] && lpOverride[0].penalrate !== null && String(lpOverride[0].rate_override_reason ?? '').trim() !== '') {
-            await qr.query(`UPDATE loan_master SET penal_override = $1 WHERE loancaseno::text = $2`, [num(lpOverride[0].penalrate), String(newCase)]);
+            await qr.query(`ALTER TABLE loan_master ADD COLUMN IF NOT EXISTS penal_override numeric(6,2)`); // ES-1001: idempotent, as the migration
+            await qr.query(`UPDATE loan_master SET penal_override = $1 WHERE mbno = $3 AND loancaseno::text = $2 AND loantype = $4`, [num(lpOverride[0].penalrate), String(newCase), mbno, ra.loantype]); // ES-1001: member + type too
         }
 
         // old EMI may still be deducted from salary for the delay months -> reuse the payroll-lag mechanism
@@ -1023,6 +1046,11 @@ export class LoanReagreementService {
     // Cancel (before pass)
     // ======================================================================
     async cancel(id: number | string, reason: string, ctx: ReagreementContext) {
+        // ES-857: a cancellation always carries a reason (at least 5 characters, like Reverse / Reject)
+        reason = String(reason ?? '').trim();
+        if (reason.length < 5) throw new BadRequestException('A reason of at least 5 characters is required to cancel a re-agreement.');
+        if (reason.length > 500) throw new BadRequestException('The reason can have at most 500 characters.');
+        await ensureVoucherAuditTable(this.dataSource); // outside the transaction so the DDL commits on its own
         const qr = this.dataSource.createQueryRunner();
         await qr.connect();
         await qr.startTransaction();
@@ -1035,6 +1063,17 @@ export class LoanReagreementService {
             if (ra.status === 'VOUCHERED' && ra.voucher_no) {
                 const v = await qr.query(`SELECT status FROM vouchers WHERE "voucherNumber" = $1`, [ra.voucher_no]);
                 if (v[0] && v[0].status !== 'PENDING') throw new BadRequestException(`Voucher ${ra.voucher_no} is ${v[0].status}; reverse it in Pass Transactions first`);
+                // ES-857: keep an audit copy of the voucher and its staged lines, like a rejection in Pass Transactions does
+                const header = (await qr.query(`SELECT * FROM vouchers WHERE "voucherNumber" = $1`, [ra.voucher_no]))[0];
+                if (header) {
+                    const staged = await qr.query(
+                        `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.trans_no), '[]'::jsonb) AS r FROM transactions t WHERE t.receipt_vchr_no = $1`, [ra.voucher_no]);
+                    await qr.query(
+                        `INSERT INTO voucher_reversal_audit (voucher_no, voucher_type, voucher_date, total_amount, loan_case_no, reversed_by, reason, snapshot, action)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'REJECTED')`,
+                        [ra.voucher_no, header.voucherType ?? null, header.voucherDate ?? null, header.totalAmount ?? null, String(ra.new_loancaseno),
+                         ctx.actor || 'system', `Re-agreement ${ra.reagreement_no} cancelled: ${reason}`.slice(0, 500), JSON.stringify({ voucher: header, transactions: staged[0]?.r ?? [] })]);
+                }
                 await qr.query(`DELETE FROM transactions WHERE receipt_vchr_no = $1`, [ra.voucher_no]);
                 await qr.query(`DELETE FROM vouchers WHERE "voucherNumber" = $1`, [ra.voucher_no]);
             }

@@ -346,6 +346,43 @@ export class PassTransactionService {
                      FOR UPDATE`,
                     [loan.mbno, loan.loantype, String(loan.loancaseno)]
                 );
+                // ES-1028: an old loan that still has a pending NR Repayment voucher cannot be absorbed (that voucher would become
+                // unpassable); the user must pass or reject it first.
+                if (existingActiveLoans.length > 0) {
+                    const pendingRepay = await queryRunner.query(
+                        `SELECT voucher_no, loancaseno::text AS loancaseno FROM loan_repayment_holds
+                          WHERE mbno::text = $1 AND status = 'PENDING' AND loancaseno::text = ANY($2::text[])`,
+                        [String(loan.mbno), existingActiveLoans.map((r: any) => String(r.loancaseno))],
+                    ).catch(() => []);
+                    if (pendingRepay.length > 0) {
+                        throw new BadRequestException(
+                            `Loan consolidation blocked: old loan ${pendingRepay[0].loancaseno} has a pending repayment voucher (${pendingRepay[0].voucher_no}). ` +
+                            `Pass or reject it first, then pass this loan.`);
+                    }
+                    // ES-852: the same for an old loan that has a pending early-closure voucher or an open re-agreement; absorbing it
+                    // would make those vouchers unpassable (they say "loan is no longer active")
+                    const oldCases = existingActiveLoans.map((r: any) => String(r.loancaseno));
+                    const pendingClosure = await queryRunner.query(
+                        `SELECT voucher_no, loancaseno::text AS loancaseno FROM loan_early_closure_holds
+                          WHERE mbno::text = $1 AND status = 'PENDING' AND loancaseno::text = ANY($2::text[])`,
+                        [String(loan.mbno), oldCases],
+                    ).catch(() => []);
+                    if (pendingClosure.length > 0) {
+                        throw new BadRequestException(
+                            `Loan consolidation blocked: old loan ${pendingClosure[0].loancaseno} has a pending early-closure voucher (${pendingClosure[0].voucher_no}). ` +
+                            `Pass or reject it first, then pass this loan.`);
+                    }
+                    const openReagreement = await queryRunner.query(
+                        `SELECT reagreement_no, old_loancaseno::text AS loancaseno FROM loan_reagreements
+                          WHERE mbno::text = $1 AND status IN ('APPLIED', 'SANCTIONED', 'VOUCHERED') AND old_loancaseno::text = ANY($2::text[])`,
+                        [String(loan.mbno), oldCases],
+                    ).catch(() => []);
+                    if (openReagreement.length > 0) {
+                        throw new BadRequestException(
+                            `Loan consolidation blocked: old loan ${openReagreement[0].loancaseno} has an open re-agreement (${openReagreement[0].reagreement_no}). ` +
+                            `Pass or cancel it first, then pass this loan.`);
+                    }
+                }
                 const existingBalanceTotal = existingActiveLoans.reduce(
                     (sum: number, r: any) => sum + (parseFloat(r.balance) || 0), 0
                 );
@@ -594,9 +631,12 @@ export class PassTransactionService {
                 // so the penalty engine charges it. Without a reason the stored penalrate is just the snapshot and
                 // Business Rules keep applying.
                 if (!isNaN(lpPenal) && lpPenal >= 0 && String(loan.rate_override_reason ?? '').trim() !== '') {
+                    // ES-1001: the column comes from an idempotent migration; Pass must not fail on a database that has not run it yet
+                    await queryRunner.query(`ALTER TABLE loan_master ADD COLUMN IF NOT EXISTS penal_override numeric(6,2)`);
+                    // ES-1001: by member + case + type (case numbers are shared by several members), never by case number alone
                     await queryRunner.query(
-                        `UPDATE loan_master SET penal_override = $1 WHERE loancaseno::text = $2`,
-                        [lpPenal, String(loan.loancaseno)]);
+                        `UPDATE loan_master SET penal_override = $1 WHERE mbno = $3 AND loancaseno::text = $2 AND loantype = $4`,
+                        [lpPenal, String(loan.loancaseno), loan.mbno, loan.loantype]);
                 }
 
                 // Freeze this agreement's balance basis and principal EMI.
@@ -828,7 +868,8 @@ export class PassTransactionService {
                 // silent under-funding.
                 const totalWithheld = round2(oldClosureInterestTotal + shareRdDeductionTotal);
                 if (totalWithheld > sanctionedAmt) {
-                    throw new Error(
+                    // ES-853: a business refusal, so it answers 400 (a plain Error was HTTP 500)
+                    throw new BadRequestException(
                         `Loan consolidation blocked for member ${loan.mbno} (${loan.loantype}): total `
                         + `withholding (oldClosureInterest ₹${oldClosureInterestTotal} + RD/Share shortfall `
                         + `₹${shareRdDeductionTotal} = ₹${totalWithheld}) exceeds the fresh disbursement of `
@@ -1317,6 +1358,15 @@ export class PassTransactionService {
             await queryRunner.commitTransaction();
             console.log(`[PassTransaction] ✅ Transaction passed successfully: ${voucherNo}`);
 
+            // ES-1034: an NR Repayment voucher is a payment on the loan too; a next-month early closure waiting on it may now be passed.
+            // After the commit, and never able to fail the pass that is already done.
+            if (header.sourceModule === LOAN_REPAYMENT_SOURCE_MODULE) {
+                try {
+                    const h = await this.dataSource.query(`SELECT mbno::text AS mbno, loancaseno::text AS loancaseno FROM loan_repayment_holds WHERE voucher_no = $1`, [voucherNo]);
+                    if (h[0]) await this.loanRepaymentService.runAfterPaymentHooks(h[0].mbno, h[0].loancaseno);
+                } catch { /* logged by the hook */ }
+            }
+
             return {
                 success: true,
                 message: 'Transaction posted successfully',
@@ -1615,9 +1665,12 @@ export class PassTransactionService {
         }
         if (rows.length > 0) {
             await queryRunner.query(
-                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = $5::date, receipt_vchr_no = $4
+                // ES-1012: the receipt settles the month, so the open balance goes down by what was received (never below 0);
+                // otherwise the Demand List / short recovery still showed it Unpaid and EMI reminders still went out.
+                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = $5::date, receipt_vchr_no = $4,
+                        balance_for_month = GREATEST(0, COALESCE(balance_for_month, 0) - $6::numeric)
                   WHERE mbno = $1 AND demand_for_year = $2 AND demand_for_month = $3`,
-                [mbno, year, monthNo, voucherNo, header.voucherDate]);
+                [mbno, year, monthNo, voucherNo, header.voucherDate, total]);
         } else {
             const office = await queryRunner.query(`SELECT officeno FROM member_master WHERE mbno = $1`, [mbno]);
             await queryRunner.query(
@@ -1634,11 +1687,16 @@ export class PassTransactionService {
 
     /** Undo applyDemandReceipt: drop the trace rows, and un-post (or remove, if built by hand) the member's demand row. */
     private async undoDemandReceipt(queryRunner: QueryRunner, voucherNo: string): Promise<void> {
+        // ES-1012: give back the open balance the receipt took off (capped at the month's total demand).
+        const paid = Number((await queryRunner.query(
+            `SELECT COALESCE(SUM(trans_amt), 0) AS t FROM demand_receipt WHERE receipt_vchr_no = $1`, [voucherNo]))[0]?.t) || 0;
         await queryRunner.query(`DELETE FROM demand_receipt WHERE receipt_vchr_no = $1`, [voucherNo]);
         await queryRunner.query(`DELETE FROM demand_master WHERE receipt_vchr_no = $1 AND sd = 'H'`, [voucherNo]);
         await queryRunner.query(
-            `UPDATE demand_master SET demand_posted = 'N', passflag = 'N', dmnd_post_date = NULL, receipt_vchr_no = '' WHERE receipt_vchr_no = $1`,
-            [voucherNo]);
+            `UPDATE demand_master SET demand_posted = 'N', passflag = 'N', dmnd_post_date = NULL, receipt_vchr_no = '',
+                    balance_for_month = LEAST(COALESCE(totaldemand, 0), COALESCE(balance_for_month, 0) + $2::numeric)
+              WHERE receipt_vchr_no = $1`,
+            [voucherNo, paid]);
     }
     /**
      * Member-balance column moved by a posted journal line, keyed by the head code. Only the two loan

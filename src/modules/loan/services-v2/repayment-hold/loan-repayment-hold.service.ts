@@ -237,7 +237,7 @@ export class LoanRepaymentHoldService {
               WHERE loancaseno::text = $1 AND mbno = $2 AND loantype = $3 FOR UPDATE`,
             [hold.loancaseno, hold.mbno, hold.loantype]);
         const loan = loanRows[0];
-        if (!loan || num(loan.balance) <= 0) throw new Error(`Loan ${hold.loancaseno} is no longer active; reject this voucher`);
+        if (!loan || num(loan.balance) <= 0) throw new BadRequestException(`Loan ${hold.loancaseno} is no longer active; reject this voucher`);
         if (Math.abs(num(loan.balance) - num(plan.expectedLoanBalance)) > BALANCE_TOLERANCE) {
             throw new BadRequestException(
                 `Loan ${hold.loancaseno} changed since this repayment was raised (balance ₹${round2(num(loan.balance))}, was ₹${round2(num(plan.expectedLoanBalance))}). Reject this voucher and raise a new repayment.`);

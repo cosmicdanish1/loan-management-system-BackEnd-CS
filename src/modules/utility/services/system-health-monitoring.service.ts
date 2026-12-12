@@ -10,6 +10,7 @@ import { FixedDeposit } from '../../deposit/entities/fixed-deposit.entity';
 import { Transaction } from '../../transaction/entities/transaction.entity';
 import { DataConsistencyService, DataConsistencyReport } from './data-consistency.service';
 import * as os from 'os';
+import * as v8 from 'v8';
 import * as fs from 'fs';
 import * as path from 'path';
 import { LessThan } from 'typeorm';
@@ -391,7 +392,9 @@ export class SystemHealthMonitoringService {
       memoryUsage: {
         used: memUsage.heapUsed,
         total: memUsage.heapTotal,
-        percentage: (memUsage.heapUsed / memUsage.heapTotal) * 100,
+        // ES-991: heapTotal is the heap V8 has committed so far (grows on demand), so heapUsed/heapTotal sits at 85-95 %
+        // on any healthy Node process. The real ceiling is heap_size_limit.
+        percentage: (memUsage.heapUsed / (v8.getHeapStatistics().heap_size_limit || memUsage.heapTotal)) * 100,
       },
       cpuUsage: process.cpuUsage().user / 1000000, // Convert to seconds
       activeUsers: 0, // Would need session tracking
@@ -579,26 +582,53 @@ export class SystemHealthMonitoringService {
   private async checkForAlerts(healthMetrics: SystemHealthMetrics): Promise<void> {
     const now = new Date();
 
+    // ES-991: alerts raised by these checks clear themselves when the condition is gone
+    const stillTrue = new Set<string>();
+    const raise = (type: 'CRITICAL' | 'WARNING' | 'INFO', component: string, message: string) => {
+      stillTrue.add(`${component}|${message}`);
+      this.createAlert(type, component, message, now);
+    };
+    const autoMessages = [
+      ['Database', 'Database connection is critical'],
+      ['Application', 'Memory usage is critically high'],
+      ['Application', 'Memory usage is high'],
+      ['Application', 'Error rate is too high'],
+      ['Database', 'Critical data integrity issues found'],
+    ];
+
     // Check for critical database issues
     if (healthMetrics.database.connectionStatus === 'CRITICAL') {
-      this.createAlert('CRITICAL', 'Database', 'Database connection is critical', now);
+      raise('CRITICAL', 'Database', 'Database connection is critical');
     }
 
     // Check for high memory usage
     if (healthMetrics.application.memoryUsage.percentage > 90) {
-      this.createAlert('CRITICAL', 'Application', 'Memory usage is critically high', now);
+      raise('CRITICAL', 'Application', 'Memory usage is critically high');
     } else if (healthMetrics.application.memoryUsage.percentage > 75) {
-      this.createAlert('WARNING', 'Application', 'Memory usage is high', now);
+      raise('WARNING', 'Application', 'Memory usage is high');
     }
 
     // Check for high error rate
     if (healthMetrics.application.errorRate > 10) {
-      this.createAlert('CRITICAL', 'Application', 'Error rate is too high', now);
+      raise('CRITICAL', 'Application', 'Error rate is too high');
     }
 
     // Check for data integrity issues
     if (healthMetrics.database.dataIntegrity.status === 'CRITICAL_ISSUES') {
-      this.createAlert('CRITICAL', 'Database', 'Critical data integrity issues found', now);
+      raise('CRITICAL', 'Database', 'Critical data integrity issues found');
+    }
+
+    for (const alert of this.activeAlerts) {
+      if (!alert.resolved && autoMessages.some(([c, m]) => c === alert.component && m === alert.message) && !stillTrue.has(`${alert.component}|${alert.message}`)) {
+        alert.resolved = true;
+        alert.resolvedAt = now;
+      }
+    }
+    // keep the list bounded: drop the oldest resolved alerts beyond 200
+    if (this.activeAlerts.length > 200) {
+      const keep = this.activeAlerts.filter(a => !a.resolved);
+      const resolved = this.activeAlerts.filter(a => a.resolved).slice(-Math.max(0, 200 - keep.length));
+      this.activeAlerts = [...keep, ...resolved].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     }
   }
 
@@ -685,6 +715,6 @@ export class SystemHealthMonitoringService {
           this.performanceMetrics.delete(key);
         }
       }
-    }, 60 * 60 * 1000);
+    }, 60 * 60 * 1000).unref(); // ES-991: do not keep the process alive
   }
 }

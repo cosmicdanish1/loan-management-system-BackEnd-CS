@@ -181,7 +181,6 @@ describe('window rights of one user (ES-645)', () => {
     ['negative ids', [-1], /list of window ids/],
     ['fractions', [1.5], /list of window ids/],
     ['unknown windows, named', [1, 9999], /Unknown window right: 9999/],
-    ['an empty list', [], /at least one window right/],
   ])('refuses %s with a 400 and writes nothing', async (_n, body, text) => {
     const { svc, qr } = build();
     const p = svc.setUserMenuRights(7, body as any);
@@ -227,12 +226,14 @@ describe('window rights of one user (ES-645)', () => {
     await b.svc.updateUser(7, { role: 'auditor', menuIds: [3] } as any, 99);
     expect(b.qr.query.mock.calls.find((c: any[]) => /INSERT INTO userrights/.test(c[0]))[1]).toEqual([7, [3]]);
   });
-  it('rights sent with an edit that keeps the level replace the current ones; an empty list is refused', async () => {
+  it('rights sent with an edit that keeps the level replace the current ones; an empty list means no rights (ES-1025)', async () => {
     const a = build();
     await a.svc.updateUser(7, { firstName: 'X', menuIds: [1, 13] } as any, 99);
     expect(a.qr.query.mock.calls.find((c: any[]) => /INSERT INTO userrights/.test(c[0]))[1]).toEqual([7, [1, 13]]);
     const b = build();
-    await expect(b.svc.updateUser(7, { menuIds: [] } as any, 99)).rejects.toThrow(/at least one window right/);
+    await b.svc.updateUser(7, { menuIds: [] } as any, 99);
+    expect(b.qr.query.mock.calls.some((c: any[]) => /INSERT INTO userrights/.test(c[0]))).toBe(false);
+    expect(b.qr.query.mock.calls.some((c: any[]) => /own_rights_set = true/.test(c[0]))).toBe(true);
   });
   it('an edit with no rights and no level change leaves the rights alone', async () => {
     const { svc, qr } = build();

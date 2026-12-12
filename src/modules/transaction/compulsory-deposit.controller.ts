@@ -9,18 +9,21 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 export class CompulsoryDepositController {
     constructor(private readonly cdService: CompulsoryDepositService) { }
 
+    @RequireMenuAction('COMPULSORY_DEPOSIT_TRANSACTION', 'COMPULSORY_DEPOSIT_LEGACY') // ES-1005
     @Get('members')
     @ApiOperation({ summary: 'Get list of members for CD transaction matrix' })
     async getMembers() {
         return this.cdService.getCDAccountList();
     }
 
+    @RequireMenuAction('COMPULSORY_DEPOSIT_TRANSACTION', 'COMPULSORY_DEPOSIT_LEGACY') // ES-1005
     @Get('income-heads')
     @ApiOperation({ summary: 'Get Income Ledger heads from main table' })
     async getIncomeHeads() {
         return this.cdService.getIncomeHeads();
     }
 
+    @RequireMenuAction('COMPULSORY_DEPOSIT_TRANSACTION', 'COMPULSORY_DEPOSIT_LEGACY') // ES-1005
     @Get('charge-heads')
     @ApiOperation({ summary: 'Heads a CD charge can be credited to' })
     async getChargeHeads() {

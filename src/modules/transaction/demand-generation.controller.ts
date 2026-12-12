@@ -79,6 +79,11 @@ export class DemandGenerationController {
         if (!monthNum || !yearNum) {
             throw new BadRequestException(`Invalid month/year: ${body.month} ${body.year}`);
         }
+        // ES-902: a demand year must be a sensible year around today (a typo like 2030 created months that never post)
+        const thisYear = new Date().getFullYear();
+        if (yearNum < 2015 || yearNum > thisYear + 1) {
+            throw new BadRequestException(`Demand year ${yearNum} is outside the allowed range 2015 to ${thisYear + 1}`);
+        }
         if (!body.data || body.data.length === 0) {
             return { success: false, message: 'No records to process.' };
         }

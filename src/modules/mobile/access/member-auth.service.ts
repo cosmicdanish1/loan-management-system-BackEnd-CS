@@ -70,17 +70,18 @@ export class MemberAuthService {
 
     const ok = await bcrypt.compare(input.mpin, a.mpin_hash || DUMMY_HASH);
     if (!ok) {
-      const attempts = Number(a.failed_attempts) + 1;
+      // ES-909: the counter is raised inside the database in one statement, so parallel wrong guesses cannot share one value
+      const bumped: any[] = await this.ds.query(`UPDATE mobile_account SET failed_attempts = failed_attempts + 1 WHERE mbno = $1 RETURNING failed_attempts`, [a.mbno]);
+      const attempts = Number(bumped?.[0]?.failed_attempts ?? Number(a.failed_attempts) + 1);
       const lock = attempts >= MAX_MPIN_TRIES;
       const delay = delayAfter(attempts);
       await this.ds.query(
         `UPDATE mobile_account
-            SET failed_attempts = $2,
-                status = CASE WHEN $3 THEN 'LOCKED' ELSE status END,
-                locked_until = CASE WHEN $4 > 0 THEN now() + ($4 || ' seconds')::interval ELSE locked_until END,
+            SET status = CASE WHEN $2 THEN 'LOCKED' ELSE status END,
+                locked_until = CASE WHEN $3 > 0 THEN now() + ($3 || ' seconds')::interval ELSE locked_until END,
                 updated_at = now()
           WHERE mbno = $1`,
-        [a.mbno, attempts, lock, delay],
+        [a.mbno, lock, delay],
       );
       await this.audit.log({ event: lock ? 'MPIN_LOCKED' : 'LOGIN', result: 'FAIL', mbno: a.mbno, ...ctx, detail: { reason: 'wrong_mpin', attempts } });
       if (lock) {

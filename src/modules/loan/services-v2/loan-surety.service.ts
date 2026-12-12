@@ -136,10 +136,17 @@ export class LoanSuretyService {
                 caseNo
             ]);
 
-            if (smResult.length > 0) {
-                console.log(`[LoanSurety] ✅ Updated suretymaster for member: ${memberNo}`);
-            } else {
-                console.log(`[LoanSurety] ⚠️ No suretymaster record found for member: ${memberNo} (this is okay - not all loans have suretymaster entries)`);
+            // ES-805: TypeORM answers UPDATE ... RETURNING as [rows, count], so the row list is smResult[0]; when this case has no
+            // suretymaster row yet it is inserted, so saakh-score and member-complete-detail see the new sureties.
+            const smRows: any[] = Array.isArray(smResult?.[0]) ? smResult[0] : (Array.isArray(smResult) ? smResult.filter((r: any) => r && typeof r === 'object') : []);
+            let smSaved = smRows.length > 0;
+            if (!smSaved && (isSurety(suretyData.surety1) || isSurety(suretyData.surety2))) {
+                await queryRunner.query(
+                    `INSERT INTO suretymaster (mbno, amount, g1mbno, g2mbno, g1amt, g2amt, addflag, loancaseno)
+                     VALUES ($1, 0, $2, $3, 0, 0, 'N', $4)`,
+                    [memberNo, suretyData.surety1 || 0, suretyData.surety2 || 0, caseNo]
+                );
+                smSaved = true;
             }
 
             await queryRunner.commitTransaction();
@@ -152,7 +159,7 @@ export class LoanSuretyService {
                 loanCaseNo: caseNo,
                 updatedTables: {
                     loan_pending: true,
-                    suretymaster: smResult.length > 0
+                    suretymaster: smSaved
                 }
             };
 

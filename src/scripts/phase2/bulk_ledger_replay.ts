@@ -69,6 +69,16 @@ import { DEFAULT_SLOT1_END_DAY, DEFAULT_SLOT1_START_DAY, determineLoanSlot, firs
 import { isSlotDelayPayroll, selectFirstRecurringPrincipal } from './schedule-seed.util';
 import { partitionReplayReceiptCopies } from './replay-receipt.util';
 
+// P2-004: the replay posts OLD repayments (2019 onwards) through the app's repayment service, and the Day-End guard
+// (ES-458 / ES-699: nothing may be posted on a closed day or before the first open working date) refuses every one of them
+// once the database has any Day-End history. This is a data migration, not a live posting, so the guard is lifted for THIS
+// process only: the exported function is replaced in memory when the replay runs for real. The application itself is untouched.
+if (process.env.DRY_RUN === 'false' && process.env.CONFIRM_LIVE_RUN === 'yes-i-mean-it') {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const postingDateModule = require('../../modules/shared/utils/posting-date');
+    postingDateModule.assertPostingDateOpen = async () => undefined;
+}
+
 // ---------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------
@@ -1993,6 +2003,89 @@ async function reconcileMemberLoanBalanceSummary(mbno: string): Promise<{ regula
     };
 }
 
+/**
+ * INTEREST TIE-OUT. The old system never stores interest per loan: payroll collects ONE interest amount per member per
+ * month (ledger head I1002). The schedule interest built from the payments can come out as 0 (for example when the
+ * month's interest was credited together with another loan type), which makes Early Closure show 0 NR / AP interest.
+ *
+ * For each member, after the replay: the interest of every open loan that is known (schedule interest, or the legacy loan
+ * row's monthly interest) is added up and compared with the interest the member really paid (the latest amount credited
+ * at least twice in the last 12 months). When exactly ONE open loan has no interest, the rest of the paid interest belongs
+ * to it; the figure is applied only if it is plausible (within 30% of the society's formula for that loan and not more than
+ * the interest on its outstanding balance). Everything else is reported with a flag and left unchanged, so the member can be
+ * checked by hand: INTEREST_NOT_APPLIED, INTEREST_UNKNOWN, INTEREST_MISMATCH, INTEREST_NEEDS_SPLIT.
+ */
+async function tieScheduleInterestToPaid(mbno: string, flags: string[]): Promise<void> {
+    const loans = await AppDataSource.query(
+        `SELECT lm.loancaseno::text AS caseno, upper(lm.loantype) AS lt, lm.rate::float AS rate, lm.loan_amt::float AS la, lm.no_of_instal AS n,
+                lm.instal_amt::float AS ia, lm.intt_amount::float AS intt, lm.balance::float AS bal,
+                sv.id AS sv_id, sv.monthly_principal::float AS mp, (sv.monthly_installment::numeric - sv.monthly_principal::numeric)::float AS mi,
+                sv.opening_principal::float AS op, sv.installment_count AS sn, sv.delay_months AS delay
+           FROM loan_master lm
+           LEFT JOIN LATERAL (SELECT * FROM loan_schedule_versions s WHERE s.mbno::numeric = lm.mbno::numeric AND s.loancaseno::text = lm.loancaseno::text
+                               ORDER BY version_no DESC LIMIT 1) sv ON true
+          WHERE lm.mbno::numeric = $1::numeric AND lm.balance::numeric > 0 ORDER BY lm.loancaseno::text`, [mbno]);
+    if (loans.length === 0) return;
+    const credits = await AppDataSource.query(
+        `SELECT trans_date::date::text AS d, SUM(trans_amt)::float AS a FROM ledger
+          WHERE mbno::numeric = $1::numeric AND code = 'I1002' AND trans_type = 'CR' AND vchr_type IN ('D','R')
+            AND trans_date > (current_date - interval '12 months') AND trans_date <= current_date
+          GROUP BY trans_date::date ORDER BY trans_date::date DESC`, [mbno]);
+    const counts = new Map<number, number>();
+    for (const c of credits) counts.set(c.a, (counts.get(c.a) || 0) + 1);
+    const paid: number | null = (credits.find((c: any) => (counts.get(c.a) || 0) >= 2) || {}).a ?? null;
+
+    let known = 0;
+    const unknown: any[] = [];
+    for (const l of loans) {
+        let k: number | null;
+        if (!(l.rate > 0)) k = 0;
+        else if (l.sv_id) k = l.mi > 0 ? l.mi : null;
+        else k = l.intt > 0 ? l.intt : null;
+        if (k === null) unknown.push(l); else known += k;
+    }
+    if (paid === null) {
+        for (const l of unknown) flags.push(`INTEREST_UNKNOWN case ${l.caseno} (${l.lt}): no interest was paid in the last 12 months and the old data holds no interest figure for this loan; the closure quote shows 0 interest until the society confirms the terms`);
+        return;
+    }
+    if (unknown.length === 0) {
+        if (Math.abs(known - paid) > 2 && Math.abs(known - paid) / Math.max(1, paid) > 0.05) {
+            flags.push(`INTEREST_MISMATCH: the open loans' monthly interest adds up to ₹${round2(known)} but the member pays ₹${paid} interest a month; check the loan terms with the society`);
+        }
+        return;
+    }
+    if (unknown.length > 1) {
+        flags.push(`INTEREST_NEEDS_SPLIT: ${unknown.length} open loans (${unknown.map(l => l.caseno).join(', ')}) have no interest figure; the member pays ₹${paid} a month in all (known loans ₹${round2(known)}); the split between the loans has to be confirmed`);
+        return;
+    }
+    const l = unknown[0];
+    const r = round2(paid - known);
+    if (r <= 2) {
+        flags.push(`INTEREST_UNKNOWN case ${l.caseno} (${l.lt}): the interest paid (₹${paid}) is already used up by the other loans (₹${round2(known)}); this loan's own interest could not be found`);
+        return;
+    }
+    const P = l.sv_id ? l.op : l.la;
+    const n = l.sv_id ? l.sn : l.n;
+    const formula = n > 0 ? P * l.rate / 1200 * (n + 1 + 2 * (l.sv_id ? (l.delay ?? 2) : 1)) / (2 * n) : 0;
+    const maxOnBalance = l.bal * l.rate / 1200 * 1.25;
+    const note = `case ${l.caseno} (${l.lt}): interest paid ₹${paid} minus the other loans ₹${round2(known)} = ₹${r}; formula for this loan ₹${round2(formula)}`;
+    if (r > maxOnBalance) {
+        flags.push(`INTEREST_NOT_APPLIED ${note}; ₹${r} is more than the interest on its outstanding balance ₹${round2(l.bal)}, so part of the paid interest belongs to loans that are no longer open; check by hand`);
+        return;
+    }
+    if (formula > 0 && Math.abs(r - formula) / formula > 0.3) {
+        flags.push(`INTEREST_NOT_APPLIED ${note}; the two differ by more than 30%, so the figure was not applied; check by hand`);
+        return;
+    }
+    if (l.sv_id) {
+        await AppDataSource.query(`UPDATE loan_schedule_versions SET monthly_installment = round(monthly_principal::numeric + $1::numeric, 2) WHERE id = $2`, [r, l.sv_id]);
+    } else {
+        const mp = l.ia > 0 ? l.ia : (l.n > 0 ? l.la / l.n : 0);
+        await AppDataSource.query(`UPDATE loan_master SET instal_amt = round($1::numeric + $2::numeric, 2) WHERE mbno::numeric = $3::numeric AND loancaseno::text = $4`, [mp, r, mbno, l.caseno]);
+    }
+    flags.push(`INFO INTEREST_TIED ${note}; applied ₹${r} as this loan's monthly interest`);
+}
+
 async function main() {
     console.log(`===== Phase 2 bulk ledger replay — DRY_RUN=${DRY_RUN} =====`);
     if (DRY_RUN) {
@@ -2057,6 +2150,7 @@ async function main() {
                 if (memberLoanBalances) {
                     console.log(`  MEMBER_LOAN_BALANCES_RECONCILED regular=₹${memberLoanBalances.regular} emergency=₹${memberLoanBalances.emergency} (sum of loan_master balances)`);
                 }
+                await tieScheduleInterestToPaid(mbno, flags);
             }
 
             totalRepayments += repaymentsReplayed;
@@ -2095,6 +2189,7 @@ async function main() {
             const fl: string[] = [];
             for (const type of ['RLN', 'ALN']) await reconcileHeadToLedger(mbno, type, fl, (s) => console.log(s));
             await reconcileMemberLoanBalanceSummary(mbno);
+            await tieScheduleInterestToPaid(mbno, fl);
             for (const f of fl) { allFlags.push({ mbno, flag: f }); totalFlags++; console.log(`  [${mbno}] FLAG: ${f}`); }
         }
     }

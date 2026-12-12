@@ -34,7 +34,7 @@ export class RdBalanceEventsController {
         return this.service.getTimeline(mbno, yearcode);
     }
 
-    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC') // ES-464
+    @RequireMenuAction('RD_WITHDRAWAL', 'RD_AC_OPENING', 'PASS_RD_AC') // ES-464, ES-997
     @Post(':mbno/:yearcode/withdraw')
     @ApiOperation({ summary: "Withdraw from a member's RD balance, enforcing the configured minimum" })
     async withdraw(

@@ -65,12 +65,13 @@ export class AppCodeService {
 
     const step = verifyTotp(this.crypto.decrypt(d.appcode_secret_enc), code, 1, nowMs);
     if (step === null) {
-      const wrong = Number(d.appcode_wrong) + 1;
+      // ES-909: atomic counter
+      const bumped: any[] = await this.ds.query(`UPDATE mobile_device SET appcode_wrong = COALESCE(appcode_wrong, 0) + 1 WHERE id = $1 RETURNING appcode_wrong`, [deviceDbId]);
+      const wrong = Number(bumped?.[0]?.appcode_wrong ?? Number(d.appcode_wrong) + 1);
       const lock = wrong >= APPCODE_MAX_WRONG;
-      await this.ds.query(
-        `UPDATE mobile_device SET appcode_wrong = $2, appcode_locked_until = $3 WHERE id = $1`,
-        [deviceDbId, lock ? 0 : wrong, lock ? new Date(nowMs + APPCODE_LOCK_MINUTES * 60000) : null],
-      );
+      if (lock) {
+        await this.ds.query(`UPDATE mobile_device SET appcode_wrong = 0, appcode_locked_until = $2 WHERE id = $1`, [deviceDbId, new Date(nowMs + APPCODE_LOCK_MINUTES * 60000)]);
+      }
       return lock ? 'locked' : 'wrong';
     }
     if (d.appcode_last_step !== null && Number(d.appcode_last_step) >= step) return 'replay';

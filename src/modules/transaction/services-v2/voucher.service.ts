@@ -20,6 +20,9 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
  * @version 2.2 - Refactored to use standard legacy tables (vouchers, transactions)
  * to comply with "no new table" constraint.
  */
+/** ES-839: account type of a member head, the same tags the Receipt / Payment windows use */
+const ACC_TYPE_BY_HEAD: Record<string, string> = { A1002: 'RLN', A1047: 'ALN', L1004: 'CD', L1001: 'SHR', L1002: 'MD', L1045: 'MD1' };
+
 @Injectable()
 export class VoucherService {
     constructor(
@@ -80,10 +83,17 @@ export class VoucherService {
             dto.voucherDate = parseBusinessDate(dto.voucherDate, 'Voucher date');
             if (dto.chequeDate) dto.chequeDate = parseBusinessDate(dto.chequeDate, 'Cheque date', 365);
             if (dto.memberId !== undefined && dto.memberId !== null && dto.memberId !== '') {
-                const member = await queryRunner.query(`SELECT mbno FROM member_master WHERE mbno::text = $1 LIMIT 1`, [String(dto.memberId).trim()]);
+                const member = await queryRunner.query(`SELECT mbno, isactive FROM member_master WHERE mbno::text = $1 LIMIT 1`, [String(dto.memberId).trim()]);
                 if (member.length === 0) throw new BadRequestException(`Member ${dto.memberId} not found.`);
+                // ES-841: no voucher for a member who has been made inactive
+                if (String(member[0].isactive ?? 'Y').trim().toUpperCase() === 'N') throw new BadRequestException(`Member ${dto.memberId} is inactive; activate the member before posting a voucher.`);
             }
             const entryCodes = [...new Set(transactions.map((t: any) => (t.debitAccount || t.code || '').toString().trim()).filter(Boolean))];
+            // ES-840: Cash in Hand is the counter leg, never a row; a member head (CD, share, MD, MD1, loan principal) needs a member
+            if (entryCodes.includes('A1001')) throw new BadRequestException('Cash in Hand (A1001) is the counter account; do not use it as a row.');
+            const noMember = dto.memberId === undefined || dto.memberId === null || dto.memberId === '' || Number(dto.memberId) === 0;
+            const memberHead = entryCodes.find((c) => ACC_TYPE_BY_HEAD[c]);
+            if (noMember && memberHead) throw new BadRequestException(`${memberHead} is a member account; choose the member for this voucher.`);
             if (entryCodes.length > 0) {
                 const known = await queryRunner.query(`SELECT TRIM(code) AS code FROM headmaster WHERE TRIM(code) = ANY($1)`, [entryCodes]);
                 const knownSet = new Set(known.map((h: any) => h.code.toString().trim()));
@@ -130,8 +140,8 @@ export class VoucherService {
                     INSERT INTO transactions (
                         trans_no, trans_type, trans_date, mbno, trans_amt, 
                         receipt_vchr_no, vchr_type, modeofpay, pass_flag, cashier_flag,
-                        narration, code, username, acc_no, cheq_amt
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                        narration, code, username, acc_no, cheq_amt, acc_type
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
                 `;
 
                 await queryRunner.query(transQuery, [
@@ -149,7 +159,9 @@ export class VoucherService {
                     entry.debitAccount || entry.code || null,
                     createdBy,
                     entry.rdSrNo ? parseInt(entry.rdSrNo.replace(/[^0-9]/g, '')) || null : null,
-                    0 // cheq_amt default
+                    0, // cheq_amt default
+                    // ES-839: the account type follows the head (L1004 = CD ...), so Pass moves the member balance of that head
+                    ACC_TYPE_BY_HEAD[(entry.debitAccount || entry.code || '').toString().trim()] ?? null,
                 ]);
             }
 
@@ -401,7 +413,8 @@ export class VoucherService {
 
             // 1. Verify voucher exists and is PENDING
             const voucherResult = await queryRunner.query(
-                `SELECT * FROM vouchers WHERE "voucherNumber" = $1`, [voucherNo]
+                // ES-821: locked like Pass does, so a Pass and a Reject on the same voucher wait for each other (one wins cleanly)
+                `SELECT * FROM vouchers WHERE "voucherNumber" = $1 FOR UPDATE`, [voucherNo]
             );
 
             if (voucherResult.length === 0) {
@@ -413,7 +426,7 @@ export class VoucherService {
             }
 
             if (voucherResult[0].sourceModule === 'LOAN_REAGREEMENT') {
-                await this.reagreementService.onVoucherRejected(queryRunner, voucherNo, { actor: 'admin' });
+                await this.reagreementService.onVoucherRejected(queryRunner, voucherNo, { actor: rejectedBy || 'admin' });
             }
             // ES-556: a deleted early-closure voucher cancels the closure; the loan simply stays open.
             if (voucherResult[0].sourceModule === 'LOAN_EARLY_CLOSURE') {
@@ -451,7 +464,7 @@ export class VoucherService {
             await queryRunner.query(
                 `UPDATE vouchers SET status = 'REJECTED', "updatedAt" = NOW(),
                         remarks = COALESCE(remarks, '') || $2
-                  WHERE "voucherNumber" = $1`,
+                  WHERE "voucherNumber" = $1 AND status = 'PENDING'`, // ES-821: never overwrite a POSTED voucher
                 [voucherNo, `|REJECTED_BY:${rejectedBy}|REJECTED_AT:${new Date().toISOString()}|${reason ? 'REJECT_REASON:' + String(reason).replace(/[|\r\n]/g, ' ').slice(0, 200) + '|' : ''}`]
             );
 

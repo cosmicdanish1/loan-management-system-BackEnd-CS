@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 import { RdInterestCalculationService } from '../services/rd-interest-calculation.service';
 
 @ApiTags('RD - Interest Calculation')
@@ -9,6 +10,7 @@ import { RdInterestCalculationService } from '../services/rd-interest-calculatio
 export class RdInterestCalculationController {
     constructor(private readonly service: RdInterestCalculationService) { }
 
+    @RequireMenuAction('RD_INTEREST', 'FIN_YEAR_CLOSING') // ES-1021
     @Get(':mbno/:yearcode/preview')
     @ApiOperation({ summary: "Preview a member's RD installment + opening-balance interest for a financial year" })
     async preview(

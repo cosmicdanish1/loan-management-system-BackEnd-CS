@@ -301,6 +301,17 @@ export class LoanSanctionService {
         }
     }
 
+    private static auditReady = false;
+    /** ES-881: who sanctioned and when (loan_pending.sanctioned_by / sanctioned_at) and a history of re-sanctions. Idempotent. */
+    private async ensureSanctionAudit(): Promise<void> {
+        if (LoanSanctionService.auditReady) return;
+        await this.dataSource.query(`ALTER TABLE loan_pending ADD COLUMN IF NOT EXISTS sanctioned_by varchar(100), ADD COLUMN IF NOT EXISTS sanctioned_at timestamp`);
+        await this.dataSource.query(`CREATE TABLE IF NOT EXISTS loan_sanction_history (
+            id serial PRIMARY KEY, loancaseno varchar(30) NOT NULL, sanctioned_amt numeric, sanctioned_date timestamp, no_of_instal integer,
+            rate numeric, penalrate numeric, rate_override_reason varchar(200), replaced_by varchar(100), replaced_at timestamp NOT NULL DEFAULT NOW())`);
+        LoanSanctionService.auditReady = true;
+    }
+
     private async resolveSanctionDate(raw: unknown, appDate: unknown): Promise<Date> {
         const working = postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_SANCTION')).date);
         if (raw === undefined || raw === null || raw === '') return working;
@@ -347,6 +358,8 @@ export class LoanSanctionService {
         try {
             const pending = await this.dataSource.query(
                 `SELECT lp.loancaseno, lp.mbno, lp.loantype, lp.applied_amt, lp.flg_paid, lp.app_date,
+                        lp.flg_sanctioned, lp.sanctioned_amt, lp.sanctioned_date, lp.no_of_instal, lp.rate, lp.penalrate,
+                        lp.rate_override_reason, lp.rate_override_by,
                         EXISTS (SELECT 1 FROM loan_master lm WHERE lm.loancaseno::text = lp.loancaseno::text) AS disbursed
                  FROM loan_pending lp WHERE lp.loancaseno::numeric = $1::numeric`,
                 [caseNo],
@@ -376,7 +389,25 @@ export class LoanSanctionService {
             await this.assertWithinCardLimits(pending[0].loantype, sanctioned, installments);
 
             // ES-506: per-customer rate exception (everything else comes from Business Rules at payout)
-            const rateOverride = this.readRateOverride(sanctionData, await this.getRateDefaults(String(pending[0].loantype ?? '')));
+            let rateOverride = this.readRateOverride(sanctionData, await this.getRateDefaults(String(pending[0].loantype ?? '')));
+            // ES-881: a re-sanction that does not mention the rates keeps the exception that was approved before (and its
+            // reason / user); it used to be erased silently. Sending the rate fields again replaces it, as before.
+            const ratesSent = ['rate', 'penalRate'].some((k) => sanctionData[k] !== undefined && sanctionData[k] !== null && sanctionData[k] !== '');
+            const before = pending[0];
+            const wasSanctioned = String(before.flg_sanctioned ?? '').toUpperCase() === 'Y';
+            if (wasSanctioned && !ratesSent && before.rate_override_reason) {
+                rateOverride = { rate: before.rate ?? null, penalRate: before.penalrate ?? null, reason: before.rate_override_reason };
+            }
+            await this.ensureSanctionAudit();
+            if (wasSanctioned) {
+                // a re-sanction leaves the previous figures behind as a history row
+                await this.dataSource.query(
+                    `INSERT INTO loan_sanction_history (loancaseno, sanctioned_amt, sanctioned_date, no_of_instal, rate, penalrate, rate_override_reason, replaced_by)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                    [String(caseNo), before.sanctioned_amt, before.sanctioned_date, before.no_of_instal, before.rate, before.penalrate,
+                        before.rate_override_reason, String(actor || 'system').slice(0, 100)],
+                );
+            }
 
             const updateQuery = `
         UPDATE loan_pending SET
@@ -387,7 +418,9 @@ export class LoanSanctionService {
           rate = $5,
           penalrate = $6,
           rate_override_reason = $7,
-          rate_override_by = $8
+          rate_override_by = $8,
+          sanctioned_by = $9,
+          sanctioned_at = NOW()
         WHERE loancaseno::numeric = $4::numeric
         RETURNING *
       `;
@@ -400,7 +433,10 @@ export class LoanSanctionService {
                 rateOverride.rate,
                 rateOverride.penalRate,
                 rateOverride.reason,
-                rateOverride.reason ? String(actor || 'system').slice(0, 100) : null,
+                rateOverride.reason
+                    ? (wasSanctioned && !ratesSent && before.rate_override_by ? before.rate_override_by : String(actor || 'system').slice(0, 100))
+                    : null,
+                String(actor || 'system').slice(0, 100),
             ];
 
             let result: any;

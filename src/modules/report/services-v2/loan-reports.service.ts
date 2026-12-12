@@ -74,11 +74,15 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
    */
   async getDefaulterList(dto: { minBalance?: number; loanType?: string; limit?: number; offset?: number }) {
     const minBalance = Number(dto.minBalance) || 0;
+    if (minBalance < 0) throw new BadRequestException('minBalance cannot be negative'); // ES-949
     const { limit, offset } = dto;
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 0)) throw new BadRequestException('limit must be a whole number');
     if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) throw new BadRequestException('offset must be a whole number');
 
-    const { rows, unresolved } = await this.computeDefaulters(minBalance, dto.loanType);
+    // ES-949: one calculation for everybody (cached), the balance / loan-type filters are applied to it in memory
+    const all = await this.computeDefaulters(0, undefined);
+    const unresolved = all.unresolved;
+    const rows = all.rows.filter((r: any) => r.balance > minBalance && (!dto.loanType || r.loanType === dto.loanType));
     const totalCount = rows.length;
     const start = offset || 0;
     const page = limit !== undefined ? rows.slice(start, start + limit) : rows.slice(start);
@@ -138,7 +142,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
               CAST(loan.loan_amt AS numeric) AS loan_amount,
               CAST(loan.balance AS numeric) AS balance,
               loan.no_of_instal AS installments,
-              loan.payment_date AS last_payment_date,
+              (SELECT MAX(r.payment_date) FROM loan_repayment_ledger r
+                WHERE r.mbno = loan.mbno AND r.loancaseno::text = loan.loancaseno::text) AS last_payment_date, -- ES-978: last repayment, not the disbursement date
               loan.gracedays AS grace_days,
               (SELECT COUNT(*) FROM loan_master x WHERE x.loancaseno = loan.loancaseno) AS case_loans
          FROM loan_master loan
@@ -419,7 +424,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
     // reporting.
 
     // Base criteria for loan transactions
-    const criteria = `WHERE mbno = $1 AND (code LIKE 'A10%' OR acc_type IN ('RLN', 'ELN', 'ALN'))`;
+    // ES-932: loan heads only; 'A10%' also matched A1001 Cash In Hand and listed the cash leg as a loan credit
+    const criteria = `WHERE mbno = $1 AND ((code LIKE 'A10%' AND code <> 'A1001') OR acc_type IN ('RLN', 'ELN', 'ALN'))`;
     const params: any[] = [memberNo];
     let filterClause = '';
 
@@ -434,7 +440,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (toDate) {
-      filterClause += ` AND trans_date <= $${params.length + 1}`;
+      // ES-932: the To date includes that whole day (postings carry a time of day)
+      filterClause += ` AND trans_date < ($${params.length + 1}::date + INTERVAL '1 day')`;
       params.push(toDate);
     }
 
@@ -829,7 +836,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
         SUM(CASE WHEN trans_type = 'CR' THEN COALESCE(trans_amt, 0) ELSE -COALESCE(trans_amt, 0) END) as received
       FROM ledger
       WHERE code IN ('I1002', 'I1013', 'I1014', 'I1008')
-        AND trans_date >= $1 AND trans_date <= $2
+        AND trans_date >= $1 AND trans_date < ($2::date + INTERVAL '1 day')
+        AND COALESCE(mbno, 0) <> 0 -- ES-983: the year-end closing transfer is posted on member 0 and is not member interest
     `;
 
     const startDate = `${fromYear}-${fromMonth.toString().padStart(2, '0')}-01`;

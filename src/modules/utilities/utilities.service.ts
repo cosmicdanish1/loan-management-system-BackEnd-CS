@@ -178,30 +178,22 @@ export class UtilitiesService {
 
       const member = memberResult[0];
 
-      // Get RD summary
-      const rdQuery = `
-        SELECT 
-          COUNT(*) as rd_accounts,
-          COALESCE(SUM("totalDeposited"), 0) as total_rd_deposited,
-          COALESCE(SUM("monthlyInstallment"), 0) as total_monthly_installment
-        FROM recurring_deposits 
-        WHERE "memberId" = $1 
-        AND ("status" = 'ACTIVE' OR "status" IS NULL)
-      `;
-
-      const rdResult = await this.dataSource.query(rdQuery, [parseInt(memberNo)]);
-
-      // Get FD summary
-      const fdQuery = `
-        SELECT 
-          COUNT(*) as fd_accounts,
-          COALESCE(SUM("principalAmount"), 0) as total_fd_deposited
-        FROM fixed_deposits 
-        WHERE "memberId" = $1 
-        AND ("status" = 'ACTIVE' OR "status" IS NULL)
-      `;
-
-      const fdResult = await this.dataSource.query(fdQuery, [parseInt(memberNo)]);
+      // ES-922: the real RD / FD accounts live in fdmaster (fdrdflag R / F, status 'C' = closed); the ORM tables are empty demo data.
+      const rdResult = await this.dataSource.query(
+        `SELECT COUNT(*) as rd_accounts,
+                COALESCE(SUM(CAST(fdamount AS numeric)), 0) as total_rd_deposited,
+                COALESCE(SUM(CAST(fdamount AS numeric)), 0) as total_monthly_installment
+           FROM fdmaster
+          WHERE mbno::numeric = $1::numeric AND fdrdflag = 'R' AND COALESCE(status, '') <> 'C'`,
+        [parseInt(memberNo)],
+      );
+      const fdResult = await this.dataSource.query(
+        `SELECT COUNT(*) as fd_accounts,
+                COALESCE(SUM(CAST(fdamount AS numeric)), 0) as total_fd_deposited
+           FROM fdmaster
+          WHERE mbno::numeric = $1::numeric AND fdrdflag = 'F' AND COALESCE(status, '') <> 'C'`,
+        [parseInt(memberNo)],
+      );
 
       // Get SB summary
       const sbQuery = `
@@ -1174,13 +1166,31 @@ export class UtilitiesService {
       // ES-840: Cash in Hand is the counter leg of the voucher, never a row of its own
       if (row.code === 'A1001') throw new BadRequestException(`Row ${i + 1}: Cash in Hand (A1001) is the counter account; do not use it as a row.`);
       // ES-609: every row carries an account type (from the head when the screen did not send one)
-      if (!row.accType || !String(row.accType).trim()) row.accType = ACC_TYPE_BY_HEAD[row.code] || 'OTH';
+      // ES-839: a member head always carries its own account type (L1004 = CD ...); a type typed by the client is ignored for it,
+      // otherwise the ledger and the member balance drift apart. ES-840: such a head needs a member, so a general voucher refuses it.
+      if (ACC_TYPE_BY_HEAD[row.code]) {
+        if (isGeneral) throw new BadRequestException(`Row ${i + 1}: ${row.code} is a member account; a general voucher (member 0) cannot use it. Choose the member.`);
+        row.accType = ACC_TYPE_BY_HEAD[row.code];
+      } else if (!row.accType || !String(row.accType).trim()) row.accType = 'OTH';
       // ES-611: the RD serial number typed on a row (digits only)
       if (row.rdSrNo !== undefined && row.rdSrNo !== null && String(row.rdSrNo).trim() !== '' && !/^\d{1,9}$/.test(String(row.rdSrNo).trim())) {
         throw new BadRequestException(`Row ${i + 1}: RD Sr.No must be a number.`);
       }
       codes.add(row.code);
     });
+    // ES-841: a payment out of a member's CD / share account can not be more than the member holds
+    if (data.paymentType !== undefined && !isGeneral) {
+      const outByCol: Record<string, number> = {};
+      for (const row of data.rows) {
+        const col = row.code === 'L1004' ? 'compulsory_deposit' : row.code === 'L1001' ? 'shares' : '';
+        if (col) outByCol[col] = (outByCol[col] ?? 0) + Number(row.amount);
+      }
+      for (const [col, out] of Object.entries(outByCol)) {
+        const b = await this.dataSource.query(`SELECT COALESCE(${col}, 0)::float AS bal FROM member_balances WHERE mbno = $1`, [memberNo]);
+        const bal = Number(b?.[0]?.bal ?? 0);
+        if (out > bal + 0.005) throw new BadRequestException(`Member ${memberNo} holds ₹${bal.toLocaleString('en-IN')} in ${col === 'shares' ? 'share value' : 'compulsory deposit'}; a payment of ₹${out.toLocaleString('en-IN')} is more than that.`);
+      }
+    }
     const known = await this.dataSource.query(`SELECT TRIM(code) AS code FROM headmaster WHERE TRIM(code) = ANY($1)`, [[...codes]]);
     const knownSet = new Set(known.map((h: any) => h.code));
     const unknown = [...codes].filter(c => !knownSet.has(c));
@@ -2878,6 +2888,10 @@ export class UtilitiesService {
       // ES-640: a closed year's balances must not overwrite the live opening balances, and a year with nothing
       // saved must not report "applied" (it used to answer success with 0 accounts updated)
       if (year.closed) throw new ConflictException(`Financial year ${year.yearcode} is closed, so its balances cannot be applied.`);
+      // ES-1031: once P&L Year End has run for this year, the archive pre-dates the profit step; applying it would put
+      // the profit back out of the reserve. The year-end process already carried the balances forward.
+      const plDone = await queryRunner.query(`SELECT 1 FROM head_change_audit WHERE action = 'PL_YEAR_END' AND yearcode = $1 LIMIT 1`, [year.yearcode]);
+      if (plDone.length > 0) throw new ConflictException(`P&L Year End has already been run for financial year ${year.yearcode}; its balances were carried forward then and cannot be applied again.`);
       const saved = await queryRunner.query(`SELECT COUNT(*)::int AS n FROM yearend_head WHERE yearcode = $1`, [year.yearcode]);
       if (!saved[0] || saved[0].n === 0) throw new BadRequestException(`No opening balances are saved for financial year ${year.yearcode}. Save them first.`);
       // ES-755: the heads whose opening balance is about to change, with the old and the new value
@@ -2885,7 +2899,7 @@ export class UtilitiesService {
         SELECT hm.code, hm.op_bal::float AS old, yh.closing_bal::float AS new
           FROM headmaster hm
           JOIN (SELECT DISTINCT ON (head_code) head_code, closing_bal FROM yearend_head WHERE yearcode = $1 AND head_code IN (SELECT code FROM headmaster) ORDER BY head_code) yh ON yh.head_code = hm.code
-         WHERE hm.op_bal IS DISTINCT FROM yh.closing_bal ORDER BY hm.code`, [yearcode]);
+         WHERE hm.op_bal IS DISTINCT FROM yh.closing_bal AND COALESCE(hm.pflag, '') NOT IN ('I', 'E') ORDER BY hm.code`, [yearcode]);
       // queryRunner.query() only returns raw.rows by default, which is empty for an UPDATE with no
       // RETURNING clause; pass useStructuredResult:true to read the affected row count instead.
       const result = await queryRunner.query(`
@@ -2897,7 +2911,7 @@ export class UtilitiesService {
           WHERE yearcode = $1 AND head_code IN (SELECT code FROM headmaster)
           ORDER BY head_code
         ) yh
-        WHERE hm.code = yh.head_code
+        WHERE hm.code = yh.head_code AND COALESCE(hm.pflag, '') NOT IN ('I', 'E') -- ES-1031: income / expense heads start the new year at 0
       `, [yearcode], true);
       const updated = result.affected ?? 0;
       await writeChangeAudit(queryRunner, { action: 'OPENING_APPLY', changedBy, yearcode: year.yearcode, newValue: { applied: updated, changed: willChange.length, changes: willChange.slice(0, 500) }, note: willChange.length > 500 ? `only the first 500 of ${willChange.length} changes are listed` : undefined }); // ES-755

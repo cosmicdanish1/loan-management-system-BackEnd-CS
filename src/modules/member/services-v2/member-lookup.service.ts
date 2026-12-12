@@ -15,7 +15,7 @@ export class MemberLookupService {
     /**
      * Lookup members for loan application and other forms
      */
-    async lookupMembers(search?: string, limit?: number, offset?: number, has?: string): Promise<MemberLookupResponseDto[]> {
+    async lookupMembers(search?: string, limit?: number, offset?: number, has?: string, includeInactive?: boolean | string): Promise<MemberLookupResponseDto[]> {
         try {
             console.log('[MemberLookup] Looking up members with search:', search, 'limit:', limit, 'offset:', offset);
 
@@ -46,6 +46,9 @@ export class MemberLookupService {
                   OR EXISTS (SELECT 1 FROM fundsmaster fm WHERE fm.mbno = m.mbno AND COALESCE(fm.cdopbal, 0) <> 0))`;
             }
 
+            // ES-884: Member Master must be able to open every member, including inactive ones (to correct details or
+            // reactivate through Member Status); every other window keeps the active-only list.
+            const includeAll = includeInactive === true || String(includeInactive ?? '').toLowerCase() === 'true';
             const query = `
         SELECT DISTINCT
           m.mbno as memberNo,
@@ -55,7 +58,7 @@ export class MemberLookupService {
           COALESCE(d.name, 'Unknown Office') as officeName
         FROM member_master m
         LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
-        WHERE (m.isactive = 'Y' OR m.isactive = '1') AND m.mbno IS NOT NULL
+        WHERE ${includeAll ? 'TRUE' : "(m.isactive = 'Y' OR m.isactive = '1')"} AND m.mbno IS NOT NULL
         ${searchClause}
         ${hasClause}
         ORDER BY REGEXP_REPLACE(TRIM(COALESCE(m.f_name, '') || ' ' || COALESCE(m.m_name, '') || ' ' || COALESCE(m.l_name, '')), '\\s+', ' ', 'g')

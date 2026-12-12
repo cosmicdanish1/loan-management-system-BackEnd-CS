@@ -1,3 +1,4 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import {
     Controller,
     Get,
@@ -7,6 +8,7 @@ import {
     Param,
     Delete,
     Query,
+    Req,
     ParseIntPipe,
     UseInterceptors,
     UploadedFile,
@@ -84,9 +86,10 @@ export class MemberV2Controller {
         @Query('search') search?: string,
         @Query('limit') limit?: number,
         @Query('offset') offset?: number,
-        @Query('has') has?: string
+        @Query('has') has?: string,
+        @Query('includeInactive') includeInactive?: string,
     ) {
-        return this.memberLookupService.lookupMembers(search, limit, offset, has);
+        return this.memberLookupService.lookupMembers(search, limit, offset, has, includeInactive);
     }
 
     // ES-738: Quick Search (Ctrl+Space). Logged-in users only, a few rows, never the bulk list.
@@ -231,6 +234,7 @@ export class MemberV2Controller {
     // Real members live in member_master and are identified by mbno (string).
     // These routes use mbno and store paths in member_master.signature_image_path.
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-1005
     @Post('master/:mbno/signature')
     @ApiOperation({ summary: 'Upload signature for legacy member_master member' })
     @ApiConsumes('multipart/form-data')
@@ -270,6 +274,7 @@ export class MemberV2Controller {
         return new StreamableFile(createReadStream(found.path));
     }
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-1005
     @Delete('master/:mbno/signature')
     @ApiOperation({ summary: 'Delete signature for legacy member_master member' })
     async deleteSignatureMaster(@Param('mbno', MemberNoPipe) mbno: string) {
@@ -376,7 +381,8 @@ export class MemberV2Controller {
 
     @Post('save-member')
     @ApiOperation({ summary: 'Save member to legacy member_master table' })
-    async saveMemberMaster(@Body() memberData: any) {
-        return this.memberCrudService.saveMemberMaster(memberData);
+    async saveMemberMaster(@Body() memberData: any, @Req() req: any) {
+        // ES-1020: the poster of the new-member CD voucher is the signed-in user, never a name from the body
+        return this.memberCrudService.saveMemberMaster(memberData, req?.user?.username || req?.user?.susername);
     }
 }

@@ -10,6 +10,7 @@ import {
   ParseIntPipe,
   UseGuards,
   HttpStatus,
+  HttpException,
   Res,
   StreamableFile,
   NotFoundException,
@@ -173,7 +174,7 @@ export class DepositController {
     type: RecurringDepositResponseDto,
   })
   async createRecurringDeposit(@Body() createRecurringDepositDto: CreateRecurringDepositDto) {
-    return await this.depositService.createRecurringDeposit(createRecurringDepositDto);
+    throw new HttpException('Retired: RD money moves only through RD Repayment / Pass (the /rd routes). This old door never touched the ledger.', HttpStatus.GONE); // ES-946
   }
 
   @Get('recurring-deposits')
@@ -227,7 +228,7 @@ export class DepositController {
     @Param('id', ParseIntPipe) id: number,
     @Body() closureDto: DepositClosureDto,
   ) {
-    return await this.depositService.closeRecurringDeposit(id, closureDto);
+    throw new HttpException('Retired: RD money moves only through RD Repayment / Pass (the /rd routes). This old door never touched the ledger.', HttpStatus.GONE); // ES-946
   }
 
   // RD Installment Endpoints
@@ -244,7 +245,7 @@ export class DepositController {
     @Param('id', ParseIntPipe) id: number,
     @Body() paymentDto: PayRdInstallmentDto,
   ) {
-    return await this.depositService.payRdInstallment(id, paymentDto);
+    throw new HttpException('Retired: RD money moves only through RD Repayment / Pass (the /rd routes). This old door never touched the ledger.', HttpStatus.GONE); // ES-946
   }
 
   // Certificate Endpoints

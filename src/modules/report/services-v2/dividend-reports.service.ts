@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { parseSafeDate } from '../../shared/utils/date-utils';
+import { formatDateForDB, parseSafeDate } from '../../shared/utils/date-utils';
 
 /**
  * Dividend Reports Service - Handles dividend and interest reports.
@@ -275,35 +275,47 @@ export class DividendReportsService {
    * Get share warrant
    */
   async getShareWarrant(dto: { memberFrom: string; memberTo: string; warrantDate?: string }) {
-    let { memberFrom, memberTo, warrantDate } = dto;
-    
-    // Swap memberFrom and memberTo if they are in wrong order
-    if (memberFrom && memberTo) {
-      const fromNum = parseFloat(memberFrom);
-      const toNum = parseFloat(memberTo);
-      if (fromNum > toNum) {
-        [memberFrom, memberTo] = [memberTo, memberFrom];
-      }
+    const { memberFrom, memberTo, warrantDate } = dto;
+    const fromNum = Number(memberFrom);
+    const toNum = Number(memberTo);
+    // ES-975: text member numbers reached the SQL cast and came back as a generic "Database Error"
+    const blank = (v: any) => v === undefined || v === null || String(v).trim() === '';
+    if (blank(memberFrom) || blank(memberTo) || !Number.isFinite(fromNum) || !Number.isFinite(toNum) || fromNum < 0 || toNum < 0) {
+      throw new BadRequestException('From and To member numbers must be numbers');
     }
-    
-    const date = parseSafeDate(warrantDate);
+    const lo = Math.min(fromNum, toNum);
+    const hi = Math.max(fromNum, toNum);
 
+    // ES-975: the date decides the amounts and is returned as a plain date, not a timestamp
+    const dateText = formatDateForDB(parseSafeDate(warrantDate));
+
+    // Share held on the warrant date = balance carried into the ledger (fundsmaster) + ledger movement on L1001 up to
+    // that day (same basis as Account Balance); member_balances is not kept in step with the ledger and has no history.
     const query = `
-      SELECT 
-        mb.srno as "srno",
-        mb.mbno as "mbno",
-        mb.member_name as "memberName",
-        mb.pfno as "pfno",
-        mb.officeno as "officeno",
-        mb.shares as "shareAmount",
-        $3 as "warrantDate"
-      FROM member_balances mb
-      WHERE mb.mbno::numeric >= $1 AND mb.mbno::numeric <= $2
-      AND mb.shares > 0
-      ORDER BY mb.mbno::numeric ASC
+      WITH f AS (
+        SELECT mbno, MAX(COALESCE(shareopbal, 0)) AS sh FROM fundsmaster
+        WHERE mbno BETWEEN $1::numeric AND $2::numeric GROUP BY mbno
+      ),
+      l AS (
+        SELECT mbno, SUM(CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END) AS sh FROM ledger
+        WHERE mbno BETWEEN $1::numeric AND $2::numeric AND code = 'L1001' AND trans_type IN ('CR', 'R', 'DR', 'P')
+          AND trans_date::date <= $3::date
+        GROUP BY mbno
+      )
+      SELECT m.mbno AS "mbno",
+        TRIM(CONCAT(COALESCE(m.f_name, ''), ' ', COALESCE(m.m_name, ''), ' ', COALESCE(m.l_name, ''))) AS "memberName",
+        m.pfno AS "pfno", m.officeno AS "officeno",
+        COALESCE(f.sh, 0) + COALESCE(l.sh, 0) AS "shareAmount"
+      FROM member_master m
+      LEFT JOIN f ON f.mbno = m.mbno
+      LEFT JOIN l ON l.mbno = m.mbno
+      WHERE m.mbno BETWEEN $1::numeric AND $2::numeric AND COALESCE(f.sh, 0) + COALESCE(l.sh, 0) > 0
+      ORDER BY m.mbno ASC
     `;
 
-    const result = await this.dataSource.query(query, [memberFrom, memberTo, date]);
+    const result = await this.dataSource.query(query, [lo, hi, dateText]);
+    const [y, mo, d] = dateText.split('-');
+    const shownDate = `${d}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(mo) - 1]}-${y}`;
 
     return result.map((item, index) => ({
       key: index.toString(),
@@ -313,7 +325,7 @@ export class DividendReportsService {
       pfno: item.pfno || '-',
       officeno: item.officeno || '-',
       shareAmount: parseFloat(item.shareAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 }),
-      warrantDate: item.warrantDate
+      warrantDate: shownDate
     }));
   }
 
@@ -432,7 +444,10 @@ export class DividendReportsService {
 
     const sums = await this.dataSource.query(
       `SELECT
-         COALESCE(SUM(CASE WHEN l.acc_type = 'RLN' AND l.trans_type IN ('CR', 'R') AND LEFT(l.receipt_vchr_no, 1) = 'D' THEN l.trans_amt ELSE 0 END), 0) AS loan_repaid,
+         -- ES-894: principal repaid on the regular and emergency loan heads by any voucher type (it was only demand 'D'
+         -- vouchers of the regular loan, so a member who repaid by receipt or journal read "Loan repaid 0.00" while the
+         -- interest figure, which covers both loans, was large).
+         COALESCE(SUM(CASE WHEN l.code IN ('A1002', 'A1047') AND l.trans_type IN ('CR', 'R') THEN l.trans_amt ELSE 0 END), 0) AS loan_repaid,
          COALESCE(SUM(CASE WHEN l.code IN (SELECT code FROM headmaster WHERE UPPER(TRIM(interest)) = 'RLN')
                            THEN CASE WHEN l.trans_type IN ('CR', 'R') THEN l.trans_amt WHEN l.trans_type IN ('DR', 'P') THEN -l.trans_amt ELSE 0 END
                            ELSE 0 END), 0) AS interest_paid

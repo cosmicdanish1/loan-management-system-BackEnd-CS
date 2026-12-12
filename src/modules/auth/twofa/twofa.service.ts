@@ -411,7 +411,12 @@ export class TwoFaService implements OnModuleInit {
 
   // ------------------------------------------------------------ verifying
 
-  private async registerFailure(userId: number, s: TwoFaSettings, why: string): Promise<never> {
+  private async registerFailure(userId: number, s: TwoFaSettings, why: string, countAgainstAccount = true): Promise<never> {
+    if (!countAgainstAccount) {
+      // ES-1016: the public forgot-password flow must not be able to lock a real user's authenticator
+      await this.audit(userId, 'system', 'verify_failed', why);
+      throw new UnauthorizedException('Invalid authentication code');
+    }
     const r = await this.q<any>(
       `UPDATE usermaster SET totp_failed_count = totp_failed_count + 1 WHERE userid = $1 RETURNING totp_failed_count`,
       [userId],
@@ -434,7 +439,7 @@ export class TwoFaService implements OnModuleInit {
    * `userId`. Throws on failure; resolves to which kind was used on success.
    * Also the entry point ES-116's sensitive-action guard calls (recovery off).
    */
-  async verifyUserCode(userId: number, code: string, allowRecovery: boolean): Promise<'totp' | 'recovery'> {
+  async verifyUserCode(userId: number, code: string, allowRecovery: boolean, countAgainstAccount = true): Promise<'totp' | 'recovery'> {
     const s = await this.getSettings();
     const u = await this.row(userId);
     if (!u || !u.totp_enabled || !u.totp_secret_enc) throw new BadRequestException('Two-factor authentication is not set up for this user');
@@ -462,7 +467,7 @@ export class TwoFaService implements OnModuleInit {
         await this.audit(userId, 'system', 'replay_rejected');
         throw new UnauthorizedException('That code was already used. Wait for the next one.');
       }
-      return this.registerFailure(userId, s, 'bad totp');
+      return this.registerFailure(userId, s, 'bad totp', countAgainstAccount);
     }
 
     if (allowRecovery) {
@@ -478,9 +483,9 @@ export class TwoFaService implements OnModuleInit {
           return 'recovery';
         }
       }
-      return this.registerFailure(userId, s, 'bad recovery');
+      return this.registerFailure(userId, s, 'bad recovery', countAgainstAccount);
     }
-    return this.registerFailure(userId, s, 'bad code format');
+    return this.registerFailure(userId, s, 'bad code format', countAgainstAccount);
   }
 
   private async markVerified(userId: number): Promise<void> {
@@ -499,6 +504,7 @@ export class TwoFaService implements OnModuleInit {
   }
 
   /** Same wording for "no such user", "no authenticator" and "wrong code" so the form cannot be used to probe usernames. */
+  private static readonly forgotFailures = new Map<string, { n: number; until: number }>();
   private static readonly FORGOT_FAIL =
     'Invalid username or code. If you have not set up an authenticator, contact your administrator.';
 
@@ -517,10 +523,22 @@ export class TwoFaService implements OnModuleInit {
       await this.audit(u?.userid ?? null, 'anonymous', 'forgot_rejected', u ? 'not eligible' : 'unknown user');
       throw new UnauthorizedException(TwoFaService.FORGOT_FAIL);
     }
+    // ES-1016: wrong codes here are counted in a separate, in-memory bucket per username; they never touch the account lock
+    const now = Date.now();
+    const windowMs = Math.max(1, s.lockoutMinutes) * 60000;
+    const key = String(username || '').trim().toLowerCase();
+    const bucket = TwoFaService.forgotFailures.get(key);
+    if (bucket && bucket.until > now && bucket.n >= s.maxAttempts) {
+      throw new UnauthorizedException(TwoFaService.FORGOT_FAIL);
+    }
     try {
-      await this.verifyUserCode(u.userid, code, true);
+      await this.verifyUserCode(u.userid, code, true, false);
+      TwoFaService.forgotFailures.delete(key);
     } catch (e) {
-      if (e instanceof ForbiddenException) throw e; // locked out: say so
+      if (e instanceof ForbiddenException) throw new UnauthorizedException(TwoFaService.FORGOT_FAIL);
+      const cur = bucket && bucket.until > now ? bucket : { n: 0, until: now + windowMs };
+      cur.n += 1;
+      TwoFaService.forgotFailures.set(key, cur);
       await this.audit(u.userid, 'anonymous', 'forgot_bad_code');
       throw new UnauthorizedException(TwoFaService.FORGOT_FAIL);
     }
@@ -559,7 +577,7 @@ export class TwoFaService implements OnModuleInit {
     // Raw UPDATE with an explicit bcrypt hash: repository.save() would re-run the entity hooks on legacy passwords.
     const newHash = await bcrypt.hash(newPassword, 10);
     await this.users.query(
-      `UPDATE usermaster SET spassword = $2, totp_failed_count = 0, totp_locked_until = NULL WHERE userid = $1`,
+      `UPDATE usermaster SET spassword = $2, totp_failed_count = 0, totp_locked_until = NULL, force_logout_at = now() WHERE userid = $1`,
       [userId, newHash],
     );
     await this.passwordHistory.recordHash(userId, newHash);

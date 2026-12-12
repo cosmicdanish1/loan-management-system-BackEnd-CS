@@ -65,10 +65,11 @@ export class DayBookService {
           sbCode: 'A1001'
         });
       } else if (dto.filterType === 'cd') {
-        query = query.andWhere('(l.acc_type = :cdType OR l.code = :cdCode OR l.vchr_type = :cdVoucherType)', {
+        // ES-980: only the CD head / CD account type; the cash and income legs of a CD voucher carry vchr_type CD too
+        // and are not CD movements.
+        query = query.andWhere('(l.acc_type = :cdType OR l.code = :cdCode)', {
           cdType: 'CD',
-          cdCode: 'L1004',
-          cdVoucherType: 'CD'
+          cdCode: 'L1004'
         });
       }
 
@@ -606,7 +607,7 @@ export class DayBookService {
       const [mov] = await this.ledgerRepository.query(
         `SELECT COALESCE(SUM(CASE WHEN trans_type IN ('CR','R') THEN trans_amt::numeric ELSE -trans_amt::numeric END),0) AS net
          FROM ledger
-         WHERE trans_date >= $1 AND code = 'L1004' AND acc_type = 'CD' AND vchr_type IN ('R','D')`, [date]);
+         WHERE trans_date >= $1 AND (code = 'L1004' OR acc_type = 'CD')`, [date]); // ES-980: same predicate as the listed rows
       return Number(bal?.total ?? 0) - Number(mov?.net ?? 0);
     }
     let query = this.ledgerRepository
@@ -620,10 +621,9 @@ export class DayBookService {
         sbCode: 'A1001'
       });
     } else if (filterType === 'cd') {
-      query = query.andWhere('(l.acc_type = :cdType OR l.code = :cdCode OR l.vchr_type = :cdVoucherType)', {
+      query = query.andWhere('(l.acc_type = :cdType OR l.code = :cdCode)', {
         cdType: 'CD',
-        cdCode: 'L1004',
-        cdVoucherType: 'CD'
+        cdCode: 'L1004'
       });
     }
 

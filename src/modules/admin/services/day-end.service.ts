@@ -4,6 +4,7 @@ import {
   BadRequestException,
   NotFoundException,
   Logger,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -37,8 +38,11 @@ export function localDateText(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** ES-1014: an IN_PROGRESS day-end older than this is treated as dead. */
+export const DAY_END_STALE_MS = 30 * 60 * 1000;
+
 @Injectable()
-export class DayEndService {
+export class DayEndService implements OnModuleInit {
   private readonly logger = new Logger(DayEndService.name);
 
   constructor(
@@ -53,6 +57,27 @@ export class DayEndService {
     private dataSource: DataSource,
     private backupService: BackupService,
   ) { }
+
+  /** ES-1014: a day-end left IN_PROGRESS by a process that died would block every later Close Day. At start-up nothing
+   *  can still be running (one backend per database), so such rows are marked failed. */
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.markStaleProcessesFailed(0);
+    } catch (e: any) {
+      this.logger.warn(`Day-end stale-process recovery skipped: ${e?.message}`);
+    }
+  }
+
+  /** Marks IN_PROGRESS rows older than olderThanMs as failed; returns how many. */
+  async markStaleProcessesFailed(olderThanMs: number): Promise<number> {
+    const res = await this.dataSource.query(
+      `UPDATE day_end_processes SET status = $1, "failedAt" = now(),
+              "errorMessage" = COALESCE("errorMessage", 'Interrupted: the server stopped or restarted while this day-end was running')
+        WHERE status = $2 AND "startedAt" < now() - ($3::bigint * interval '1 millisecond') RETURNING id`,
+      [DayEndStatus.FAILED, DayEndStatus.IN_PROGRESS, olderThanMs],
+    );
+    return Array.isArray(res?.[0]) ? res[0].length : (Array.isArray(res) ? res.length : 0);
+  }
 
   async initiateDayEnd(
     initiateDayEndDto: InitiateDayEndDto,
@@ -130,7 +155,15 @@ export class DayEndService {
       });
 
       if (ongoingProcess) {
-        throw new BadRequestException('Another day-end process is currently in progress');
+        // ES-1014: a run that has been "in progress" for over 30 minutes died; release it instead of blocking forever
+        const ageMs = Date.now() - new Date(ongoingProcess.startedAt).getTime();
+        if (ageMs > DAY_END_STALE_MS) {
+          await queryRunner.query(
+            `UPDATE day_end_processes SET status = $1, "failedAt" = now(), "errorMessage" = 'Interrupted: no progress for over 30 minutes' WHERE id = $2`,
+            [DayEndStatus.FAILED, ongoingProcess.id]);
+        } else {
+          throw new BadRequestException('Another day-end process is currently in progress');
+        }
       }
 
       // The next id is read under the same lock, so two requests can never get the same one
@@ -712,6 +745,22 @@ export class DayEndService {
     validationResults.passedChecks += Math.max(0, vouchersOnDay - unbalanced.length);
     for (const v of unbalanced) {
       validationResults.warnings.push(`Voucher ${v.voucher} does not balance: debit ${v.dr}, credit ${v.cr}`);
+    }
+
+    // 3. ES-1014: vouchers dated on this day that were never passed cannot be passed once the day is closed
+    try {
+      const pend = await queryRunner.query(
+        `SELECT "voucherNumber" AS v FROM vouchers WHERE status = 'PENDING' AND "voucherDate"::date <= $1::date ORDER BY "voucherNumber" LIMIT 20`,
+        [processDate]);
+      validationResults.totalChecks += 1;
+      if (pend.length > 0) {
+        validationResults.failedChecks += 1;
+        validationResults.warnings.push(
+          `${pend.length >= 20 ? '20+' : pend.length} voucher(s) dated on or before this day are still PENDING (e.g. ${pend.slice(0, 5).map((p: any) => p.v).join(', ')}). ` +
+          `They can no longer be passed after the day is closed; pass or reject them first.`);
+      } else validationResults.passedChecks += 1;
+    } catch (e: any) {
+      this.logger.warn(`Pending-voucher check skipped: ${e?.message}`);
     }
 
     // Deposit (FD) validation removed along with the rest of the FD feature

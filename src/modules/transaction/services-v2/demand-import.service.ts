@@ -813,6 +813,13 @@ export class DemandImportService implements OnModuleInit {
                 // rather than recording a misleading paid_amount=0 row.
                 if (row.cdAmount > 0) {
                     await this.recordRdInstallmentFromImport(queryRunner, row.memberId, month, year, row.cdAmount);
+                } else {
+                    // ES-834: a corrected re-import with no RD/CD figure takes back the instalment an earlier import of this month recorded
+                    // (only the row written by an import, never one paid at the counter)
+                    await queryRunner.query(
+                        `DELETE FROM rd_installment_ledger WHERE mbno = $1 AND installment_month = $2 AND installment_year = $3 AND narration = 'Collected via demand import'`,
+                        [row.memberId, month, year],
+                    );
                 }
                 saved++;
                 savedRows.push(row);

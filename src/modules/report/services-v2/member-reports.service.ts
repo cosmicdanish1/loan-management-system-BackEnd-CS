@@ -102,7 +102,8 @@ export class MemberReportsService {
       countParams.push(parseSafeDate(fromDate));
     }
     if (toDate) {
-      countQuery += ` AND trans_date <= $${countParams.length + 1}`;
+      // ES-893: the To date is a whole day; postings carry a time of day, so compare below the next midnight.
+      countQuery += ` AND trans_date < ($${countParams.length + 1}::date + INTERVAL '1 day')`;
       countParams.push(parseSafeDate(toDate));
     }
     const totalCountRes = await this.dataSource.query(countQuery, countParams);
@@ -129,7 +130,7 @@ export class MemberReportsService {
     }
 
     if (toDate) {
-      transactionQuery += ` AND trans_date <= $${params.length + 1}`;
+      transactionQuery += ` AND trans_date < ($${params.length + 1}::date + INTERVAL '1 day')`;
       params.push(parseSafeDate(toDate));
     }
 
@@ -209,8 +210,9 @@ export class MemberReportsService {
     let baseQuery = `
       FROM member_master m
       LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
-      LEFT JOIN member_balances mb ON m.mbno = mb.mbno
+      LEFT JOIN (SELECT DISTINCT ON (mbno) * FROM member_balances WHERE mbno IS NOT NULL ORDER BY mbno) mb ON m.mbno = mb.mbno
       WHERE 1=1
+        AND NOT EXISTS (SELECT 1 FROM member_master m2 WHERE m2.mbno = m.mbno AND m2.ctid < m.ctid)
     `;
 
     const params: any[] = [];
@@ -320,8 +322,9 @@ export class MemberReportsService {
     const baseQuery = `
       FROM member_master m
       LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
-      LEFT JOIN member_balances mb ON m.mbno = mb.mbno
+      LEFT JOIN (SELECT DISTINCT ON (mbno) * FROM member_balances WHERE mbno IS NOT NULL ORDER BY mbno) mb ON m.mbno = mb.mbno
       WHERE m.isactive = 'Y'
+        AND NOT EXISTS (SELECT 1 FROM member_master m2 WHERE m2.mbno = m.mbno AND m2.ctid < m.ctid)
         AND (COALESCE(mb.shares, 0) + COALESCE(mb.compulsory_deposit, 0)) >= $1
         AND (COALESCE(mb.shares, 0) + COALESCE(mb.compulsory_deposit, 0)) <= $2
     `;
@@ -448,43 +451,71 @@ export class MemberReportsService {
     // Auto-swap if fromMemberNo > toMemberNo
     const fromNum = parseFloat(fromMemberNo);
     const toNum = parseFloat(toMemberNo);
+    // ES-974: text member numbers used to reach the SQL cast and came back as a generic "Database Error"
+    if (!Number.isFinite(fromNum) || !Number.isFinite(toNum) || fromNum < 0 || toNum < 0) {
+      throw new BadRequestException('From and To member numbers must be numbers');
+    }
     if (fromNum > toNum) {
       [fromMemberNo, toMemberNo] = [toMemberNo, fromMemberNo];
     }
 
-    let query = `
-      SELECT 
-        mb.mbno as "memberNo",
-        mb.member_name as "memberName",
-        COALESCE(mb.shares, 0) as "shares",
-        COALESCE(mb.compulsory_deposit, 0) as "compulsoryDeposit",
-        COALESCE(mb.regularloan, 0) as "regularLoan",
-        COALESCE(mb.emergency_loan_balance, 0) as "emergencyLoan"
-      FROM member_balances mb
-      LEFT JOIN member_master mm ON CAST(mb.mbno AS NUMERIC) = CAST(mm.mbno AS NUMERIC)
-      WHERE CAST(mb.mbno AS NUMERIC) >= $1 AND CAST(mb.mbno AS NUMERIC) <= $2
-    `;
+    // ES-974: the To date was never used and the figures came from member_balances, which is not kept in step with the
+    // ledger (75 members differed from loan_master). Share / CD / FRS are now the balance carried into the ledger
+    // (fundsmaster) plus the ledger movement up to the whole To day, the same basis as Account Balance; the loans are the
+    // running balance of loan_master (the loan master keeps no history, so loans are today's balance).
+    const toDateText = dto.toDate ? String(dto.toDate).slice(0, 10) : '';
+    const hasAsOn = /^\d{4}-\d{2}-\d{2}$/.test(toDateText);
+    const params: any[] = [Math.min(fromNum, toNum), Math.max(fromNum, toNum)];
+    let asOnClause = '';
+    if (hasAsOn) {
+      params.push(toDateText);
+      asOnClause = ` AND trans_date::date <= $${params.length}::date`;
+    }
 
-    const params: any[] = [fromMemberNo, toMemberNo];
-
+    let filter = '';
     if (wingNo) {
-      query += ` AND mm.wingno = $${params.length + 1}`;
       params.push(wingNo);
+      filter += ` AND mm.wingno = $${params.length}`;
     }
-
     if (officeNo) {
-      query += ` AND mm.officeno::text = $${params.length + 1}`;
       params.push(officeNo);
+      filter += ` AND mm.officeno::text = $${params.length}`;
     }
 
-    // Add sorting
-    if (sortBy === 'MBNO') {
-      query += ` ORDER BY mb.mbno::numeric ASC`;
-    } else if (sortBy === 'NAME') {
-      query += ` ORDER BY mb.member_name ASC`;
-    } else {
-      query += ` ORDER BY mb.mbno::numeric ASC`;
-    }
+    const orderBy = sortBy === 'NAME' ? `"memberName" ASC, mm.mbno ASC` : `mm.mbno ASC`;
+
+    const query = `
+      WITH f AS (
+        SELECT mbno, MAX(COALESCE(shareopbal, 0)) AS sh, MAX(COALESCE(cdopbal, 0)) AS cd
+        FROM fundsmaster WHERE mbno BETWEEN $1::numeric AND $2::numeric GROUP BY mbno
+      ),
+      l AS (
+        SELECT mbno,
+          SUM(CASE WHEN code = 'L1001' THEN CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END ELSE 0 END) AS sh,
+          SUM(CASE WHEN code = 'L1004' THEN CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END ELSE 0 END) AS cd
+        FROM ledger
+        WHERE mbno BETWEEN $1::numeric AND $2::numeric AND code IN ('L1001', 'L1004') AND trans_type IN ('CR', 'R', 'DR', 'P')${asOnClause}
+        GROUP BY mbno
+      ),
+      ln AS (
+        SELECT mbno,
+          SUM(CASE WHEN loantype = 'RLN' THEN COALESCE(balance, 0) ELSE 0 END) AS rl,
+          SUM(CASE WHEN loantype IN ('ALN', 'ELN') THEN COALESCE(balance, 0) ELSE 0 END) AS el
+        FROM loan_master WHERE mbno BETWEEN $1::numeric AND $2::numeric GROUP BY mbno
+      )
+      SELECT mm.mbno as "memberNo",
+        TRIM(CONCAT(COALESCE(mm.f_name, ''), ' ', COALESCE(mm.m_name, ''), ' ', COALESCE(mm.l_name, ''))) as "memberName",
+        COALESCE(f.sh, 0) + COALESCE(l.sh, 0) as "shares",
+        COALESCE(f.cd, 0) + COALESCE(l.cd, 0) as "compulsoryDeposit",
+        COALESCE(ln.rl, 0) as "regularLoan",
+        COALESCE(ln.el, 0) as "emergencyLoan"
+      FROM member_master mm
+      LEFT JOIN f ON f.mbno = mm.mbno
+      LEFT JOIN l ON l.mbno = mm.mbno
+      LEFT JOIN ln ON ln.mbno = mm.mbno
+      WHERE mm.mbno BETWEEN $1::numeric AND $2::numeric${filter}
+      ORDER BY ${orderBy}
+    `;
 
     const result = await this.dataSource.query(query, params);
 
@@ -575,8 +606,9 @@ export class MemberReportsService {
 
     const baseQuery = `
       FROM member_master m
-      LEFT JOIN member_balances mb ON m.mbno = mb.mbno
+      LEFT JOIN (SELECT DISTINCT ON (mbno) * FROM member_balances WHERE mbno IS NOT NULL ORDER BY mbno) mb ON m.mbno = mb.mbno
       WHERE m.isactive = 'Y'
+        AND NOT EXISTS (SELECT 1 FROM member_master m2 WHERE m2.mbno = m.mbno AND m2.ctid < m.ctid)
     `;
 
     const params: any[] = [];

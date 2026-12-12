@@ -99,7 +99,11 @@ export class MemberFundsService {
         // would raise it above that. Age is evaluated at the member's actual
         // membership date, not today, so this never restricts someone who
         // simply grew old as a member.
-        if (updateDto.monthlyContributionInstallment !== undefined && updateDto.monthlyContributionInstallment !== 2) {
+        // ES-960: the window re-sends the unchanged MD amount; only a real change is checked
+        const storedMd = (await this.fundsRepository.findOne({ where: { memberNo } }))?.monthlyContributionInstallment;
+        const mdChanged = updateDto.monthlyContributionInstallment !== undefined
+            && !(storedMd != null && Math.abs(Number(updateDto.monthlyContributionInstallment) - Number(storedMd)) < 0.004);
+        if (mdChanged && updateDto.monthlyContributionInstallment !== 2) {
             const memberRows = await this.fundsRepository.manager.query(
                 `SELECT dob, memb_date FROM member_master WHERE mbno = $1`,
                 [memberNo],

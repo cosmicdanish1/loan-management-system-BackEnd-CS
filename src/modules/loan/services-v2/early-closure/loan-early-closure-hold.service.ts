@@ -171,7 +171,7 @@ export class LoanEarlyClosureHoldService {
         if (mode === 'BANK') await assertBankHead(this.dataSource, dto.bankCode); // ES-818
 
         const loanRows = await this.dataSource.query(
-            `SELECT mbno, loantype, balance FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2`, [caseNo, mbno]);
+            `SELECT mbno, loantype, balance FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 ORDER BY (balance > 0) DESC, balance DESC`, [caseNo, mbno]); // ES-945
         if (loanRows.length === 0) throw new NotFoundException(`Loan case ${caseNo} not found for member ${mbno}.`);
         if (num(loanRows[0].balance) <= 0) throw new BadRequestException(`Loan ${caseNo} is already fully repaid.`);
         const loantype = String(loanRows[0].loantype);
@@ -291,7 +291,7 @@ export class LoanEarlyClosureHoldService {
             [hold.loancaseno, hold.mbno, hold.loantype]);
         const loan = loanRows[0];
         if (!loan || num(loan.balance) <= 0 || loan.consolidated_into_loancaseno !== null) {
-            throw new Error(`Loan ${hold.loancaseno} is no longer active; reject this voucher`);
+            throw new BadRequestException(`Loan ${hold.loancaseno} is no longer active; reject this voucher`);
         }
         const balance = num(loan.balance);
         if (hold.next_month && !this.emiReceived(plan, balance, true)) {

@@ -304,7 +304,7 @@ export class AiChatService {
       const reply = lastMinute >= RATE_PER_MINUTE
         ? 'You are asking too fast. Please wait a minute and try again.'
         : 'You have reached today\'s limit for the AI assistant. Please try again tomorrow or raise a query in Support Desk.';
-      void this.writeLog(ctx, question, reply, 'none', 'RATE_LIMITED', undefined, 0);
+      void this.writeLog(ctx, redact(question), reply, 'none', 'RATE_LIMITED', undefined, 0);
       throw new HttpException(reply, HttpStatus.TOO_MANY_REQUESTS);
     }
     recent.push(now);

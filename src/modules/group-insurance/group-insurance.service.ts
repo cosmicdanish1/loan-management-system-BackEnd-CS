@@ -105,7 +105,7 @@ export class GroupInsuranceService {
                   ELSE 12 - ((extract(year FROM m.memb_date)::int * 12 + extract(month FROM m.memb_date)::int)
                            - (extract(year FROM $1::date)::int * 12 + extract(month FROM $1::date)::int)) END AS months
         FROM member_master m
-        LEFT JOIN (SELECT mbno::numeric AS mbno, sum(compulsory_deposit) AS cd FROM member_balances GROUP BY 1) b ON b.mbno = m.mbno::numeric
+        LEFT JOIN (SELECT mbno::numeric AS mbno, max(compulsory_deposit) AS cd FROM member_balances GROUP BY 1) b ON b.mbno = m.mbno::numeric
        WHERE m.isactive = 'Y'
        ORDER BY m.mbno::numeric, m.memb_date NULLS FIRST   -- a member number that appears twice is charged once
     ),
@@ -258,7 +258,8 @@ export class GroupInsuranceService {
       // the real RD balance. It may go negative on purpose (recovered later), so no floor here.
       await qr.query(`
         UPDATE member_balances mb SET compulsory_deposit = COALESCE(mb.compulsory_deposit, 0) - c.charge
-          FROM _gi_calc c WHERE mb.mbno::numeric = c.mbno`);
+          FROM _gi_calc c WHERE mb.mbno::numeric = c.mbno
+           AND mb.ctid = (SELECT min(x.ctid) FROM member_balances x WHERE x.mbno::numeric = c.mbno)`); // ES-934: a member with two balance rows is charged once
       await qr.query(`
         INSERT INTO member_balances (mbno, compulsory_deposit)
         SELECT c.mbno, -c.charge FROM _gi_calc c

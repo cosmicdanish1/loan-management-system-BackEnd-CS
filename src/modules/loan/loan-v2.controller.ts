@@ -13,6 +13,9 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { parseSafeDate } from '../shared/utils/date-utils';
+
+/** ES-816: an empty date stays undefined so the service uses the Day-End working date, not the PC clock */
+const optionalDate = (v: any): Date | undefined => (v === undefined || v === null || String(v).trim() === '' ? undefined : parseSafeDate(v));
 import { RequireAuthCode } from '../auth/twofa/require-auth-code';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import {
@@ -427,7 +430,7 @@ export class LoanV2Controller {
         if (!body?.mbno) throw new BadRequestException('mbno is required.');
         return this.earlyClosureHold.create({
             mbno: String(body.mbno), loancaseno: caseNo,
-            closureDate: parseSafeDate(body.closureDate), adjustment: body.adjustment ?? 0,
+            closureDate: optionalDate(body.closureDate), adjustment: body.adjustment ?? 0,
             applyRdShare: body.applyRdShare ?? true, adjustPayrollLag: body.adjustPayrollLag === true,
             nextMonth: body.nextMonth === true, paymentMode: body.paymentMode, bankCode: body.bankCode, narration: body.narration,
         }, req?.user?.username || 'system');
@@ -480,6 +483,7 @@ export class LoanV2Controller {
 
     // ==================== Month-End Balance Snapshot ====================
 
+    @RequireMenuAction('DAY_END') // ES-943: was open to every signed-in user
     @Post('month-end/snapshot')
     @ApiOperation({ summary: 'Capture a month-end loan balance snapshot for every member with an active loan' })
     async captureMonthEndSnapshot(@Body() body: { month: number; year: number }) {
@@ -490,6 +494,8 @@ export class LoanV2Controller {
         const mo = Number(body.month), yr = Number(body.year), now = new Date();
         if (!Number.isInteger(mo) || mo < 1 || mo > 12 || !Number.isInteger(yr) || yr < 2000) throw new BadRequestException('month must be 1-12 and year 2000 or later.');
         if (yr * 12 + mo > now.getFullYear() * 12 + now.getMonth() + 1) throw new BadRequestException('A month-end snapshot can not be taken for a future month.');
+        // ES-943: the data is always today's balances, so only the month being closed (this one or the one just ended) is allowed; an older month would forge history
+        if (yr * 12 + mo < now.getFullYear() * 12 + now.getMonth()) throw new BadRequestException('A month-end snapshot can only be taken for the current month or the month just ended.');
         return this.loanMonthEndService.captureMonthEndSnapshot(Number(body.month), Number(body.year));
     }
 

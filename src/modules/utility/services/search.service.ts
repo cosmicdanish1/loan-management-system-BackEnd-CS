@@ -120,28 +120,34 @@ export class SearchService {
     return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
-  async searchDeposits(filters: SearchFiltersDto): Promise<SearchResult<FixedDeposit>> {
-    const { page = 1, limit = 10 } = filters;
-    const skip = (page - 1) * limit;
-
-    const queryBuilder = this.depositRepository.createQueryBuilder('deposit')
-      .leftJoinAndSelect('deposit.member', 'member');
-
-    this.applyDepositFilters(queryBuilder, filters);
-
-    const [data, total] = await queryBuilder
-      .skip(skip)
-      .take(limit)
-      .orderBy('deposit.accountNumber', 'ASC')
-      .getManyAndCount();
-
-    return {
-      data,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+  /** ES-922: deposits are searched in fdmaster (fdrdflag R = RD, F = FD), where the real accounts live; fixed_deposits is empty demo data. */
+  async searchDeposits(filters: SearchFiltersDto): Promise<SearchResult<any>> {
+    const { page, limit, skip } = this.paging(filters);
+    const where: string[] = [];
+    const args: any[] = [];
+    const q = (filters.query ?? '').trim();
+    if (q) {
+      args.push(likeTerm(q));
+      where.push(`(f.account_number::text ILIKE $${args.length} OR f.mbno::text ILIKE $${args.length} OR TRIM(COALESCE(m.f_name,'') || ' ' || COALESCE(m.l_name,'')) ILIKE $${args.length})`);
+    }
+    const acc = (filters.accountNumber ?? '').trim();
+    if (acc) { args.push(likeTerm(acc)); where.push(`f.account_number::text ILIKE $${args.length}`); }
+    const mn = (filters.memberNumber ?? '').trim();
+    if (mn) { args.push(likeTerm(mn)); where.push(`f.mbno::text ILIKE $${args.length}`); }
+    if (filters.status) { args.push(String(filters.status)); where.push(`f.status = $${args.length}`); }
+    if (filters.amountFrom !== undefined) { args.push(Number(filters.amountFrom)); where.push(`CAST(f.fdamount AS numeric) >= $${args.length}`); }
+    if (filters.amountTo !== undefined) { args.push(Number(filters.amountTo)); where.push(`CAST(f.fdamount AS numeric) <= $${args.length}`); }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const mgr = this.memberRepository.manager;
+    const from = `FROM fdmaster f LEFT JOIN member_master m ON m.mbno = f.mbno ${w}`;
+    const total = Number((await mgr.query(`SELECT COUNT(*)::int AS n ${from}`, args))[0].n);
+    const data = await mgr.query(
+      `SELECT f.account_number AS "accountNumber", f.mbno AS "memberNumber",
+              TRIM(COALESCE(m.f_name,'') || ' ' || COALESCE(m.m_name,'') || ' ' || COALESCE(m.l_name,'')) AS "memberName",
+              CASE WHEN f.fdrdflag = 'R' THEN 'RD' ELSE 'FD' END AS "depositType",
+              CAST(f.fdamount AS numeric) AS "principalAmount", f.depdate AS "depositDate", f.matdate AS "maturityDate",
+              f.status AS status ${from} ORDER BY f.account_number LIMIT ${limit} OFFSET ${skip}`, args);
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
   /** ES-760: transactions are searched in the ledger, where every real posting lives (the transactions table is old demo data). */

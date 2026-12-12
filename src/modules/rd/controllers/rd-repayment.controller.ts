@@ -33,7 +33,7 @@ export class RdRepaymentController {
         return this.service.getSummary(mbno, yearcode);
     }
 
-    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC') // ES-464
+    @RequireMenuAction('RD_REPAYMENT', 'RD_AC_OPENING', 'PASS_RD_AC') // ES-464, ES-997
     @Post(':mbno/:yearcode')
     @ApiOperation({ summary: "Record a member's RD/CD payment for one month at the counter — posts a CD voucher, the ledger legs and the cash book" })
     async recordPayment(

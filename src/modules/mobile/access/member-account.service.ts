@@ -45,12 +45,11 @@ export class MemberAccountService {
 
     const ok = await bcrypt.compare(input.oldMpin, a.mpin_hash);
     if (!ok) {
-      const attempts = Number(a.failed_attempts) + 1;
+      // ES-909: atomic counter
+      const bumped: any[] = await this.ds.query(`UPDATE mobile_account SET failed_attempts = failed_attempts + 1, updated_at = now() WHERE mbno = $1 RETURNING failed_attempts`, [member.mbno]);
+      const attempts = Number(bumped?.[0]?.failed_attempts ?? Number(a.failed_attempts) + 1);
       const lock = attempts >= MAX_MPIN_TRIES;
-      await this.ds.query(
-        `UPDATE mobile_account SET failed_attempts = $2, status = CASE WHEN $3 THEN 'LOCKED' ELSE status END, updated_at = now() WHERE mbno = $1`,
-        [member.mbno, attempts, lock],
-      );
+      if (lock) await this.ds.query(`UPDATE mobile_account SET status = 'LOCKED', updated_at = now() WHERE mbno = $1`, [member.mbno]);
       await this.audit.log({ event: lock ? 'MPIN_LOCKED' : 'MPIN_CHANGE', result: 'FAIL', mbno: member.mbno, ...ctx, detail: { reason: 'wrong_old_mpin', attempts } });
       if (lock) {
         await this.sessions.revokeAllForMember(member.mbno);

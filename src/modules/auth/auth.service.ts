@@ -76,8 +76,16 @@ export class AuthService {
     // ES-645 (legacy rule): once an administrator has set a person's own window rights (Create / Modify Users) those
     // ARE the person's rights. The level's default rights are only the starting point for a user with none of their
     // own. Before, the two were added together, so a right taken away from one user came back from the level default.
+    // ES-1025: own_rights_set marks a list an administrator saved, so an empty own list means "no rights"
+    let ownListSet = false;
+    if (userRights.length === 0) {
+      try {
+        const r = await this.userMasterRepository.query(`SELECT own_rights_set FROM usermaster WHERE userid = $1`, [userid]);
+        ownListSet = r?.[0]?.own_rights_set === true;
+      } catch { ownListSet = false; } // column not created yet on this install
+    }
     const menuIds = new Set<number>(
-      userRights.length > 0 ? userRights.map((r) => r.menuid) : defaultRights.map((r) => r.menuid),
+      userRights.length > 0 || ownListSet ? userRights.map((r) => r.menuid) : defaultRights.map((r) => r.menuid),
     );
 
     const actions = new Set<string>();
@@ -95,15 +103,14 @@ export class AuthService {
     const userMaster = await findUserMasterByName(this.userMasterRepository, username, ['userLevel']); // ES-659: any letter case
 
     if (userMaster) {
-      // Check if user is enabled
-      if (userMaster.enableDisable !== 'E') {
-        this.logger.log('User account is disabled');
-        throw new UnauthorizedException('User account is disabled');
-      }
-
       // Validate password with super admin fallback
       const superAdminPassword = this.configService.get('SUPER_ADMIN_PASSWORD');
       const isPasswordValid = await userMaster.validatePassword(password, superAdminPassword);
+      // ES-1016: the disabled state is only reported once the password is right, so it cannot be used to find disabled usernames
+      if (isPasswordValid && userMaster.enableDisable !== 'E') {
+        this.logger.log('User account is disabled');
+        throw new UnauthorizedException('User account is disabled');
+      }
       if (isPasswordValid) {
         // ES-618: this only CHECKS the password. The login route runs it twice (the passport strategy, then login()),
         // and a password alone is not a completed login (a second step may follow), so the sign-in is recorded in

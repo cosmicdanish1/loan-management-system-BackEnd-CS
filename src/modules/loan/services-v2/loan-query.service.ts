@@ -37,6 +37,7 @@ export class LoanQueryService {
         LEFT JOIN division_master d ON mm.officeno = d.officeno AND mm.wingno = d.wingno
         WHERE lm.loancaseno = $1
           AND ($2::numeric IS NULL OR lm.mbno = $2::numeric)
+        ORDER BY (lm.balance > 0) DESC, lm.balance DESC
       `;
 
             const result = await this.dataSource.query(query, [loanCaseNo, memberNo ?? null]);
@@ -415,6 +416,7 @@ export class LoanQueryService {
                 WHERE lm.loancaseno = $1
                   AND ($2::numeric IS NULL OR lm.mbno = $2::numeric)
                   AND ($3::text IS NULL OR lm.loantype = $3::text)
+                ORDER BY (lm.balance > 0) DESC, lm.balance DESC
             `;
 
             const loanResult = await this.dataSource.query(loanQuery, [loanCaseNo, scope?.mbno ?? null, scope?.loantype ?? null]);
@@ -664,16 +666,28 @@ export class LoanQueryService {
      * Consolidation History panel already covers for a single link).
      */
     async getConsolidationChain(loancaseno: string, mbno: string, loantype: string) {
+        // ES-985: a chain can end in a loan of another type (an ALN folded into a Loan Against RD), so links are followed by
+        // member + case number only; the loan type is a preference for the starting case, and every link reports its own type.
+        const rowOf = async (caseNo: string, preferType?: string) => {
+            const rows = await this.dataSource.query(
+                `SELECT loancaseno, loantype, loan_amt, balance, payment_date, consolidated_into_loancaseno
+                 FROM loan_master WHERE mbno = $1 AND loancaseno::text = $2
+                 ORDER BY (loantype = $3) DESC NULLS LAST, loantype`,
+                [mbno, String(caseNo), preferType ?? ''],
+            );
+            return rows[0];
+        };
+
         // Walk forward to the head (the currently open/active end of the chain).
         let headCaseNo = loancaseno;
+        let headRow = await rowOf(headCaseNo, loantype);
         for (let hops = 0; hops < 100; hops++) { // hard cap — a real chain is never this long, just a runaway-loop guard
-            const row = await this.dataSource.query(
-                `SELECT consolidated_into_loancaseno FROM loan_master WHERE mbno = $1 AND loancaseno::text = $2 AND loantype = $3`,
-                [mbno, headCaseNo, loantype],
-            );
-            const next = row[0]?.consolidated_into_loancaseno;
+            const next = headRow?.consolidated_into_loancaseno;
             if (!next) break;
-            headCaseNo = next;
+            const nextRow = await rowOf(String(next), headRow.loantype);
+            headCaseNo = String(next);
+            if (!nextRow) break;
+            headRow = nextRow;
         }
 
         // Walk backward from the head, collecting every real predecessor.
@@ -681,24 +695,19 @@ export class LoanQueryService {
         let cursor = headCaseNo;
         for (let hops = 0; hops < 100; hops++) {
             const row = await this.dataSource.query(
-                `SELECT loancaseno FROM loan_master WHERE mbno = $1 AND consolidated_into_loancaseno::text = $2 AND loantype = $3 LIMIT 1`,
-                [mbno, cursor, loantype],
+                `SELECT loancaseno FROM loan_master WHERE mbno = $1 AND consolidated_into_loancaseno::text = $2 AND loancaseno::text <> $2 LIMIT 1`,
+                [mbno, cursor],
             );
             const pred = row[0]?.loancaseno;
-            if (!pred) break;
-            chainCaseNos.unshift(pred);
-            cursor = pred;
+            if (!pred || chainCaseNos.includes(String(pred))) break;
+            chainCaseNos.unshift(String(pred));
+            cursor = String(pred);
         }
 
         const links = [];
         for (const caseNo of chainCaseNos) {
-            const caseRow = await this.dataSource.query(
-                `SELECT loancaseno, loan_amt, balance, payment_date, consolidated_into_loancaseno
-                 FROM loan_master WHERE mbno = $1 AND loancaseno::text = $2 AND loantype = $3`,
-                [mbno, caseNo, loantype],
-            );
-            if (caseRow.length === 0) continue;
-            const lm = caseRow[0];
+            const lm = await rowOf(caseNo, caseNo === headCaseNo ? headRow?.loantype : loantype);
+            if (!lm) continue;
             const isClosed = !!lm.consolidated_into_loancaseno;
 
             // The closure-record row bulk_ledger_replay.ts inserts when a case is
@@ -716,7 +725,7 @@ export class LoanQueryService {
 
             links.push({
                 loancaseno: lm.loancaseno,
-                loantype,
+                loantype: lm.loantype,
                 loanAmt: parseFloat(lm.loan_amt) || 0,
                 currentBalance: parseFloat(lm.balance) || 0,
                 disbursementDate: lm.payment_date,

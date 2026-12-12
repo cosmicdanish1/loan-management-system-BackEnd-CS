@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { DashboardNotice } from '../entities/dashboard-notice.entity';
 
 /** Who is asking: the signed-in user's name and whether they are an administrator. */
@@ -113,7 +113,13 @@ export class NoticeService implements OnModuleInit {
     // Body is the full board order after a drag — cheaper and less racy than
     // computing a diff, and the board never holds enough rows for N updates
     // to matter.
-    async reorder(orderedIds: number[]): Promise<void> {
+    async reorder(orderedIds: number[], viewer?: NoticeViewer): Promise<void> {
+        // ES-952: only notices the viewer can see are reordered (someone else's private note is left alone)
+        if (viewer) {
+            const found = await this.noticeRepository.find({ where: { id: In(orderedIds) } });
+            const visible = new Set(found.filter((x) => !x.isPrivate || x.postedBy === viewer.username).map((x) => x.id));
+            orderedIds = orderedIds.filter((id) => visible.has(id));
+        }
         await Promise.all(
             orderedIds.map((id, index) =>
                 this.noticeRepository.update({ id }, { sortOrder: index }),

@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException, NotFoundException, Inject, forwardRef, OnModuleInit, Optional } from '@nestjs/common';
 import { RdFinancialYearClosingService } from '../rd/services/rd-financial-year-closing.service';
 import { GroupInsuranceService } from '../group-insurance/group-insurance.service';
-import { lockLedgerIds } from '../shared/utils/ledger-lock';
+import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, Between } from 'typeorm';
 import { InterestMaster, InterestPaid, Ledger } from './entities';
@@ -17,7 +17,8 @@ import { FundsMaster } from '../admin/entities/funds-master.entity';
 import { validateDoubleEntry } from '../shared/utils/ledger-validation';
 import { generateVoucherNo } from '../shared/utils/voucher-utils';
 import { assertSbEnabled } from '../shared/utils/sb-feature';
-import { postingDateAsDate, resolvePostingDate } from '../shared/utils/posting-date';
+import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../shared/utils/posting-date';
+import { formatDateForDB } from '../shared/utils/date-utils';
 
 /**
  * ES-457: the expense head the interest paid on savings is debited to. The legacy has no savings accounts and so no such
@@ -140,6 +141,13 @@ export class InterestService implements OnModuleInit {
       const accountTypeCode = dto.accountType || 'SB';
       assertNotRdCd(accountTypeCode);
       assertSbTypeEnabled(accountTypeCode);
+      // ES-865: the ledger legs are dated the period end, so that date must be an open day (not Day-End closed, not in a
+      // closed financial year) and must not lie after the working date (interest cannot be paid for days not yet reached).
+      const workingDay = (await resolvePostingDate(queryRunner.manager, 'INTEREST_CALC_POST')).date;
+      if (String(dto.toDate).slice(0, 10) > workingDay) {
+        throw new BadRequestException(`The period end ${String(dto.toDate).slice(0, 10)} is after the working date ${workingDay}. Interest can only be posted up to the working date.`);
+      }
+      await assertPostingDateOpen(queryRunner.manager, toDate);
       // Take the lock for this account type BEFORE the overlap check: two runs started at the same moment
       // would otherwise both see "no overlap" and both post the same period (released at commit/rollback).
       await queryRunner.manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`interest_run:${accountTypeCode}`]);
@@ -333,6 +341,16 @@ export class InterestService implements OnModuleInit {
           `Double-entry validation failed: DR=${validation.drTotal}, CR=${validation.crTotal}, diff=${validation.difference}`
         );
       }
+
+      // ES-866: a voucher header for the run (the ledger legs carried a voucher number with no vouchers row)
+      await lockNextId(queryRunner.manager, 'vouchers', 'id');
+      const vid = Number((await queryRunner.manager.query(`SELECT COALESCE(MAX(id), 0) + 1 AS n FROM vouchers`))[0].n);
+      await queryRunner.manager.query(
+        `INSERT INTO vouchers (id, "voucherNumber", "voucherDate", "voucherType", "totalAmount", description, "payeeName", status, remarks, "createdAt")
+         VALUES ($1, $2, $3::date, 'JOURNAL', $4, $5, '', 'POSTED', 'INTEREST_RUN', NOW())`,
+        [vid, voucherNumber, String(dto.toDate).slice(0, 10), Math.round(totalInterestAmount * 100) / 100,
+          `Interest ${accountTypeCode} ${String(dto.fromDate).slice(0, 10)} to ${String(dto.toDate).slice(0, 10)}`.slice(0, 250)],
+      );
 
       await queryRunner.commitTransaction();
 
@@ -851,18 +869,30 @@ export class InterestService implements OnModuleInit {
         'SUM(ip.interest) as totalAmount',
       ])
       .groupBy('im.id, im.intType, im.fromDate, im.toDate, im.rate')
-      .orderBy('im.fromDate', 'DESC')
       .getRawMany();
 
-    return history.map(item => ({
-      id: item.im_id,
-      intType: item.im_intType,
-      fromDate: item.im_fromDate,
-      toDate: item.im_toDate,
-      rate: parseFloat(item.im_rate),
-      totalAmount: parseFloat(item.totalAmount) || 0,
-      memberCount: parseInt(item.memberCount) || 0,
+    // ES-984: the raw aliases carry the DB column names (im_frdt / im_todt / im_inttype), not the entity property names, so
+    // the period and type used to come back undefined and the window showed today's date for every batch.
+    const pick = (item: any, ...keys: string[]) => {
+      for (const k of keys) if (item[k] !== undefined && item[k] !== null) return item[k];
+      return undefined;
+    };
+    const dateText = (v: any) => {
+      if (v === undefined || v === null) return undefined;
+      return v instanceof Date ? formatDateForDB(v) : String(v).slice(0, 10);
+    };
+    const rows = history.map(item => ({
+      id: pick(item, 'im_id'),
+      intType: pick(item, 'im_inttype', 'im_intType'),
+      fromDate: dateText(pick(item, 'im_frdt', 'im_fromDate')),
+      toDate: dateText(pick(item, 'im_todt', 'im_toDate')),
+      rate: parseFloat(pick(item, 'im_rate', 'im_intrate')),
+      totalAmount: parseFloat(item.totalAmount ?? item.totalamount) || 0,
+      memberCount: parseInt(item.memberCount ?? item.membercount) || 0,
     }));
+    // newest period first
+    rows.sort((a, b) => String(b.fromDate ?? '').localeCompare(String(a.fromDate ?? '')) || Number(b.id) - Number(a.id));
+    return rows as any;
   }
 
   /**
@@ -980,6 +1010,12 @@ export class InterestService implements OnModuleInit {
       }
       const fromDate = new Date(dto.fromDate);
       const toDate = new Date(dto.toDate);
+
+      // ES-984: a period that has not happened yet is not valid (same rule as the real run, ES-865)
+      const workingDay = (await resolvePostingDate(this.dataSource.manager, 'INTEREST_CALC_POST')).date;
+      if (String(dto.toDate).slice(0, 10) > workingDay) {
+        return { valid: false, message: `The period end ${String(dto.toDate).slice(0, 10)} is after the working date ${workingDay}. Interest can only be posted up to the working date.` };
+      }
 
       // Check for existing calculation
       const existingRun = await this.interestMasterRepository.findOne({

@@ -291,7 +291,7 @@ export class LoanRepaymentService {
      */
     private penalOverrideColumnReady = false;
 
-    private async getLoanPenalOverride(runner: DataSource | QueryRunner, loancaseno?: string): Promise<number | null> {
+    private async getLoanPenalOverride(runner: DataSource | QueryRunner, loancaseno?: string, loantype?: string): Promise<number | null> {
         if (!loancaseno) return null;
         try {
             // Checked first (not caught afterwards): a failed query would abort an open transaction.
@@ -301,7 +301,8 @@ export class LoanRepaymentService {
                 if (col.length === 0) return null;      // migration pending: Business Rules apply
                 this.penalOverrideColumnReady = true;
             }
-            const rows = await runner.query(`SELECT penal_override FROM loan_master WHERE loancaseno::text = $1 LIMIT 1`, [String(loancaseno)]);
+            // ES-1001: the loan type narrows the lookup (case numbers are shared by several members' loans)
+            const rows = await runner.query(`SELECT penal_override FROM loan_master WHERE loancaseno::text = $1 AND ($2::text = '' OR loantype = $2) LIMIT 1`, [String(loancaseno), String(loantype ?? '')]);
             const v = rows[0]?.penal_override;
             if (v === null || v === undefined) return null;
             const n = Number(v);
@@ -312,7 +313,7 @@ export class LoanRepaymentService {
     }
 
     private async getLoanPenaltyPolicy(runner: DataSource | QueryRunner, loantype?: string, loancaseno?: string): Promise<LoanPenaltyPolicy> {
-        const penalOverride = await this.getLoanPenalOverride(runner, loancaseno);
+        const penalOverride = await this.getLoanPenalOverride(runner, loancaseno, loantype);
         const configRows = await runner.query(
             `SELECT key, value FROM system_configs
              WHERE key = ANY($1) AND "isActive" = true`,
@@ -572,7 +573,11 @@ export class LoanRepaymentService {
         }
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
+        // ES-1013: the "still owed back" check and the insert are one unit; two parallel refunds for the same loan used to
+        // both see the same figure and both insert. Serialise per loan case and re-read the owed figure under the lock.
+        await queryRunner.startTransaction();
         try {
+            await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext('lag_refund_' || $1 || '_' || $2))`, [String(mbno), String(loancaseno)]);
             const version = await this.getCurrentScheduleVersion(queryRunner, loancaseno, loan, new Date());
             await this.ensurePayrollLagRefundTable(queryRunner);
             const principalOwed = round2(
@@ -589,10 +594,14 @@ export class LoanRepaymentService {
                 voucherNo: input.voucherNo ?? null, narration: input.narration ?? 'Delayed predecessor payroll money returned to member',
                 recordedBy: input.recordedBy ?? 'system', kind: 'REFUNDED',
             });
+            await queryRunner.commitTransaction();
             return {
                 recordedPrincipal: principal, recordedInterest: interest,
                 principalStillOwedBack: round2(principalOwed - principal), interestStillOwedBack: round2(interestOwed - interest),
             };
+        } catch (e) {
+            if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+            throw e;
         } finally {
             await queryRunner.release();
         }
@@ -606,6 +615,22 @@ export class LoanRepaymentService {
             `SELECT id, loantype, amount, principal_amount, interest_amount, to_char(refunded_on,'YYYY-MM-DD') AS refunded_on, voucher_no, narration, kind, recorded_by
                FROM loan_payroll_lag_refunds WHERE mbno = $1 AND loancaseno = $2 ORDER BY id`, [mbno, loancaseno],
         );
+    }
+
+    /** ES-1034: lets other posting paths (NR Repayment voucher pass) run the same after-payment hooks. Never throws. */
+    async runAfterPaymentHooks(mbno: string, loancaseno: string): Promise<void> {
+        for (const hook of this.afterPaymentHooks) {
+            try { await hook(String(mbno), String(loancaseno)); } catch { /* the hook logs its own failures */ }
+        }
+    }
+
+    /** ES-1055: keeps member_balances in step with loan_master.balance when principal is taken off a loan. */
+    private async reduceMemberLoanBalance(runner: QueryRunner, loantype: string, mbno: string, amount: number): Promise<void> {
+        if (!(amount > 0)) return;
+        const t = String(loantype || '').toUpperCase();
+        const isEmergency = ['ELN', 'ALN', 'A', 'E', 'EMR', 'ADD'].includes(t) || t.includes('EMERGENCY');
+        const col = isEmergency ? 'emergency_loan_balance' : 'regularloan';
+        await runner.query(`UPDATE member_balances SET ${col} = GREATEST(0, COALESCE(${col}, 0) - $1) WHERE mbno = $2`, [amount, mbno]);
     }
 
     private firstDueMonthStart(version: LoanScheduleVersion): Date {
@@ -1129,6 +1154,8 @@ export class LoanRepaymentService {
         // ES-451: this runs after the loan row is locked (FOR UPDATE above), so two requests with the same receipt number
         // can not both pass: the second one waits, then finds the first one's rows and is refused.
         const receiptText = String(dto.receiptNo ?? '').trim();
+        // ES-1026: loan_repayment_ledger.receipt_no is varchar(30); a longer text used to fail late with a 500
+        if (receiptText.length > 30) throw new BadRequestException('Receipt number can be at most 30 characters.');
         if (dto.rejectDuplicateReceipt && receiptText) {
             const already = await queryRunner.query(
                 `SELECT 1 FROM loan_repayment_ledger WHERE receipt_no = $1 AND loancaseno::text = $2 AND mbno::text = $3 LIMIT 1`,
@@ -1228,6 +1255,7 @@ export class LoanRepaymentService {
                     `UPDATE loan_master SET balance = GREATEST(0, COALESCE(balance, 0) - $1) WHERE loancaseno::text = $2 AND mbno = $3 AND loantype = $4`,
                     [principal, dto.loancaseno, dto.mbno, loan.loantype]
                 );
+                await this.reduceMemberLoanBalance(queryRunner, loan.loantype, dto.mbno, principal); // ES-1055
             } else {
                 const newBalance = Math.max(0, round2(currentBalance - principal));
                 await queryRunner.query(
@@ -1289,6 +1317,7 @@ export class LoanRepaymentService {
                             `UPDATE loan_master SET balance = GREATEST(0, COALESCE(balance, 0) - $1) WHERE loancaseno::text = $2 AND mbno = $3 AND loantype = $4`,
                             [oldPrincipal, dto.loancaseno, dto.mbno, loan.loantype]
                         );
+                        await this.reduceMemberLoanBalance(queryRunner, loan.loantype, dto.mbno, oldPrincipal); // ES-1055
                         await this.releaseRdLienIfClosed(queryRunner, dto.loancaseno, loan.mbno, loan.loantype, dto.username || 'system', 'LOAN FULLY REPAID');
                         const savedFlag = await saveFlag();
                         await queryRunner.commitTransaction();
@@ -1991,7 +2020,7 @@ export class LoanRepaymentService {
         const loanRows = await this.dataSource.query(
             mbno
                 ? `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
-                   FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2`
+                   FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 ORDER BY (balance > 0) DESC, balance DESC`
                 : `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
                    FROM loan_master WHERE loancaseno::text = $1`,
             mbno ? [loancaseno, mbno] : [loancaseno]
@@ -1999,7 +2028,21 @@ export class LoanRepaymentService {
         if (loanRows.length === 0) {
             throw new BadRequestException(`Loan case ${loancaseno} not found in loan_master${mbno ? ` for member ${mbno}` : ''}`);
         }
+        // ES-906: a case number shared by several members is refused without the member number (it quoted an arbitrary member)
+        if (!mbno && new Set(loanRows.map((r: any) => String(r.mbno))).size > 1) {
+            throw new BadRequestException(`Loan case number ${loancaseno} is used by ${new Set(loanRows.map((r: any) => String(r.mbno))).size} members. Give the member number.`);
+        }
         const loan = loanRows[0];
+        // ES-817: the quote applies the same adjustment rule as the hold and the execute
+        {
+            const adjRaw: any = adjustment;
+            const adjNum = typeof adjRaw === 'string' && adjRaw.trim() === '' ? NaN : Number(adjRaw);
+            if (!Number.isFinite(adjNum)) throw new BadRequestException('The closure adjustment must be a number.');
+            if (Math.abs(adjNum) > 999_999_999.99 || adjNum < -round2(parseFloat(loan.balance) || 0)) {
+                throw new BadRequestException(`The closure adjustment ${adjNum} is not allowed: a reduction can not be more than the outstanding balance ${round2(parseFloat(loan.balance) || 0)}.`);
+            }
+            adjustment = adjNum;
+        }
         // ES-615: the Day-End working date (or today when Day End > Date settings says so for Loan Early Closure)
         const asOf = closureDate && !isNaN(closureDate.getTime())
             ? closureDate
@@ -2341,7 +2384,7 @@ export class LoanRepaymentService {
             const loanRows = await queryRunner.query(
                 mbno
                     ? `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
-                       FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 FOR UPDATE`
+                       FROM loan_master WHERE loancaseno::text = $1 AND mbno = $2 ORDER BY (balance > 0) DESC, balance DESC FOR UPDATE`
                     : `SELECT mbno, loantype, loan_amt, balance, instal_amt, no_of_instal, rate, penalrate, gracedays, smpenalpct, smpenaldiv, payment_date, delay_months, loan_payment_model
                        FROM loan_master WHERE loancaseno::text = $1 FOR UPDATE`,
                 mbno ? [loancaseno, mbno] : [loancaseno]
@@ -2972,7 +3015,7 @@ export class LoanRepaymentService {
     async getLoanRepaymentSummary(loancaseno: string, mbno?: string): Promise<any> {
         const rows = await this.dataSource.query(
             `SELECT
-                lm.loancaseno, lm.loantype,
+                lm.loancaseno, lm.loantype, lm.mbno,
                 lm.loan_amt as sanctioned_amount,
                 CASE WHEN schedule.effective_date IS NOT NULL THEN GREATEST(0,
                        schedule.opening_principal::numeric - COALESCE(
@@ -3008,10 +3051,14 @@ export class LoanRepaymentService {
                ON lrl.loancaseno = lm.loancaseno::text AND lrl.mbno = lm.mbno AND lrl.loantype = lm.loantype
              WHERE lm.loancaseno::text = $1
                AND ($2::text IS NULL OR lm.mbno::text = $2::text)
-             GROUP BY lm.loancaseno, lm.loantype, lm.loan_amt, lm.balance, lm.no_of_instal, lm.instal_amt,
+             GROUP BY lm.loancaseno, lm.loantype, lm.mbno, lm.loan_amt, lm.balance, lm.no_of_instal, lm.instal_amt,
                       schedule.effective_date, schedule.opening_principal`,
             [loancaseno, mbno ?? null]
         );
+        // ES-906: without the member number a shared case number is refused instead of answering for an arbitrary member
+        if (!mbno && new Set(rows.map((r: any) => String(r.mbno ?? ''))).size > 1) {
+            throw new BadRequestException(`Loan case number ${loancaseno} is used by several members. Give the member number.`);
+        }
         return rows[0] || null;
     }
 }

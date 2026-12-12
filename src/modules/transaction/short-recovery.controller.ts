@@ -10,6 +10,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 export class ShortRecoveryController {
     constructor(private readonly shortRecoveryService: ShortRecoveryService) { }
 
+    @RequireMenuAction('MODIFY_SHORT_RECOVERY') // ES-1005
     @Get()
     @ApiOperation({ summary: 'Get all short recoveries' })
     findAll(@Query('month') month: string, @Query('year') year: string, @Query('wing') wing: string) {

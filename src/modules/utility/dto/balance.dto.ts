@@ -100,5 +100,7 @@ export interface AccountStatementTransaction {
   creditAmount: number;
   balance: number;
   voucherNumber?: string;
+  /** ES-921: the ledger head of the line (an all-accounts statement mixes heads, so the reader needs it) */
+  headCode?: string;
   remarks?: string;
 }

@@ -102,7 +102,7 @@ export class NoticeController {
     // of undefined (reading 'map')" inside reorder() — confirmed live with {} body.
     @ApiOperation({ summary: 'Persist a new drag-and-drop order for the board' })
     @Put('reorder')
-    async reorder(@Body() data: { orderedIds: number[] }) {
+    async reorder(@Body() data: { orderedIds: number[] }, @Req() req?: any) {
         if (!Array.isArray(data?.orderedIds)) {
             throw new BadRequestException('orderedIds must be an array of notice ids');
         }
@@ -110,7 +110,7 @@ export class NoticeController {
         if (data.orderedIds.some((id) => !Number.isInteger(id))) {
             throw new BadRequestException('orderedIds must contain whole numbers only');
         }
-        await this.noticeService.reorder(data.orderedIds);
+        await this.noticeService.reorder(data.orderedIds, viewerOf(req));
         return { success: true };
     }
 

@@ -22,10 +22,10 @@ export const REVERSAL_REASON_MAX = 500;
  * ES-762: a reversal always carries a reason in the audit trail (voucher_reversal_audit.reason).
  * A missing, blank, non-text or too short reason is a 400 before anything is touched.
  */
-export function requireReversalReason(raw: unknown): string {
+export function requireReversalReason(raw: unknown, action = 'reverse a posted voucher'): string {
     const reason = typeof raw === 'string' ? raw.trim() : '';
     if (reason.length < REVERSAL_REASON_MIN) {
-        throw new BadRequestException(`A reason of at least ${REVERSAL_REASON_MIN} characters is required to reverse a posted voucher.`);
+        throw new BadRequestException(`A reason of at least ${REVERSAL_REASON_MIN} characters is required to ${action}.`);
     }
     if (reason.length > REVERSAL_REASON_MAX) {
         throw new BadRequestException(`The reason can have at most ${REVERSAL_REASON_MAX} characters (this one has ${reason.length}).`);
@@ -94,7 +94,8 @@ export class TransactionV2Controller {
     @ApiOperation({ summary: 'Reject a pending voucher (ES-635): kept as REJECTED with who/when/why, staged lines removed, nothing posted' })
     @ApiResponse({ status: 200, description: 'Voucher deleted successfully' })
     async deleteVoucher(@Param('voucherNo') voucherNo: string, @Req() req: any, @Query('reason') reason?: string) {
-        return this.voucherService.deleteVoucher(voucherNo, req?.user?.username || 'system', reason);
+        // ES-822: like Reverse (ES-762), a rejection always carries a reason
+        return this.voucherService.deleteVoucher(voucherNo, req?.user?.username || 'system', requireReversalReason(reason, 'reject a pending voucher'));
     }
 
     // ==================== Pass Transaction Operations ====================

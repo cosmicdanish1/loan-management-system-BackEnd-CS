@@ -183,6 +183,15 @@ export class DepositReportsService {
             const opBalResult = await this.dataSource.query(opBalQuery, [memberNo, headCode, parseSafeDate(fromDate)]);
             openingBalance = parseFloat(opBalResult[0]?.balance || '0');
         }
+        // ES-895: the Compulsory Deposit a member carried in sits in fundsmaster.cdopbal, not as ledger rows, so
+        // the CD statement opens with it (the ledger movement alone gave -22,817 for a member whose CD is 10,000).
+        if (headCode === 'L1004') {
+            const fm = await this.dataSource.query(
+                `SELECT COALESCE(MAX(cdopbal), 0) AS cd FROM fundsmaster WHERE mbno::numeric = $1::numeric`,
+                [memberNo],
+            );
+            openingBalance += parseFloat(fm[0]?.cd || '0');
+        }
 
         // 3. Get transactions within date range
         let transQuery = `
@@ -202,7 +211,8 @@ export class DepositReportsService {
             params.push(parseSafeDate(fromDate));
         }
         if (toDate) {
-            transQuery += ` AND trans_date <= $${params.length + 1}`;
+            // ES-893: whole To day (postings carry a time of day)
+            transQuery += ` AND trans_date < ($${params.length + 1}::date + INTERVAL '1 day')`;
             params.push(parseSafeDate(toDate));
         }
 

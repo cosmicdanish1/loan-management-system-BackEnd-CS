@@ -44,7 +44,7 @@ export class MemberStatusService {
   // member_balances.mbno is a float, member_master.mbno a numeric: always compare them as numerics.
   private static readonly BASE_FROM = `
       FROM member_master m
-      LEFT JOIN member_balances b ON b.mbno::numeric = m.mbno::numeric
+      LEFT JOIN (SELECT DISTINCT ON (mbno::numeric) * FROM member_balances WHERE mbno IS NOT NULL ORDER BY mbno::numeric) b ON b.mbno::numeric = m.mbno::numeric
       LEFT JOIN division_master d ON m.officeno = d.officeno AND m.wingno = d.wingno
      WHERE ${ACTIVE_MEMBER_SQL('m')}
        AND ${RETIREMENT_DATE_RECORDED_SQL('m.date_of_retirement')}`;

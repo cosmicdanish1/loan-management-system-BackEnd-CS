@@ -88,6 +88,11 @@ export class UtilityReportsService {
   async getFinancialSummary(dto: FinancialSummaryDto) {
     const { fromDate, toDate, includeOpBal, hideZeroClosing, hideZeroTrans } = dto;
 
+    // ES-931: a From date after the To date is a mistake, not an empty report
+    if (String(fromDate).slice(0, 10) > String(toDate).slice(0, 10)) {
+      throw new BadRequestException('fromDate must not be after toDate');
+    }
+
     try {
       // Build the raw SQL query with conditional aggregation
       const query = `

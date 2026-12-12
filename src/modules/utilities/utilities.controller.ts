@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Post, Patch, Delete, Body, Query, Param, Logger, UseGuards, Req } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Controller, Get, Post, Patch, Delete, Body, Query, Param, Logger, UseGuards, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiBearerAuth } from '@nestjs/swagger';
 import { UtilitiesService } from './utilities.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -413,11 +413,13 @@ export class UtilitiesController {
     @Query('type') type: string,
   ) {
     this.logger.log(`[FdRdSbEntry] GET accounts memberNo=${memberNo} type=${type}`);
-    const data = await this.utilitiesService.getFdRdSbAccounts(
+    // ES-891: a member number must be digits, and the list is returned as it is (the response interceptor adds the envelope once)
+    if (!/^\d+$/.test(String(memberNo ?? '').trim())) throw new BadRequestException('Member number must be a number');
+    if (!['FD', 'RD', 'SB'].includes(String(type))) throw new BadRequestException('Type must be FD, RD or SB');
+    return this.utilitiesService.getFdRdSbAccounts(
       parseInt(memberNo),
       type as 'FD' | 'RD' | 'SB'
     );
-    return { success: true, data };
   }
 
   @RequireMenuAction('FD_RD_SB_ENTRY') // ES-464
@@ -611,8 +613,8 @@ export class UtilitiesController {
     @Body('yearCode') yearCode: number,
     @Req() req: any,
   ) {
-    const username = req.user?.susername || req.user?.username || 'system';
-    const result = await this.utilitiesService.transferEntriesForClosing(yearCode, username);
-    return result;
+    // ES-939: retired. Its INSERT never set bankopbal.trfid (always failed) and it had no Administrator role, lock or closed-year check.
+    // The one door is POST /admin/financial-year/transfer-entries.
+    throw new HttpException('Moved: use Financial Year Closing (POST /admin/financial-year/transfer-entries).', HttpStatus.GONE);
   }
 }

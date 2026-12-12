@@ -72,11 +72,26 @@ export class RdMemberConfigService {
             throw new BadRequestException(`Financial year ${yearcode} does not exist`);
         }
 
+        // ES-615: no date given = effective from the Day-End working date (or today when Day End > Date settings says so)
+        const workDate = (await resolvePostingDate(runner, 'RD_MEMBER_SETUP')).date;
+        let effective: any = effectiveFromDate ?? null;
+        if (effective === null) {
+            // ES-783: both the first amount and later changes use the working date. The first amount counts from the start of
+            // that month (nothing older to protect); a later change never starts before an amount already stored, so it always
+            // wins for the months it covers.
+            const latest = await runner.query(
+                `SELECT to_char(MAX(effective_from_date), 'YYYY-MM-DD') AS d, count(*)::int AS n FROM rd_member_config WHERE mbno = $1 AND yearcode = $2`,
+                [mbno, yearcode],
+            );
+            const n = Number(latest?.[0]?.n ?? 0);
+            const last = String(latest?.[0]?.d ?? '');
+            const wd = String(workDate).slice(0, 10);
+            effective = n === 0 ? `${wd.slice(0, 7)}-01` : (last > wd ? last : wd);
+        }
         await runner.query(
             `INSERT INTO rd_member_config (mbno, yearcode, monthly_rd_amount, effective_from_date, set_by)
-             VALUES ($1, $2, $3, COALESCE($4, $6::date), $5)`,
-            // ES-615: no date given = effective from the Day-End working date (or today when Day End > Date settings says so)
-            [mbno, yearcode, monthlyRdAmount, effectiveFromDate ?? null, setBy, (await resolvePostingDate(runner, 'RD_MEMBER_SETUP')).date],
+             VALUES ($1, $2, $3, $4::date, $5)`,
+            [mbno, yearcode, monthlyRdAmount, effective, setBy],
         );
     }
 

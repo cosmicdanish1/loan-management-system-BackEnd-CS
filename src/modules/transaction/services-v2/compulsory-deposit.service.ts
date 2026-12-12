@@ -111,8 +111,13 @@ export class CompulsoryDepositService {
                 throw new BadRequestException(`Member ${[...new Set(repeated)].join(', ')} appears more than once in the list.`);
             }
             if (memberNos.length > 0) {
-                const found = await queryRunner.query(`SELECT mbno FROM member_master WHERE mbno = ANY($1)`, [memberNos]);
+                const found = await queryRunner.query(`SELECT mbno, isactive FROM member_master WHERE mbno = ANY($1)`, [memberNos]);
                 const foundSet = new Set(found.map((m: any) => Number(m.mbno)));
+                // ES-841: a member who has been made inactive gets no bulk posting
+                const inactive = found.filter((m: any) => String(m.isactive ?? 'Y').trim().toUpperCase() === 'N').map((m: any) => Number(m.mbno));
+                if (inactive.length > 0) {
+                    throw new BadRequestException(`Member(s) ${inactive.join(', ')} are inactive; activate them or remove them from the list.`);
+                }
                 const missing = memberNos.filter((m) => !foundSet.has(m));
                 if (missing.length > 0) {
                     throw new BadRequestException(`Unknown member number(s): ${missing.join(', ')}`);
