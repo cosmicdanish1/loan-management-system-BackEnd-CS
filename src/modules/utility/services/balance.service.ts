@@ -164,7 +164,7 @@ export class BalanceService {
     if (!account) {
       const openings = await this.dataSource.query(
         `SELECT code, COALESCE(SUM(CASE WHEN trans_type IN ('CR', 'R') THEN trans_amt ELSE -trans_amt END), 0) AS balance
-           FROM ledger WHERE ${where} AND trans_date < ${params.length + 1} GROUP BY code`,
+           FROM ledger WHERE ${where} AND trans_date < $${params.length + 1} GROUP BY code`,
         [...params, from],
       );
       const names = await this.dataSource.query(`SELECT code, head_name FROM headmaster`).catch(() => []);

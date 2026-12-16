@@ -192,4 +192,57 @@ describe('MemberReportsService', () => {
       expect(dataSource.query).not.toHaveBeenCalled();
     });
   });
+
+  // ES-951: the statement is worked out for the chosen date, not read from the never-filled annualstatement table
+  describe('getAnnualMemberStatement (ES-951)', () => {
+    const row = (o: any = {}) => ({ memberNo: '610021030', memberName: 'A B', wingNo: '1', officeNo: '2', curThriftAmount: '732402.0000', opThriftAmount: '697402.004', curThriftInterest: '10.5', curShareAmount: '3000', opShareAmount: '3000', curWelfareAmount: '10175', opWelfareAmount: '9000', regularLoanBalance: '0', termLoanBalance: '280000.0000', ...o });
+    const setup = (rows: any[], fy: any[] = [{ s: '2026-04-01' }]) => {
+      dataSource.query.mockImplementation(async (sql: string) => {
+        if (/FROM yearend/.test(sql)) return fy;
+        if (/FROM society_details/.test(sql)) return [{ name: 'Soc', address: 'Addr' }];
+        if (/FROM annualstatement/.test(sql)) throw new Error('must not read the annualstatement table');
+        if (/WITH mv AS/.test(sql)) return rows;
+        return [];
+      });
+    };
+    const main = () => dataSource.query.mock.calls.find((c: any[]) => /WITH mv AS/.test(c[0]));
+    it('uses the As-on date and the start of the financial year that holds it', async () => {
+      setup([row()]);
+      const r = await service.getAnnualMemberStatement({ asOnDate: '2026-12-16' });
+      expect(main()[1].slice(0, 2)).toEqual(['2026-12-16', '2026-04-01']);
+      expect(r.asOnDate).toBe('2026-12-16'); expect(r.financialYearStart).toBe('2026-04-01');
+      expect(dataSource.query.mock.calls.find((c: any[]) => /FROM yearend/.test(c[0]))[1]).toEqual(['2026-12-16']);
+    });
+    it('a different date gives a different query date (it is no longer ignored)', async () => {
+      setup([row()]);
+      await service.getAnnualMemberStatement({ asOnDate: '2025-06-30' });
+      expect(main()[1][0]).toBe('2025-06-30');
+    });
+    it('falls back to 1 April of the financial year when yearend has no row', async () => {
+      setup([row()], []);
+      expect((await service.getAnnualMemberStatement({ asOnDate: '2027-02-10' })).financialYearStart).toBe('2026-04-01');
+      expect((await service.getAnnualMemberStatement({ asOnDate: '2026-07-10' })).financialYearStart).toBe('2026-04-01');
+    });
+    it('keeps the report fields the window reads, rounded to paise, and the member number as account number', async () => {
+      setup([row()]);
+      const r = await service.getAnnualMemberStatement({ asOnDate: '2026-12-16' });
+      expect(r.reportData).toHaveLength(1);
+      expect(r.reportData[0]).toMatchObject({ accountNo: '610021030', memberNo: '610021030', curThriftAmount: 732402, opThriftAmount: 697402, curThriftInterest: 10.5, curShareAmount: 3000, regularLoanBalance: 0, termLoanBalance: 280000 });
+      expect(r.societyName).toBe('Soc');
+    });
+    it('leaves out a member whose figures are all zero on that date', async () => {
+      setup([row({ memberNo: '1', curThriftAmount: '0', opThriftAmount: '0', curThriftInterest: '0', curShareAmount: '0', opShareAmount: '0', curWelfareAmount: '0', opWelfareAmount: '0', regularLoanBalance: '0', termLoanBalance: '0' }), row({ memberNo: '2' })]);
+      expect((await service.getAnnualMemberStatement({ asOnDate: '2026-12-16' })).reportData.map((x: any) => x.memberNo)).toEqual(['2']);
+    });
+    it('wing and office are bound parameters, not text in the SQL', async () => {
+      setup([row()]);
+      await service.getAnnualMemberStatement({ asOnDate: '2026-12-16', wingNo: '7', officeNo: '9' });
+      expect(main()[1]).toEqual(['2026-12-16', '2026-04-01', '7', '9']);
+      expect(main()[0]).not.toMatch(/'7'|'9'/);
+    });
+    it('without a date it uses today instead of failing', async () => {
+      dataSource.query.mockImplementation(async (sql: string) => /CURRENT_DATE/.test(sql) ? [{ d: '2026-12-16' }] : /FROM yearend/.test(sql) ? [] : /society_details/.test(sql) ? [] : []);
+      expect((await service.getAnnualMemberStatement({})).asOnDate).toBe('2026-12-16');
+    });
+  });
 });

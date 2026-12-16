@@ -15,6 +15,7 @@ import { promisify } from 'util';
 import * as zlib from 'zlib';
 import { Writable } from 'stream';
 import { LOG_TABLES_DUMP_ARG } from '../../shared/utils/backup-excludes';
+import { writeRestorableCopy } from '../../shared/utils/restore-filter';
 import { compressionOn, fileIsGzip, gunzipFile, gzipFile, gzipHead, gzipIsWhole, looksGzip, pipe } from '../../shared/utils/backup-compress';
 
 const execAsync = promisify(exec);
@@ -222,7 +223,15 @@ export class BackupService {
         restoreFrom = tempUnzipped;
       }
 
+      let tempFiltered: string | null = null;
       try {
+        // ES-1032: leave out the lines that drop a constraint a service_log partition inherits (PostgreSQL refuses them,
+        // and they made every restore of this app's own backup fail). The original backup file is not changed.
+        tempFiltered = path.join(os.tmpdir(), `restore_${Date.now()}_filtered.sql`);
+        const left = await writeRestorableCopy(restoreFrom, tempFiltered);
+        if (left > 0) this.logger.log(`Restore: ${left} inherited-constraint DROP line(s) left out of the dump (ES-1032)`);
+        restoreFrom = tempFiltered;
+
         // Create restore command
         const restoreCommand = this.buildPsqlCommand(restoreFrom);
 
@@ -232,6 +241,7 @@ export class BackupService {
           maxBuffer: 64 * 1024 * 1024,
         });
       } finally {
+        if (tempFiltered) await fs.promises.unlink(tempFiltered).catch(() => undefined);
         if (tempPlain) await fs.promises.unlink(tempPlain).catch(() => undefined);
         if (tempUnzipped) await fs.promises.unlink(tempUnzipped).catch(() => undefined);
       }

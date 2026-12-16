@@ -317,18 +317,7 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       const loanRows = await this.dataSource.query(`
         SELECT loancaseno, loantype, CAST(loan_amt AS numeric) AS loan_amt,
                payment_date,
-               CASE WHEN EXISTS (
-                 SELECT 1 FROM loan_repayment_ledger lag
-                 WHERE lag.mbno = loan_master.mbno
-                   AND lag.loancaseno::text = loan_master.loancaseno::text
-                   AND lag.is_payroll_lag_credit = true
-               ) THEN GREATEST(0, loan_amt::numeric - COALESCE((
-                 SELECT SUM(own.principal_amount)
-                 FROM loan_repayment_ledger own
-                 WHERE own.mbno = loan_master.mbno
-                   AND own.loancaseno::text = loan_master.loancaseno::text
-                   AND own.is_payroll_lag_credit = false
-               ), 0)) ELSE CAST(balance AS numeric) END AS current_balance,
+               CAST(balance AS numeric) AS current_balance, -- ES-977: the loan's real balance; tagged receipts are counted by it
                no_of_instal, CAST(instal_amt AS numeric) AS instal_amt,
                CAST(rate AS numeric) AS rate
         FROM loan_master
@@ -354,7 +343,6 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
         FROM loan_repayment_ledger
         WHERE CAST(mbno AS text) = $1
           AND CAST(loancaseno AS text) = $2
-          AND is_payroll_lag_credit = false
           AND payment_date >= $3 AND payment_date <= $4
         ORDER BY payment_date ASC, id ASC
       `, [memberNo, loanCaseNo, start, end]);
@@ -365,7 +353,6 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
         WHERE CAST(mbno AS text) = $1
           AND CAST(loancaseno AS text) = $2
           AND payment_date < $3
-          AND is_payroll_lag_credit = false
       `, [memberNo, loanCaseNo, start]);
 
       const disbursementDate = loan.payment_date ? new Date(loan.payment_date) : null;
@@ -387,10 +374,9 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       }
 
       for (const payment of payments) {
-        // A tagged payroll-lag receipt belongs to the predecessor loan. Keep
-        // it visible as source history, but do not reduce this loan's running
-        // principal balance with it.
-        const principal = payment.is_payroll_lag_credit ? 0 : Number(payment.principal_amount) || 0;
+        // ES-977: a tagged payroll-lag receipt carries this loan's own case number and loan_master.balance counts it, so the
+        // statement lists it (flagged isPayrollLagCredit) and it reduces the running balance like any other repayment.
+        const principal = Number(payment.principal_amount) || 0;
         const interest = Number(payment.interest_amount) || 0;
         const penal = Number(payment.penal_amount) || 0;
         const amount = Number(payment.payment_amount) || principal + interest + penal;

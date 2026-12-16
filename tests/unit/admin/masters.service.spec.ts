@@ -127,7 +127,8 @@ describe('admin/MemberFundsService', () => {
     r.manager.query = jest.fn(async (sql: string) => (/FROM yearend/.test(sql) ? [{ yearcode: 3 }] : /FROM rd_member_config/.test(sql) ? [{ amount: 200 }] : [{ dob: '1990-01-01' }]));
     await svc.updateBalances(5, { compulsoryDepositInstallment: 500 } as any);
     const ins = r.manager.query.mock.calls.find((c: any[]) => /INSERT INTO rd_member_config/.test(c[0]));
-    expect(ins[1]).toEqual(['5', 3, 500]); expect(ins[0]).toMatch(/MODIFY MEMBER BALANCE/);
+    expect(ins[1].slice(0, 3)).toEqual(['5', 3, 500]); expect(String(ins[1][3])).toMatch(/^\d{4}-\d{2}-\d{2}$/); // the 4th value is the date the new row starts from
+    expect(ins[0]).toMatch(/MODIFY MEMBER BALANCE/);
     // unchanged amount: nothing is written
     r.manager.query.mockClear(); (r.findOne as jest.Mock).mockResolvedValue({ memberNo: 5, compulsoryDepositInstallment: 500 });
     await svc.updateBalances(5, { compulsoryDepositInstallment: 500 } as any);

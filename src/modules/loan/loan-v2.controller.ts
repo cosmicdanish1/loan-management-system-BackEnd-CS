@@ -100,8 +100,9 @@ export class LoanV2Controller {
     @RequireMenuAction('LOAN_APP') // ES-464
     @Post('loan-application')
     @ApiOperation({ summary: 'Save a new loan application' })
-    async saveLoanApplication(@Body() loanData: any) {
-        return this.loanApplicationService.saveLoanApplication(loanData);
+    async saveLoanApplication(@Body() loanData: any, @Req() req: any) {
+        // ES-800: the user is needed to check the right to override a retired borrower
+        return this.loanApplicationService.saveLoanApplication(loanData, req?.user);
     }
 
     @Get('generate/loan-case-number')

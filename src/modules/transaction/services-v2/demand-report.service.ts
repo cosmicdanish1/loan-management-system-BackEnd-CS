@@ -55,10 +55,17 @@ export class DemandReportService {
                     dm.totaldemand as "totalDemand",
                     dm.balance_for_month as balance,
                     dm.officeno as "officeNo", dm.loancaseno as "loanCaseNo",
+                    mm.pfno as "empNo", -- ES-972: Print Emp No option
+                    COALESCE(prev.balance, 0) as "prevBalance", -- ES-972: Print Prev. Balance option (balance carried from the month before)
                     REGEXP_REPLACE(TRIM(COALESCE(mm.f_name,'') || ' ' || COALESCE(mm.m_name,'') || ' ' || COALESCE(mm.l_name,'')), '\\s+', ' ', 'g') as member_name,
                     CASE WHEN COALESCE(dm.balance_for_month,0) > 0 THEN 'Unpaid' ELSE 'Paid' END as status
              FROM demand_master dm
              LEFT JOIN member_master mm ON mm.mbno = dm.mbno
+             LEFT JOIN LATERAL (
+                 SELECT SUM(COALESCE(p.balance_for_month, 0)) AS balance FROM demand_master p
+                  WHERE p.mbno = dm.mbno
+                    AND p.demand_for_year * 12 + p.demand_for_month = dm.demand_for_year * 12 + dm.demand_for_month - 1
+             ) prev ON TRUE
              WHERE ${conditions.join(' AND ')}
              ORDER BY ${orderBy}`,
             params,

@@ -13,6 +13,8 @@
  * Drift check: the PREVIOUS snapshot is compared with the same day recalculated from the ledger now. A head that
  * differs was changed after that day closed.
  */
+import { CARRY_DATE_SQL, PRIOR_PROFIT_SQL, RESERVE_FUND_HEAD_CODE } from '../../utilities/carry-forward.sql';
+
 export type SnapshotQuery = (sql: string, params?: any[]) => Promise<any>;
 
 export interface SnapshotDrift { code: string; headName: string; stored: number; ledger: number; difference: number }
@@ -38,19 +40,39 @@ export const ENSURE_SNAPSHOT_TABLE_SQL = `
     PRIMARY KEY (snapshot_date, code)
   )`;
 
-/** Head balances from the ledger as at the end of the day: opening balance + debits - credits (debit positive). */
+/**
+ * Head balances from the ledger as at the end of the day: opening balance + debits - credits (debit positive).
+ * ES-876: once a financial year is closed, op_bal already holds everything up to the close, so only the ledger after the
+ * closed year is added; a day inside a closed year is rebuilt backwards (same rule as head-balances.sql.ts, see carry-forward.sql.ts).
+ */
+// credit-normal head: the pflag says so, or the code starts with L / I (the same rule as the Balance Sheet and the year-end archive)
+const CREDIT_HEAD = `(h.pflag IN ('L', 'I', 'R') OR h.code LIKE 'L%' OR h.code LIKE 'I%')`;
+
 export const HEAD_BALANCES_SQL = `
   SELECT h.code,
          h.head_name,
-         ROUND((CASE WHEN h.pflag IN ('L', 'I', 'R') THEN -1 ELSE 1 END) * COALESCE(CAST(h.op_bal AS numeric), 0) + COALESCE(l.net, 0), 2) AS balance
+         ROUND(
+           (CASE WHEN ${CREDIT_HEAD} THEN -1 ELSE 1 END)
+             * (CASE WHEN ${CARRY_DATE_SQL} IS NOT NULL AND $1::date <= ${CARRY_DATE_SQL} AND h.code LIKE ANY (ARRAY['I%', 'E%']) THEN 0
+                     ELSE COALESCE(CAST(h.op_bal AS numeric), 0) END)
+           + COALESCE(l.net, 0)
+           - (CASE WHEN ${CARRY_DATE_SQL} IS NOT NULL AND $1::date <= ${CARRY_DATE_SQL} AND h.code NOT LIKE ALL (ARRAY['I%', 'E%']) THEN COALESCE(l.net_c, 0) ELSE 0 END)
+           - (CASE WHEN ${CARRY_DATE_SQL} IS NOT NULL AND $1::date <= ${CARRY_DATE_SQL} AND h.code = '${RESERVE_FUND_HEAD_CODE}'
+                   THEN (CASE WHEN ${CREDIT_HEAD} THEN -1 ELSE 1 END) * ${PRIOR_PROFIT_SQL} ELSE 0 END)
+         , 2) AS balance
     FROM headmaster h
     LEFT JOIN (
       SELECT code,
              SUM(CASE WHEN trans_type IN ('DR', 'P') THEN CAST(trans_amt AS numeric)
                       WHEN trans_type IN ('CR', 'R') THEN -CAST(trans_amt AS numeric)
-                      ELSE 0 END) AS net
+                      ELSE 0 END)
+               FILTER (WHERE CASE WHEN ${CARRY_DATE_SQL} IS NOT NULL AND $1::date <= ${CARRY_DATE_SQL} THEN trans_date::date <= $1::date
+                                  ELSE (${CARRY_DATE_SQL} IS NULL OR trans_date::date > ${CARRY_DATE_SQL}) AND trans_date::date <= $1::date END) AS net,
+             SUM(CASE WHEN trans_type IN ('DR', 'P') THEN CAST(trans_amt AS numeric)
+                      WHEN trans_type IN ('CR', 'R') THEN -CAST(trans_amt AS numeric)
+                      ELSE 0 END)
+               FILTER (WHERE ${CARRY_DATE_SQL} IS NOT NULL AND trans_date::date <= ${CARRY_DATE_SQL}) AS net_c
         FROM ledger
-       WHERE trans_date::date <= $1::date
        GROUP BY code
     ) l ON l.code = h.code
    WHERE h.code IS NOT NULL AND TRIM(h.code) <> ''`;

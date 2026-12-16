@@ -5,7 +5,7 @@ function mk(opts: { members?: Record<string, any>; pending?: any[]; sm?: any[]; 
   const members = opts.members ?? { '8': { mbno: '8', isactive: 'Y', name: 'S One' }, '9': { mbno: '9', isactive: 'Y', name: 'S Two' }, '5': { mbno: '5', isactive: 'Y', name: 'Borrower' } };
   const route = (sql: string, p?: any[]) => {
     if (opts.fail?.test(sql)) throw new Error('db error');
-    if (/FROM member_master\s+WHERE mbno = \$1/.test(sql)) return members[String(p![0])] ? [members[String(p![0])]] : [];
+    if (/FROM member_master/.test(sql)) return members[String(p![0])] ? [{ flg_retire: 'N', ...members[String(p![0])] }] : [];
     if (/FROM loan_pending\s+WHERE loancaseno/.test(sql)) return opts.pending ?? [{ mbno: '5', loancaseno: '77', g1mbno: '1', g2mbno: '2' }];
     if (/UPDATE suretymaster/.test(sql)) return opts.sm ?? [{ mbno: '5' }];
     return [];

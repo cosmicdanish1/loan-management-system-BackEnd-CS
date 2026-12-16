@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { loanHeadOpeningSql } from '../../loan/loan-opening-balance';
 import { parseSafeDate } from '../../shared/utils/date-utils';
 
 /**
@@ -500,13 +501,12 @@ export class DepositReportsService {
               receipt_vchr_no AS "vchrNo",
               COALESCE(SUM(CASE WHEN code='L1001' AND trans_type='DR' THEN trans_amt END), 0) AS "SH_Dr_Amt",
               COALESCE(SUM(CASE WHEN code='L1001' AND trans_type='CR' THEN trans_amt END), 0) AS "SH_Cr_Amt",
-              COALESCE(MAX(CASE WHEN code='L1001'                      THEN pl_balance  END), 0) AS "SH_Bal_Amt",
               COALESCE(SUM(CASE WHEN code='L1004' AND trans_type='DR' THEN trans_amt END), 0) AS "FD_Dr_Amt",
               COALESCE(SUM(CASE WHEN code='L1004' AND trans_type='CR' THEN trans_amt END), 0) AS "FD_Cr_Amt",
-              COALESCE(MAX(CASE WHEN code='L1004'                      THEN pl_balance  END), 0) AS "FD_Bal_Amt",
               COALESCE(SUM(CASE WHEN code='L1002' AND trans_type='DR'  THEN trans_amt END), 0) AS "FRS_Dr_Amt",
               COALESCE(SUM(CASE WHEN code='L1002' AND trans_type='CR'  THEN trans_amt END), 0) AS "FRS_Cr_Amt",
               COALESCE(SUM(CASE WHEN code='L1045' AND trans_type='CR'  THEN trans_amt END), 0) AS "FRS_Cr_Amt1",
+              COALESCE(SUM(CASE WHEN code='L1045' AND trans_type='DR'  THEN trans_amt END), 0) AS "FRS_Dr_Amt1",
               MAX(ledgerid) AS "maxLedgerId"
             FROM ledger
             WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
@@ -523,10 +523,13 @@ export class DepositReportsService {
               receipt_vchr_no AS "vchrNo",
               COALESCE(SUM(CASE WHEN acc_type='RLN' AND trans_type='DR'         THEN trans_amt END), 0) AS "RLN_Dr_Amt",
               COALESCE(SUM(CASE WHEN acc_type='RLN' AND trans_type='CR'         THEN trans_amt END), 0) AS "RLN_Cr_Amt",
-              COALESCE(MAX(CASE WHEN acc_type='RLN'                             THEN pl_balance  END), 0) AS "RLN_Bal_Amt",
+              -- the printed Emergency Loan columns carry ALN and Loan Against RD (ELN) together; ELN is also given on its own
               COALESCE(SUM(CASE WHEN acc_type IN ('ALN','ELN') AND trans_type='DR' THEN trans_amt END), 0) AS "ALN_Dr_Amt",
               COALESCE(SUM(CASE WHEN acc_type IN ('ALN','ELN') AND trans_type='CR' THEN trans_amt END), 0) AS "ALN_Cr_Amt",
-              COALESCE(MAX(CASE WHEN acc_type IN ('ALN','ELN')                  THEN pl_balance  END), 0) AS "ALN_Bal_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ALN' AND trans_type='DR' THEN trans_amt END), 0) AS "ALN_Only_Dr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ALN' AND trans_type='CR' THEN trans_amt END), 0) AS "ALN_Only_Cr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type='DR' THEN trans_amt END), 0) AS "ELN_Dr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type='CR' THEN trans_amt END), 0) AS "ELN_Cr_Amt",
               MAX(ledgerid) AS "maxLedgerId"
             FROM ledger
             WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
@@ -535,6 +538,55 @@ export class DepositReportsService {
             GROUP BY trans_date, receipt_vchr_no
             ORDER BY trans_date, MAX(ledgerid)
         `, [mbno, lastLoanId]);
+
+        // ES-976: the ledger pl_balance column is not maintained by postings (0 on most rows), so every printed balance is a
+        // running sum: opening (carried-in balance + everything before the unprinted lines) + the lines themselves.
+        const mbnoNum = "(CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END)";
+        const [fundsOpen] = await this.dataSource.query(`
+            SELECT COALESCE(MAX(shareopbal), 0) AS sh, COALESCE(MAX(cdopbal), 0) AS cd,
+                   COALESCE(MAX(mdopbal), 0) AS frs, COALESCE(MAX(md1_opbal), 0) AS frs2
+              FROM fundsmaster WHERE mbno::numeric = ${mbnoNum}`, [mbno]);
+        const [priorDep] = await this.dataSource.query(`
+            SELECT COALESCE(SUM(CASE WHEN code='L1001' THEN CASE WHEN trans_type IN ('CR','R') THEN trans_amt ELSE -trans_amt END END), 0) AS sh,
+                   COALESCE(SUM(CASE WHEN code='L1004' THEN CASE WHEN trans_type IN ('CR','R') THEN trans_amt ELSE -trans_amt END END), 0) AS cd,
+                   COALESCE(SUM(CASE WHEN code='L1002' THEN CASE WHEN trans_type IN ('CR','R') THEN trans_amt ELSE -trans_amt END END), 0) AS frs,
+                   COALESCE(SUM(CASE WHEN code='L1045' THEN CASE WHEN trans_type IN ('CR','R') THEN trans_amt ELSE -trans_amt END END), 0) AS frs2
+              FROM ledger
+             WHERE mbno = ${mbnoNum} AND ledgerid <= $2
+               AND code IN ('L1001','L1004','L1002','L1045')`, [mbno, lastDepositId]);
+        const num = (v: any) => Number(v) || 0;
+        const r2 = (v: number) => Math.round(v * 100) / 100;
+        let sh = num(fundsOpen?.sh) + num(priorDep?.sh);
+        let cd = num(fundsOpen?.cd) + num(priorDep?.cd);
+        let frs = num(fundsOpen?.frs) + num(priorDep?.frs);
+        let frs2 = num(fundsOpen?.frs2) + num(priorDep?.frs2);
+        for (const r of depositRows) {
+            sh += num(r.SH_Cr_Amt) - num(r.SH_Dr_Amt);
+            cd += num(r.FD_Cr_Amt) - num(r.FD_Dr_Amt);
+            frs += num(r.FRS_Cr_Amt) - num(r.FRS_Dr_Amt);
+            frs2 += num(r.FRS_Cr_Amt1) - num(r.FRS_Dr_Amt1);
+            r.SH_Bal_Amt = r2(sh); r.FD_Bal_Amt = r2(cd); r.FRS_Bal_Amt = r2(frs); r.FRS_Bal_Amt1 = r2(frs2);
+        }
+        // loans: opening carried in (loan_master.openbalance, one per loan type) + earlier ledger movement (DR adds, CR reduces)
+        const [loanOpen] = await this.dataSource.query(`
+            SELECT ${loanHeadOpeningSql(mbnoNum, 'true')} AS rln, ${loanHeadOpeningSql(mbnoNum, 'false')} AS aln`, [mbno]);
+        const [priorLoan] = await this.dataSource.query(`
+            SELECT COALESCE(SUM(CASE WHEN acc_type='RLN' THEN CASE WHEN trans_type IN ('DR','P') THEN trans_amt ELSE -trans_amt END END), 0) AS rln,
+                   COALESCE(SUM(CASE WHEN acc_type='ALN' THEN CASE WHEN trans_type IN ('DR','P') THEN trans_amt ELSE -trans_amt END END), 0) AS aln,
+                   COALESCE(SUM(CASE WHEN acc_type='ELN' THEN CASE WHEN trans_type IN ('DR','P') THEN trans_amt ELSE -trans_amt END END), 0) AS eln
+              FROM ledger
+             WHERE mbno = ${mbnoNum} AND ledgerid <= $2
+               AND acc_type IN ('RLN','ALN','ELN')`, [mbno, lastLoanId]);
+        let rln = num(loanOpen?.rln) + num(priorLoan?.rln);
+        let aln = num(loanOpen?.aln) + num(priorLoan?.aln);
+        let eln = num(priorLoan?.eln);
+        for (const r of loanRows) {
+            rln += num(r.RLN_Dr_Amt) - num(r.RLN_Cr_Amt);
+            aln += num(r.ALN_Only_Dr_Amt) - num(r.ALN_Only_Cr_Amt);
+            eln += num(r.ELN_Dr_Amt) - num(r.ELN_Cr_Amt);
+            r.RLN_Bal_Amt = r2(rln); r.ELN_Bal_Amt = r2(eln);
+            r.ALN_Bal_Amt = r2(aln + eln); // the printed Emergency Loan balance = ALN + ELN outstanding
+        }
 
         return {
             memberDetails,

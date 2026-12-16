@@ -225,7 +225,7 @@ describe('Pass Transactions (ES-824, ES-825, ES-1049)', () => {
       { recordLoanAddition: jest.fn(), removeLoanAddition: jest.fn().mockResolvedValue(0) } as any,
       { calculateEarlyClosure: jest.fn() } as any,
       { passInTransaction: jest.fn(), reverseInTransaction: jest.fn() } as any,
-      { place: jest.fn(), release: jest.fn() } as any,
+      { place: jest.fn(), release: jest.fn(), reinstateConsolidated: jest.fn().mockResolvedValue(undefined) } as any,
     );
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     return { service, calls };

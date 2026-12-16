@@ -1,3 +1,4 @@
+import { recordRdEffect } from '../rd-voucher-effects';
 import { Injectable, Optional, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RdRulesService } from '../rd-rules.service';
@@ -229,6 +230,7 @@ export class RdBalanceEventsService {
         createdBy: string,
         narration?: string,
         externalQueryRunner?: QueryRunner,
+        voucherNo?: string, // ES-844: the voucher this withdrawal belongs to, so that reversing it can restore the instalment months
     ): Promise<RdWithdrawalResult> {
         // ES-353: NaN is not <= 0, so it used to slip through every later comparison
         if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Withdrawal amount must be a number greater than zero.');
@@ -319,6 +321,8 @@ export class RdBalanceEventsService {
                     narration || 'Withdrawal', createdBy, queryRunner,
                 );
                 remaining = Math.round((remaining - fromOpeningPot) * 100) / 100;
+                const evt = await queryRunner.query(`SELECT id FROM rd_balance_events WHERE mbno = $1 AND yearcode = $2 ORDER BY event_date DESC, id DESC LIMIT 1`, [mbno, yearcode]);
+                await recordRdEffect(queryRunner, voucherNo, 'WITHDRAWN_POT', fromOpeningPot, { eventId: evt[0] ? Number(evt[0].id) : null });
             }
 
             let fromInstallments = 0;
@@ -339,6 +343,7 @@ export class RdBalanceEventsService {
                          WHERE id = $3`,
                         [take, ` | Withdrawn ₹${take.toLocaleString('en-IN')} on ${toDateOnlyString(asOfDate)} (by ${createdBy})`, row.id],
                     );
+                    await recordRdEffect(queryRunner, voucherNo, 'WITHDRAWN_INST', take, { installmentId: Number(row.id) });
                     fromInstallments = Math.round((fromInstallments + take) * 100) / 100;
                     remaining = Math.round((remaining - take) * 100) / 100;
                 }
@@ -415,7 +420,7 @@ export class RdBalanceEventsService {
         await qr.connect();
         await qr.startTransaction();
         try {
-            const result = await this.recordWithdrawal(mbno, yearcode, amount, asOfDate, username, narration, qr);
+            const result = await this.recordWithdrawal(mbno, yearcode, amount, asOfDate, username, narration, qr, voucherNo);
             const balRows = await qr.query(`SELECT COALESCE(compulsory_deposit, 0)::float AS bal FROM member_balances WHERE mbno::numeric = $1::numeric`, [mbno]);
             const newBalance = Math.round(Number(balRows[0]?.bal || 0) * 100) / 100;
             await postRdCdPayment(qr, {

@@ -3013,11 +3013,11 @@ export class LoanRepaymentService {
                     lrl.payment_year, lrl.payment_month,
                     LEAST(GREATEST(COALESCE(lm.gracedays, 1), 1), 28)
                 ) as due_date,
-                lm.loan_amt - SUM(CASE WHEN lrl.is_payroll_lag_credit THEN 0 ELSE lrl.principal_amount END)
+                lm.loan_amt - SUM(lrl.principal_amount)
                     OVER (PARTITION BY lrl.mbno, lrl.loancaseno ORDER BY lrl.id) as remaining_balance
              FROM loan_repayment_ledger lrl
              LEFT JOIN loan_master lm ON lm.loancaseno::text = lrl.loancaseno AND lm.mbno::text = lrl.mbno::text
-             WHERE lrl.mbno = $1 AND lrl.is_payroll_lag_credit = false
+             WHERE lrl.mbno = $1 -- ES-977: tagged payroll-lag receipts are repayments of this loan too
              ORDER BY lrl.created_at DESC, lrl.id DESC`,
             [mbno]
         );
@@ -3036,18 +3036,14 @@ export class LoanRepaymentService {
                              AND lrl.payment_date >= schedule.effective_date
                          ), 0
                        ))
-                     WHEN COUNT(lrl.id) FILTER (WHERE lrl.is_payroll_lag_credit = true) > 0
-                     THEN GREATEST(0, lm.loan_amt - COALESCE(
-                       SUM(lrl.principal_amount) FILTER (WHERE lrl.is_payroll_lag_credit = false), 0
-                     ))
-                     ELSE lm.balance END as current_balance,
+                     ELSE lm.balance END as current_balance, -- ES-977: loan_master.balance already counts tagged receipts
                 lm.no_of_instal as total_installments,
                 lm.instal_amt as emi_amount,
-                COALESCE(SUM(lrl.payment_amount) FILTER (WHERE lrl.is_payroll_lag_credit = false), 0) as total_paid,
-                COALESCE(SUM(lrl.principal_amount) FILTER (WHERE lrl.is_payroll_lag_credit = false), 0) as total_principal_paid,
-                COALESCE(SUM(lrl.interest_amount) FILTER (WHERE lrl.is_payroll_lag_credit = false), 0) as total_interest_paid,
-                COALESCE(SUM(lrl.penal_amount) FILTER (WHERE lrl.is_payroll_lag_credit = false), 0) as total_penal_paid,
-                COUNT(lrl.id) FILTER (WHERE lrl.is_payroll_lag_credit = false) as payments_made
+                COALESCE(SUM(lrl.payment_amount), 0) as total_paid,
+                COALESCE(SUM(lrl.principal_amount), 0) as total_principal_paid,
+                COALESCE(SUM(lrl.interest_amount), 0) as total_interest_paid,
+                COALESCE(SUM(lrl.penal_amount), 0) as total_penal_paid,
+                COUNT(lrl.id) as payments_made
              FROM loan_master lm
              LEFT JOIN LATERAL (
                SELECT sv.effective_date, sv.opening_principal

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as fs from 'fs';
 import * as path from 'path';
+import { AlertBridge } from '../../modules/alerts/alert-bridge';
 
 interface LogFileInfo {
   path: string;
@@ -77,7 +78,8 @@ export class LogRetentionService {
     // logs folder passes LOG_MAX_TOTAL_GB the oldest closed files go first, whatever their age.
     const survivors = files.filter((f) => fs.existsSync(f.path));
     let total = survivors.reduce((sum, f) => sum + f.size, 0);
-    if (total > this.maxTotalBytes) {
+    const overLimit = total > this.maxTotalBytes;
+    if (overLimit) {
       const oldestFirst = survivors.filter((f) => f.deletable).sort((a, b) => a.mtimeMs - b.mtimeMs);
       let capDeleted = 0;
       for (const f of oldestFirst) {
@@ -94,6 +96,21 @@ export class LogRetentionService {
         `Log folder exceeded ${(this.maxTotalBytes / 1024 ** 3).toFixed(1)}GB (LOG_MAX_TOTAL_GB): deleted ${capDeleted} oldest closed log file(s); ` +
           `folder is now ~${(total / 1024 ** 2).toFixed(0)}MB.`,
       );
+    }
+
+    // A large age-based sweep is itself worth reporting, even when it brought the
+    // folder back under the size cap. Keep the threshold high enough to avoid
+    // turning ordinary hourly retention into chat noise.
+    if (overLimit || deletedCount >= 20) {
+      try {
+        const left = survivors.filter((x) => fs.existsSync(x.path));
+        const biggest = [...left].sort((a, b) => b.size - a.size).slice(0, 3)
+          .map((x) => ({ name: path.relative(this.logDir, x.path).replace(/\\/g, '/'), mb: x.size / 1024 ** 2 }));
+        AlertBridge.get()?.logFolderOver({
+          limitGb: this.maxTotalBytes / 1024 ** 3, sizeMb: total / 1024 ** 2, deleted: deletedCount,
+          freedMb: freedBytes / 1024 ** 2, biggest, openMb: left.filter((x) => !x.deletable).reduce((s, x) => s + x.size, 0) / 1024 ** 2,
+        });
+      } catch { /* alerting must never affect log clean-up */ }
     }
 
     for (const dir of touchedDirs) {

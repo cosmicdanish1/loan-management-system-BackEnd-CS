@@ -72,7 +72,13 @@ export class PrintVoucherService {
         if (voucherDate) {
             query.andWhere("transaction.trans_date >= CAST(:voucherDate AS date) AND transaction.trans_date < CAST(:voucherDate AS date) + INTERVAL '1 day'", { voucherDate });
         }
-        const transactions = await query.orderBy('transaction.trans_no', 'ASC').getMany();
+        const allTransactions = await query.orderBy('transaction.trans_no', 'ASC').getMany();
+
+        // ES-905: an unposted (PENDING) voucher is not a legal document yet; only posted vouchers print.
+        if (allTransactions.length > 0 && allTransactions.every(trans => String((trans as any).pass_flag || '').trim().toUpperCase() === 'N')) {
+            throw new BadRequestException(`Voucher ${voucherNo} is not posted yet (pending), so it cannot be printed`);
+        }
+        const transactions = await this.dropCounterLeg(allTransactions);
 
         if (transactions.length === 0) {
             // ES-708: vouchers of the legacy migration (74,000+) live in the ledger only; transactions holds just the
@@ -125,8 +131,32 @@ export class PrintVoucherService {
             dto.entries.push(entryDto);
             total += entryDto.amount;
         }
-        dto.total_amount = total;
+        // ES-905: the total is the voucher total of the printed lines; when payment and deduction lines are mixed (loan payment)
+        // it is the net the member receives.
+        const paid = dto.entries.filter(e => e.direction === 'Payment').reduce((n, e) => n + e.amount, 0);
+        const received = dto.entries.filter(e => e.direction === 'Receipt').reduce((n, e) => n + e.amount, 0);
+        dto.total_amount = Math.round((paid > 0 && received > 0 ? Math.abs(paid - received) : paid + received) * 100) / 100;
         return dto;
+    }
+
+    /**
+     * ES-905: voucher.service.createVoucher adds the balancing cash / bank leg to the transactions of a Receipt or Payment
+     * voucher. The printed voucher shows the lines only (as getLedgerVoucher does), so that opposite-direction leg is removed.
+     */
+    private async dropCounterLeg(transactions: any[]): Promise<any[]> {
+        if (transactions.length < 2) return transactions;
+        const cashLike = new Set<string>();
+        for (const code of new Set<string>(transactions.map(t => t.code))) {
+            const head: any = await this.headMasterRepository.findOne({ where: { code } });
+            if (['CINH', 'BANK'].includes(String(head?.headtype ?? '').trim())) cashLike.add(code);
+        }
+        const lines = transactions.filter(t => !cashLike.has(t.code));
+        if (lines.length === 0) return transactions;
+        const lineDirections = new Set(lines.map(t => this.directionFor(t.trans_type)));
+        if (lineDirections.size !== 1) return transactions; // payment with deductions: nothing to drop
+        const lineSide = [...lineDirections][0];
+        const kept = transactions.filter(t => !(cashLike.has(t.code) && this.directionFor(t.trans_type) !== lineSide));
+        return kept.length > 0 ? kept : transactions;
     }
 
     async getAllVoucherNos(): Promise<string[]> {

@@ -46,16 +46,16 @@ describe('financial year continuity and year-end year code (ES-775, ES-771)', ()
     await expect(mk({ last }).svc.createFinancialYear('2028-04-01', '2029-03-31', 'u')).rejects.toThrow(/must start on 2027-04-01/);
     await expect(mk({ last }).svc.createFinancialYear('2027-04-01', '2028-03-31', 'u')).resolves.toBeDefined();
   });
-  it('P&L year end names the year and refuses a different one', async () => {
-    await expect(mk({ current: fy() }).svc.performPLYearEndProcess('u', 99)).rejects.toThrow(/current open financial year/);
+  it('P&L year end works on the year it is told to (ES-969), and an unknown year is refused', async () => {
+    await expect(mk({ current: fy(), found: null }).svc.performPLYearEndProcess('u', 99)).rejects.toThrow(NotFoundException);
   });
 });
 
 describe('financial-year/get / close / delete', () => {
   it('getFinancialYear 404', async () => { await expect(mk({ found: null }).svc.getFinancialYear(9)).rejects.toThrow(NotFoundException); });
-  it('close: sets closedAt and user', async () => {
-    const t = mk(); await t.svc.closeFinancialYear(5, 'u');
-    expect(t.repo.update.mock.calls[0][1]).toMatchObject({ username: 'u' }); expect(t.repo.update.mock.calls[0][1].closedAt).toBeInstanceOf(Date);
+  it('close: ES-876 a year can only be closed by P&L Year End (nothing is stamped here)', async () => {
+    const t = mk(); await expect(t.svc.closeFinancialYear(5, 'u')).rejects.toThrow(/P&L Year End/);
+    expect(t.calls.some((c) => /closed_at/.test(c[0]))).toBe(false); expect(t.repo.update).not.toHaveBeenCalled();
   });
   it('close: refuses an already closed year', async () => {
     await expect(mk({ found: fy({ closedAt: new Date() }) }).svc.closeFinancialYear(5, 'u')).rejects.toThrow(/already closed/);
@@ -80,20 +80,23 @@ describe('financial-year/get / close / delete', () => {
 });
 
 describe('financial-year/initiateTransfer (closing balances)', () => {
+  // ES-876: the closing balance now comes from the shared head-balances query (the one the Balance Sheet uses), as at the last day
   const heads = [
-    { head_code: 'A1', parent_code: null, pflag: 'A', op_bal: '100', total_dr: '50', total_cr: '30' },
-    { head_code: 'L1', parent_code: null, pflag: 'L', op_bal: '100', total_dr: '50', total_cr: '30' },
-    { head_code: 'I1', parent_code: null, pflag: 'I', op_bal: '0', total_dr: '0', total_cr: '70' },
-    { head_code: 'E1', parent_code: null, pflag: 'E', op_bal: '0', total_dr: '40', total_cr: '0' },
+    { head_code: 'A1', parent_code: null, closingbalance: '120' },
+    { head_code: 'L1', parent_code: null, closingbalance: '80' },
+    { head_code: 'I1', parent_code: null, closingbalance: '70' },
+    { head_code: 'E1', parent_code: null, closingbalance: '40' },
   ];
-  const q = (sql: string) => (/FROM headmaster hm/.test(sql) ? heads : /MAX\(trfid\)/.test(sql) ? [{ max: '0' }] : []);
-  it('asset/expense closing = op + dr - cr; liability/income = op + cr - dr', async () => {
+  const q = (sql: string) => (/closingbalance FROM \(/.test(sql) ? heads : /AS d FROM yearend/.test(sql) ? [{ d: '2027-03-31' }] : /MAX\(trfid\)/.test(sql) ? [{ max: '0' }] : []);
+  it('archives the closing balance the Balance Sheet shows as at the last day of the year', async () => {
     const t = mk({ q }); await t.svc.initiateTransfer(5, 'u');
     const ins = t.calls.filter((c) => /INSERT INTO yearend_head/.test(c[0])).map((c) => [c[1][1], c[1][3]]);
     expect(ins).toEqual([['A1', 120], ['L1', 80], ['I1', 70], ['E1', 40]]);
+    const read = t.calls.find((c) => /closingbalance FROM \(/.test(c[0]))!;
+    expect(read[1]).toEqual(['2027-03-31']);
   });
   it('archives loans, CD, MD, SHR and SB balances and commits once', async () => {
-    const t = mk({ q: (sql) => (/FROM headmaster hm/.test(sql) ? heads : /FROM loan_master/.test(sql) ? [{ acc_type: 'RLN', mbno: '1', balance: '500' }] : /FROM ledger l\s+WHERE l.code IN/.test(sql) ? [{ mbno: '1', cd_bal: '10', md_bal: '0', md1_bal: '0', shr_bal: '5' }] : /FROM sbmaster/.test(sql) ? [{ mbno: '1', sb_bal: '7' }] : /MAX\(trfid\)/.test(sql) ? [{ max: '0' }] : []) });
+    const t = mk({ q: (sql) => (/closingbalance FROM \(/.test(sql) ? heads : /AS d FROM yearend/.test(sql) ? [{ d: '2027-03-31' }] : /FROM loan_master/.test(sql) ? [{ acc_type: 'RLN', mbno: '1', balance: '500' }] : /FROM ledger l\s+WHERE l.code IN/.test(sql) ? [{ mbno: '1', cd_bal: '10', md_bal: '0', md1_bal: '0', shr_bal: '5' }] : /FROM sbmaster/.test(sql) ? [{ mbno: '1', sb_bal: '7' }] : /MAX\(trfid\)/.test(sql) ? [{ max: '0' }] : []) });
     const r = await t.svc.initiateTransfer(5, 'u');
     const types = t.calls.filter((c) => /INSERT INTO yearend_member/.test(c[0])).map((c) => c[0].match(/'(CD|MD|SHR|SB)'/)?.[1] ?? c[1][1]);
     expect(types).toEqual(['RLN', 'CD', 'SHR', 'SB']); expect(r.message).toContain('4 member balances'); expect(t.qr.commitTransaction).toHaveBeenCalledTimes(1);
@@ -103,7 +106,7 @@ describe('financial-year/initiateTransfer (closing balances)', () => {
     expect(t.calls.some((c) => /DELETE FROM yearend_head WHERE yearcode/.test(c[0]))).toBe(true);
   });
   it('a failure rolls the whole transfer back and is reported as 400', async () => {
-    const t = mk({ q: (sql) => { if (/INSERT INTO yearend_head/.test(sql)) throw new Error('boom'); return /FROM headmaster hm/.test(sql) ? heads : []; } });
+    const t = mk({ q: (sql) => { if (/INSERT INTO yearend_head/.test(sql)) throw new Error('boom'); return /closingbalance FROM \(/.test(sql) ? heads : /AS d FROM yearend/.test(sql) ? [{ d: '2027-03-31' }] : []; } });
     await expect(t.svc.initiateTransfer(5, 'u')).rejects.toThrow(/Year-end transfer failed: boom/);
     expect(t.qr.rollbackTransaction).toHaveBeenCalled(); expect(t.qr.release).toHaveBeenCalled();
   });
@@ -173,25 +176,25 @@ describe('financial-year/closing preview and P&L year end', () => {
     await expect(t.svc.performPLYearEndProcess('u')).rejects.toThrow(/Transfer Entries for Closing/);
   });
   it('P&L year end: refuses to run without the Reserve Fund head and rolls back', async () => {
-    const t = mk({ current: fy(), q: (sql) => (/COUNT/.test(sql) ? [{ cnt: '5' }] : /COALESCE\(SUM/.test(sql) ? [{ total_income: '100', total_expense: '40' }] : []) });
+    const t = mk({ current: fy(), q: (sql) => (/AS d FROM yearend/.test(sql) ? [{ d: '2027-03-31' }] : /AS s, /.test(sql) ? [{ s: '2027-04-01', e: '2028-03-31' }] : /COUNT/.test(sql) ? [{ cnt: '5' }] : /COALESCE\(SUM/.test(sql) ? [{ total_income: '100', total_expense: '40' }] : []) });
     await expect(t.svc.performPLYearEndProcess('u')).rejects.toThrow(/Reserve Fund head/); expect(t.qr.rollbackTransaction).toHaveBeenCalled();
   });
   it('P&L year end: profit goes to the reserve head, income/expense heads reset, new year created with the next code', async () => {
     const t = mk({
       current: fy(),
-      q: (sql) => (/COUNT/.test(sql) ? [{ cnt: '5' }] : /COALESCE\(SUM/.test(sql) ? [{ total_income: '100', total_expense: '40' }] : /SELECT code FROM headmaster/.test(sql) ? [{ code: 'L1006' }] : /SELECT yearcode FROM yearend/.test(sql) ? [] : []),
+      q: (sql) => (/AS d FROM yearend/.test(sql) ? [{ d: '2027-03-31' }] : /AS s, /.test(sql) ? [{ s: '2027-04-01', e: '2028-03-31' }] : /COUNT/.test(sql) ? [{ cnt: '5' }] : /COALESCE\(SUM/.test(sql) ? [{ total_income: '100', total_expense: '40' }] : /SELECT code FROM headmaster/.test(sql) ? [{ code: 'L1006' }] : /SELECT yearcode FROM yearend/.test(sql) ? [] : []),
     });
     await t.svc.performPLYearEndProcess('u');
     const profit = t.calls.find((c) => /op_bal, 0\) \+ \$1/.test(c[0]));
     expect(profit![1]).toEqual([60, 'L1006']);
     expect(t.calls.some((c) => /SET op_bal = 0 WHERE pflag IN \('I', 'E'\)/.test(c[0]))).toBe(true);
     const ins = t.calls.find((c) => /INSERT INTO yearend \(/.test(c[0]));
-    expect(ins![1][0]).toBe(6); expect(ins![1][1].toISOString().slice(0, 10)).toBe('2027-04-01'); expect(ins![1][2].toISOString().slice(0, 10)).toBe('2028-03-31');
+    expect(ins![1].slice(0, 3)).toEqual([6, '2027-04-01', '2028-03-31']); // ES-876: plain dates worked out in SQL, no JS Date / time zone
   });
   it('P&L year end marks the year as closed so it cannot be run twice', async () => {
     const t = mk({
       current: fy(),
-      q: (sql) => (/COUNT/.test(sql) ? [{ cnt: '5' }] : /COALESCE\(SUM/.test(sql) ? [{ total_income: '100', total_expense: '40' }] : /SELECT code FROM headmaster/.test(sql) ? [{ code: 'L1006' }] : []),
+      q: (sql) => (/AS d FROM yearend/.test(sql) ? [{ d: '2027-03-31' }] : /AS s, /.test(sql) ? [{ s: '2027-04-01', e: '2028-03-31' }] : /COUNT/.test(sql) ? [{ cnt: '5' }] : /COALESCE\(SUM/.test(sql) ? [{ total_income: '100', total_expense: '40' }] : /SELECT code FROM headmaster/.test(sql) ? [{ code: 'L1006' }] : []),
     });
     await t.svc.performPLYearEndProcess('u');
     const closed = t.calls.some((c) => /closed_at|closedAt/i.test(c[0])) || t.repo.update.mock.calls.length > 0;

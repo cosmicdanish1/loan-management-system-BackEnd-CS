@@ -1,3 +1,4 @@
+import { recordRdEffect } from '../rd-voucher-effects';
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { toDateOnlyString } from '../rd-date-math';
@@ -264,10 +265,12 @@ export class RdRepaymentService {
                     is_arrear_clearance = EXCLUDED.is_arrear_clearance,
                     receipt_no = EXCLUDED.receipt_no,
                     narration = EXCLUDED.narration
-                 RETURNING paid_amount, expected_amount`,
+                 RETURNING id, paid_amount, expected_amount`,
                 [mbno, yearcode, installmentMonth, installmentYear, dueDateStr, expectedAmount, amount, paidDateStr, isArrearClearance, voucherNo, fullNarration.slice(0, 250)],
             );
             const monthPaid = Number(saved[0].paid_amount);
+            // ES-844: remember what this voucher paid, so reversing the voucher can take exactly that back
+            await recordRdEffect(qr, voucherNo, 'PAID', amount, { installmentId: Number(saved[0].id) });
             const monthExpected = Number(saved[0].expected_amount);
 
             // cash received: CD voucher, both ledger legs, cash book and the member's RD/CD balance (shared with Member Master)

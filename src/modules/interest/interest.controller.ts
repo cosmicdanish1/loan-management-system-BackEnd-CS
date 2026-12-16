@@ -47,6 +47,18 @@ export class InterestController {
     return this.interestService.updateSavingInterest(dto);
   }
 
+  // ES-866: undo a wrong interest run (contra voucher + audit row); the period can then be run again
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST')
+  @Post('reverse-run')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reverse a posted interest run (contra entries, reason required)' })
+  async reverseRun(
+    @Body() body: { interestId?: number | string; voucherNumber?: string; reason?: string },
+    @Req() req: any,
+  ) {
+    return this.interestService.reverseInterestRun(body ?? {}, req?.user?.username || 'SYSTEM');
+  }
+
   @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST') // ES-1004
   @Post('preview-calculation')
   @HttpCode(HttpStatus.OK)

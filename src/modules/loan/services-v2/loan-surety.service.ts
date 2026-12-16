@@ -1,6 +1,7 @@
 import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { isRealSurety, normaliseSurety, requireCaseNo } from './case-no.util';
+import { canonicalMemberNo, isRealSurety, normaliseSurety, requireCaseNo } from './case-no.util';
+import { getMemberStatus, suretyProblem } from '../loan-member-status';
 
 /**
  * Loan Surety Service - Handles guarantor/surety management for loans.
@@ -50,7 +51,7 @@ export class LoanSuretyService {
 
         // ES-405: the two sureties must be different members
         const isSurety = isRealSurety;
-        if (isSurety(suretyData.surety1) && isSurety(suretyData.surety2) && String(suretyData.surety1).trim() === String(suretyData.surety2).trim()) {
+        if (isSurety(suretyData.surety1) && isSurety(suretyData.surety2) && canonicalMemberNo(suretyData.surety1) === canonicalMemberNo(suretyData.surety2)) {
             throw new BadRequestException('The same member cannot be both sureties.');
         }
 
@@ -93,7 +94,7 @@ export class LoanSuretyService {
 
             // ES-405: a member can not stand surety for his own loan
             for (const sur of [suretyData.surety1, suretyData.surety2]) {
-                if (isSurety(sur) && String(sur).trim() === memberNo.trim()) {
+                if (isSurety(sur) && canonicalMemberNo(sur) === canonicalMemberNo(memberNo)) { // ES-801: 0900000003 is the borrower 900000003
                     throw new BadRequestException('A member cannot stand surety for his own loan.');
                 }
             }
@@ -215,28 +216,12 @@ export class LoanSuretyService {
     }
 
     /**
-     * Validate surety member exists and is active
+     * Validate surety member exists, is active and is not retired (ES-800: a retired member can not stand surety)
      */
     async validateSurety(memberNo: string): Promise<{ valid: boolean; message?: string }> {
         try {
-            const query = `
-        SELECT mbno, isactive,
-               TRIM(COALESCE(f_name, '') || ' ' || COALESCE(l_name, '')) as name
-        FROM member_master
-        WHERE mbno = $1
-      `;
-
-            const result = await this.dataSource.query(query, [memberNo]);
-
-            if (result.length === 0) {
-                return { valid: false, message: `Member ${memberNo} not found` };
-            }
-
-            const member = result[0];
-            // Only 'Y' is the valid active flag — '1' was an inconsistency
-            if (member.isactive !== 'Y') {
-                return { valid: false, message: `Member ${memberNo} (${member.name}) is not active` };
-            }
+            const problem = suretyProblem(memberNo, await getMemberStatus(this.dataSource, memberNo));
+            if (problem) return { valid: false, message: problem };
 
             return { valid: true };
         } catch (error) {

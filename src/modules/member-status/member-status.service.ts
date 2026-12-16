@@ -103,7 +103,7 @@ export class MemberStatusService {
              d.name AS office_name,
              to_char(m.date_of_retirement, 'YYYY-MM-DD') AS retirement_date,
              ${MemberStatusService.RD}::float AS rd_balance,
-             (COALESCE(b.regularloan,0) + COALESCE(b.emergency_loan_balance,0))::float AS loan_balance
+             COALESCE((SELECT SUM(l.balance) FROM loan_master l WHERE l.mbno::numeric = m.mbno::numeric AND l.balance > 0), 0)::float AS loan_balance /* ES-933: live loan_master balance */
       ${MemberStatusService.BASE_FROM} ${where}
       ORDER BY m.date_of_retirement, m.mbno
       LIMIT ${limit} OFFSET ${offset}`, params);
@@ -140,7 +140,7 @@ export class MemberStatusService {
              CASE WHEN ${RETIREMENT_DATE_RECORDED_SQL('m.date_of_retirement')} THEN to_char(m.date_of_retirement, 'YYYY-MM-DD') END AS retirement_date,
              (${RETIREMENT_DATE_RECORDED_SQL('m.date_of_retirement')} AND m.date_of_retirement::date <= current_date) AS retired,
              COALESCE(b.compulsory_deposit, 0)::float AS rd_balance,
-             (COALESCE(b.regularloan,0) + COALESCE(b.emergency_loan_balance,0))::float AS loan_balance
+             COALESCE((SELECT SUM(l.balance) FROM loan_master l WHERE l.mbno::numeric = m.mbno::numeric AND l.balance > 0), 0)::float AS loan_balance /* ES-933: live loan_master balance */
         FROM member_master m
         LEFT JOIN member_balances b ON b.mbno::numeric = m.mbno::numeric
        WHERE m.mbno::text = $1`, [String(memberNo)]);

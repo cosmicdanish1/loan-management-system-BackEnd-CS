@@ -186,8 +186,8 @@ describe('group-insurance/GroupInsuranceService', () => {
   });
   it('runDetail: unknown run 404', async () => { await expect(new GroupInsuranceService(runnerOf(() => []).ds).runDetail(99)).rejects.toThrow(NotFoundException); });
   it('context: current year is the one containing today, else the newest', async () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const t = runnerOf((sql) => (/FROM yearend ORDER BY/.test(sql) ? [{ yearcode: 5, fy_start: '2026-04-01', fy_end: '2027-03-31', closed_at: null }, { yearcode: 4, fy_start: '2025-04-01', fy_end: '2026-03-31', closed_at: 'x' }] : []));
+    const today = '2026-06-15'; // ES-1007: the Day-End working date, not the PC clock
+    const t = runnerOf((sql) => (/getworkingdate/.test(sql) ? [{ d: today }] : /FROM yearend ORDER BY/.test(sql) ? [{ yearcode: 5, fy_start: '2026-04-01', fy_end: '2027-03-31', closed_at: null }, { yearcode: 4, fy_start: '2025-04-01', fy_end: '2026-03-31', closed_at: 'x' }] : []));
     const c = await new GroupInsuranceService(t.ds).context(); expect(c.today).toBe(today); expect(c.years[1]).toMatchObject({ yearcode: 4, closed: true, label: '2025-26' });
   });
 });

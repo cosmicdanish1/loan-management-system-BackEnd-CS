@@ -7,6 +7,7 @@ import { resolvePostingDate, postingDateAsDate } from '../../shared/utils/postin
 import { LoanReagreementService } from './reagreement/loan-reagreement.service';
 import { LoanEligibilityService } from './loan-eligibility.service';
 import { requireCaseNo } from './case-no.util';
+import { assertCaseMembersUsable } from '../loan-member-status';
 import { calculateConstantEmi, DEFAULT_SLOT1_END_DAY, DEFAULT_SLOT1_START_DAY, LoanRoundingMode } from './loan-rb-schedule.util';
 
 /**
@@ -368,6 +369,8 @@ export class LoanSanctionService {
             if (pending[0].flg_paid === 'Y' || pending[0].disbursed === true) {
                 throw new BadRequestException(`Loan case ${caseNo} is already paid out (loan created) and cannot be sanctioned again.`);
             }
+            // ES-800: a retired borrower (without an override on the case) or an inactive / retired surety can not be sanctioned
+            await assertCaseMembersUsable(this.dataSource, String(caseNo));
             // ES-757: once a disbursement voucher is waiting for this case, the sanction is fixed; changing it would make the
             // loan differ from the money on the voucher. Reject (delete) the voucher first.
             const pendingVoucher = await this.dataSource.query(

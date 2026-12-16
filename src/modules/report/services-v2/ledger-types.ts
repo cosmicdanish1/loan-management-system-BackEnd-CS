@@ -1,3 +1,4 @@
+import { cashLedgerOpeningSql } from '../../utilities/carry-forward.sql';
 /**
  * Ledger row types. The migrated ledger holds 'CR' / 'DR' (new) and the legacy 'R' / 'P' side by side.
  * The rest of the application reads 'R' as a credit and 'P' as a debit (member ledger, day book, loan position,
@@ -11,12 +12,7 @@ export const CREDIT_TYPES_SQL = "('CR', 'R')";
  * date. The legacy's stored Day-End history is exactly this sum in its first months (checked 2019-11-01 and 2020-03-31).
  * `dateParam` is the query parameter that holds the report date (default $1). Returns one row with `balance`.
  */
-export const cashOpeningSql = (dateParam = '$1'): string => `
-    SELECT COALESCE(SUM(CASE WHEN trans_type IN ${"('DR', 'P')"} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) -
-           COALESCE(SUM(CASE WHEN trans_type IN ${"('CR', 'R')"} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) +
-           COALESCE((SELECT CAST(op_bal AS numeric) FROM headmaster WHERE code = 'A1001' LIMIT 1), 0) AS balance
-      FROM ledger
-     WHERE trans_date::date < ${dateParam}::date AND code = 'A1001'`;
+export const cashOpeningSql = (dateParam = '$1'): string => cashLedgerOpeningSql(dateParam);
 export const isDebitType = (t: unknown): boolean => t === 'DR' || t === 'P';
 export const isCreditType = (t: unknown): boolean => t === 'CR' || t === 'R';
 

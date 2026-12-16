@@ -69,12 +69,13 @@ describe('transaction/VoucherService.createVoucher', () => {
 describe('transaction/VoucherService.generateLoanVoucher and deleteVoucher', () => {
   beforeEach(() => { jest.spyOn(console, 'log').mockImplementation(() => undefined); jest.spyOn(console, 'error').mockImplementation(() => undefined); });
   afterEach(() => jest.restoreAllMocks());
-  const mk = (o: { loan?: any[]; existing?: any[]; voucher?: any[]; working?: string; closed?: boolean } = {}) => {
+  const mk = (o: { loan?: any[]; existing?: any[]; voucher?: any[]; working?: string; closed?: boolean; heads?: string[] } = {}) => {
     const r = runner((sql) => {
       // ES-699: the closed-day check (SELECT 1 FROM getworkingdate ...) also contains the text of the working-date query, so answer it first
       if (/SELECT 1 FROM getworkingdate/.test(sql)) return o.closed ? [{ '?column?': 1 }] : [];
       if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return o.working ? [{ d: o.working }] : [];
       if (/dayend_flag = 'Y'/.test(sql)) return o.closed ? [{ '?column?': 1 }] : [];
+      if (/FROM headmaster/.test(sql)) return (o.heads ?? ['E1018', 'L1001', 'L1004']).map((code) => ({ code }));
       if (/FROM loan_pending/.test(sql)) return o.loan ?? [{ loancaseno: 7, mbno: 5, sanctioned_amt: '100000', loantype: 'RLN' }];
       if (/LOAN_CASE:/.test(sql) || /FROM vouchers WHERE "remarks"/.test(sql)) return o.existing ?? [];
       if (/FROM vouchers WHERE "voucherNumber"/.test(sql)) return o.voucher ?? [];
@@ -135,6 +136,62 @@ describe('transaction/VoucherService.generateLoanVoucher and deleteVoucher', () 
   });
   it('the breakdown lines must add up to the voucher total', async () => {
     await expect(mk().svc.generateLoanVoucher(lv({ breakdown: [{ amount: 50000, code: 'A1002', name: 'Loan' }] }))).rejects.toThrow(BadRequestException);
+  });
+  describe('ES-799: the loan head comes from the loan type, never from the client', () => {
+    const staged = (t: any) => t.calls.filter((c: any) => /INSERT INTO transactions/.test(c[0])).map((c: any) => [c[1][1], c[1][11]]);
+    const refusedClean = async (t: any, data: any, msg: RegExp) => {
+      await expect(t.svc.generateLoanVoucher(data)).rejects.toThrow(msg);
+      await expect(t.svc.generateLoanVoucher(data)).rejects.toThrow(BadRequestException);
+      expect(t.calls.some((c: any) => /INSERT INTO (vouchers|transactions)/.test(c[0]))).toBe(false);
+      expect(t.seq.getNextVoucherNumber).not.toHaveBeenCalled();
+    };
+    it('the reported case: a loan line sent with the expense head E1018 is refused, nothing is staged', async () => {
+      await refusedClean(mk(), lv({ breakdown: [{ amount: 100000, code: 'E1018', name: 'AGM EXP', rp: 'Payment' }] }),
+        /must be posted to the loan account head A1002, not E1018/);
+    });
+    it('a regular loan cannot be sent to the emergency loan head, nor an emergency loan to the regular head', async () => {
+      await refusedClean(mk(), lv({ breakdown: [{ amount: 100000, code: 'A1047', name: 'Loan', rp: 'Payment' }] }), /head A1002, not A1047/);
+      const aln = mk({ loan: [{ loancaseno: 7, mbno: 5, sanctioned_amt: '100000', loantype: 'ALN' }] });
+      await refusedClean(aln, lv({ breakdown: [{ amount: 100000, code: 'A1002', name: 'Loan', rp: 'Payment' }] }), /head A1047, not A1002/);
+    });
+    it('a loan line without a head gets the loan-type head; the head is compared ignoring case and spaces', async () => {
+      const none = mk(); await none.svc.generateLoanVoucher(lv({ breakdown: [{ amount: 100000, name: 'Loan', rp: 'Payment' }] }));
+      expect(staged(none)).toEqual([['P', 'A1002']]);
+      const messy = mk(); await messy.svc.generateLoanVoucher(lv({ breakdown: [{ amount: 100000, code: ' a1002 ', name: 'Loan', rp: 'Payment' }] }));
+      expect(staged(messy)).toEqual([['P', 'A1002']]);
+    });
+    it('emergency (ALN) and other non-regular types are staged to A1047', async () => {
+      for (const loantype of ['ALN', 'ELN']) {
+        const t = mk({ loan: [{ loancaseno: 7, mbno: 5, sanctioned_amt: '100000', loantype }] });
+        await t.svc.generateLoanVoucher(lv({ breakdown: [{ amount: 100000, code: 'A1047', name: 'Loan', rp: 'Payment' }] }));
+        expect(staged(t)).toEqual([['P', 'A1047']]);
+      }
+    });
+    it('a Receipt line may not use a loan account head, and must have a head', async () => {
+      const lines = (code: any) => lv({ actualAmount: 99500, breakdown: [{ amount: 100000, code: 'A1002', name: 'Loan', rp: 'Payment' }, { amount: 500, code, name: 'FEE', rp: 'Receipt' }] });
+      await refusedClean(mk(), lines('A1002'), /Receipt line cannot use the loan account head A1002/);
+      await refusedClean(mk(), lines('A1047'), /Receipt line cannot use the loan account head A1047/);
+      await refusedClean(mk(), lines(''), /Receipt \(deduction\) line needs its head code/);
+    });
+    it('a Receipt line must be a head that exists; known fee, share and RD heads are accepted', async () => {
+      const lines = (code: string) => lv({ actualAmount: 99500, breakdown: [{ amount: 100000, code: 'A1002', name: 'Loan', rp: 'Payment' }, { amount: 500, code, name: 'FEE', rp: 'Receipt' }] });
+      await refusedClean(mk(), lines('ZZ999'), /Unknown head code on the voucher: ZZ999/);
+      for (const code of ['E1018', 'L1001', 'L1004']) {
+        const t = mk(); await t.svc.generateLoanVoucher(lines(code));
+        expect(staged(t)).toEqual([['P', 'A1002'], ['R', code]]);
+      }
+    });
+    it('all unknown Receipt heads are named, and the heads are looked up in one query', async () => {
+      const t = mk({ heads: [] });
+      const data = lv({ actualAmount: 99000, breakdown: [{ amount: 100000, code: 'A1002', rp: 'Payment' }, { amount: 500, code: 'X1', rp: 'Receipt' }, { amount: 500, code: 'X2', rp: 'Receipt' }] });
+      await expect(t.svc.generateLoanVoucher(data)).rejects.toThrow(/Unknown head codes on the voucher: X1, X2/);
+      expect(t.calls.filter((c: any) => /FROM headmaster/.test(c[0]))).toHaveLength(1);
+    });
+    it('the client breakdown object is not changed by the server filling in the head', async () => {
+      const data = lv({ breakdown: [{ amount: 100000, name: 'Loan', rp: 'Payment' }] });
+      await mk().svc.generateLoanVoucher(data);
+      expect(data.breakdown[0]).not.toHaveProperty('code');
+    });
   });
   it('delete: unknown voucher 404, only PENDING can be deleted', async () => {
     await expect(mk().svc.deleteVoucher('X')).rejects.toThrow(NotFoundException);

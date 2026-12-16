@@ -5,7 +5,11 @@ import { DataSource } from 'typeorm';
 import { SequenceGeneratorService } from '../../shared/services';
 import { SystemConfigService } from '../../admin/services/system-config.service';
 import { LoanEligibilityService } from './loan-eligibility.service';
-import { requireCaseNo } from './case-no.util';
+import { requireCaseNo, canonicalMemberNo } from './case-no.util';
+import {
+    ensureRetireOverrideColumns, getMemberStatus, suretyProblem, retiredBorrowerError,
+    assertMayOverrideRetired, validateOverrideReason,
+} from '../loan-member-status';
 
 /**
  * Loan Application Service - Handles loan applications and case management.
@@ -76,7 +80,7 @@ export class LoanApplicationService {
      * Runs inside a single DB transaction so sequence + loan_pending + suretymaster
      * are committed atomically or rolled back together.
      */
-    async saveLoanApplication(loanData: any) {
+    async saveLoanApplication(loanData: any, actor?: { id?: number | string; username?: string; role?: string }) {
         console.log('[LoanApplication] Saving loan application:', loanData);
 
         // --- 1. Loan type normalisation (moved ahead of the eligibility
@@ -111,9 +115,9 @@ export class LoanApplicationService {
             throw new BadRequestException('Number of installments must be a whole number greater than 0.');
         }
         // ES-405: a surety can not be the borrower, and the two sureties must be different members
-        const surety1Text = String(loanData.surety1 ?? '').trim();
-        const surety2Text = String(loanData.surety2 ?? '').trim();
-        const borrowerText = String(loanData.memberNo ?? '').trim();
+        const surety1Text = canonicalMemberNo(loanData.surety1); // ES-801: 0900000003 is member 900000003
+        const surety2Text = canonicalMemberNo(loanData.surety2); // ES-801: 0900000003 is member 900000003
+        const borrowerText = canonicalMemberNo(loanData.memberNo);
         const isSurety = (t: string) => t !== '' && t !== '0';
         if ((isSurety(surety1Text) && surety1Text === borrowerText) || (isSurety(surety2Text) && surety2Text === borrowerText)) {
             throw new BadRequestException('A member cannot stand surety for his own loan.');
@@ -127,12 +131,37 @@ export class LoanApplicationService {
         for (const key of ['applDate', 'appDate', 'applicationDate']) assertSaneClientDate(loanData[key], 'Application date'); // ES-768
         const appDate = postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_APP')).date);
         // ES-317: the borrower, both sureties and the loan type must exist
-        const memberCheck = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno::text = $1 LIMIT 1`, [borrowerText]);
-        if (memberCheck.length === 0) throw new BadRequestException(`Member ${borrowerText || '(none)'} was not found.`);
+        // ES-800: an inactive borrower is allowed (activated when the loan is paid out); a retired one needs an override
+        const borrower = await getMemberStatus(this.dataSource, borrowerText);
+        if (!borrower.exists) throw new BadRequestException(`Member ${borrowerText || '(none)'} was not found.`);
+        await ensureRetireOverrideColumns(this.dataSource);
+        let retireOverride: { reason: string; by: string } | null = null;
+        const notices: string[] = [];
+        if (borrower.retired) {
+            const sentReason = String(loanData.retireOverrideReason ?? '').trim();
+            const saved = loanData.loanCaseNo
+                ? await this.dataSource.query(`SELECT retire_override_reason AS r, retire_override_by AS b FROM loan_pending WHERE loancaseno::text = $1 AND mbno::text = $2`, [String(loanData.loanCaseNo), borrowerText])
+                : [];
+            if (sentReason) {
+                await assertMayOverrideRetired(this.dataSource, actor);
+                retireOverride = { reason: validateOverrideReason(sentReason), by: String(actor?.username ?? 'system').slice(0, 100) };
+                notices.push(`Member ${borrowerText} is retired; the loan is given on override by ${retireOverride.by}.`);
+            } else if (saved[0]?.r) {
+                retireOverride = { reason: String(saved[0].r), by: String(saved[0].b ?? '') };
+            } else {
+                throw retiredBorrowerError(borrowerText, borrower.name);
+            }
+        }
+        if (borrower.exists && !borrower.active) {
+            notices.push(`Member ${borrowerText} is inactive; the member will be made active when the loan is paid out.`);
+        }
         for (const [label, text] of [['First surety', surety1Text], ['Second surety', surety2Text]] as const) {
             if (!isSurety(text)) continue;
-            const found = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno::text = $1 LIMIT 1`, [text]);
-            if (found.length === 0) throw new BadRequestException(`${label} ${text} is not a member.`);
+            const suretyStatus = await getMemberStatus(this.dataSource, text);
+            if (!suretyStatus.exists) throw new BadRequestException(`${label} ${text} is not a member.`);
+            // ES-800: an inactive or a retired surety is always refused
+            const suretyIssue = suretyProblem(text, suretyStatus);
+            if (suretyIssue) throw new BadRequestException(`${label}: ${suretyIssue}`);
         }
         if (!['RLN', 'ALN', 'ELN'].includes(mappedLoanType)) {
             throw new BadRequestException(`Loan type '${String(loanData.loanType ?? '').slice(0, 20)}' is not valid. Use Regular, Emergency or Loan Against RD.`);
@@ -173,6 +202,25 @@ export class LoanApplicationService {
                 [String(loanCaseNo)]
             );
             const isUpdate = existing.length > 0;
+            // ES-808: a NEW application is refused while the member already has an open one (not yet paid out) of the
+            // same loan type: a double click, a retry or two parallel requests must not make two cases. The member is
+            // locked first so two parallel saves queue up and the second one sees the first. Editing an existing case
+            // (case number sent) is not affected.
+            if (!isUpdate) {
+                await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`loan_application:${String(loanData.memberNo).trim()}`]);
+                const open = await queryRunner.query(
+                    `SELECT 1 AS open_case, loancaseno FROM loan_pending
+                      WHERE mbno::text = $1 AND UPPER(loantype) = $2 AND flg_paid = 'N' AND COALESCE(application_kind, 'NEW') = 'NEW'
+                      ORDER BY loancaseno DESC LIMIT 1`,
+                    [String(loanData.memberNo).trim(), mappedLoanType],
+                );
+                if (open.length > 0) {
+                    throw new BadRequestException(
+                        `Member ${String(loanData.memberNo).trim()} already has an open ${mappedLoanType} application (case ${open[0].loancaseno}). ` +
+                        `Edit that case, or sanction/pay it out first; a second application of the same loan type cannot be started.`,
+                    );
+                }
+            }
             // ES-804: a case number sent by the client is only for editing an application that already exists. An unused number,
             // or one owned by a sanctioned loan, would create an application that can never be sanctioned.
             if (!isUpdate && loanData.loanCaseNo) {
@@ -216,6 +264,13 @@ export class LoanApplicationService {
                     RETURNING *
                 `, [loanData.memberNo, mappedLoanType, loanCaseNo, amount,
                     0, appDate, installments, purpose, 'N', 'N', formNumber, g1mbno, g2mbno]);
+            }
+
+            if (retireOverride) {
+                await queryRunner.query(
+                    `UPDATE loan_pending SET retire_override_reason = $1, retire_override_by = $2 WHERE loancaseno::text = $3`,
+                    [retireOverride.reason, retireOverride.by, String(loanCaseNo)],
+                );
             }
 
             // ES-750: suretymaster is kept PER LOAN CASE (mbno + loancaseno), the same key loan-surety.service uses.
@@ -310,6 +365,7 @@ export class LoanApplicationService {
                 loanCaseNo,
                 nomineesSaved: validNominees.length,
                 fdrRowsSaved: validFdr.length,
+                notices, // ES-800: inactive borrower / override notices for the screen
                 data: result[0],
             };
         } catch (error: any) {
@@ -443,9 +499,10 @@ export class LoanApplicationService {
                 console.warn(`[LoanApplication] Could not read the ${cardType} limits from Business Rules, using older defaults: ${e.message}`);
             }
         }
-        const maxLoanLimit = cardMaxAmt > 0
-            ? cardMaxAmt
-            : await this.systemConfigService.getConfigValue(maxAmtKey).catch(() => isRecovery ? 1000000 : 500000);
+        // ES-802: the same limit the sanction uses (the type's card, else the general RULE_LOAN_R_MAX_LIMIT)
+        const maxLoanLimit = isRecovery
+            ? (cardMaxAmt > 0 ? cardMaxAmt : await this.systemConfigService.getConfigValue(maxAmtKey).catch(() => 1000000))
+            : await this.loanEligibilityService.getMaxExposureLimit(loanType);
         const maxTenure = cardMaxInst > 0
             ? cardMaxInst
             : await this.systemConfigService.getConfigValue(maxTenureKey).catch(() => isRecovery ? 120 : 60);

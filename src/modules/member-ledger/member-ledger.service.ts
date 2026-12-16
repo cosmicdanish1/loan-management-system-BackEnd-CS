@@ -366,7 +366,8 @@ export class MemberLedgerService {
       ltl: Number(openingBalances[0]?.ltl) || 0,
       emer: Number(openingBalances[0]?.emer) || 0,
     };
-    const closingLoan = { ltl: 0, emer: 0 };
+    // ES-973: closing starts from the same opening seed as the opening column, then adds every ledger movement
+    const closingLoan = { ltl: openingLoan.ltl, emer: openingLoan.emer };
     const loanDailyEffects = new Map<string, { ltl: number; emer: number }>();
     for (const item of raw) {
       const bucket = item.acc_type === 'RLN' ? 'ltl' :

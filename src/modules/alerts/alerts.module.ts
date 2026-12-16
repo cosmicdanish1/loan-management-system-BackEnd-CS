@@ -4,6 +4,7 @@ import { JiraClientService } from '../support/services/jira-client.service';
 import { AlertService } from './alert.service';
 import { AlertSettingsController } from './alert-settings.controller';
 import { AlertSettingsService } from './alert-settings.service';
+import { AlertsHealthService } from './alerts-health.service';
 import { AlertsSchedulerService } from './alerts-scheduler.service';
 import { DiscordClientService } from './discord-client.service';
 import { SlowCallInterceptor } from './slow-call.interceptor';
@@ -22,6 +23,7 @@ import { TelegramClientService } from './telegram-client.service';
         AlertSettingsService,
         AlertService,
         AlertsSchedulerService,
+        AlertsHealthService,
         { provide: APP_INTERCEPTOR, useClass: SlowCallInterceptor },
     ],
     exports: [TelegramClientService, DiscordClientService, AlertSettingsService, AlertService],

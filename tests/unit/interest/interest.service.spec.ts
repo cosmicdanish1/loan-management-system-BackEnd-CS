@@ -97,7 +97,7 @@ describe('interest/InterestService.validateInterestParameters', () => {
     expect((await t.svc.validateInterestParameters(dto({ fromDate: '2025-01-01', toDate: '2026-06-30' }))).message).toMatch(/365 days/);
     expect((await t.svc.validateInterestParameters(dto({ interestRate: 51 }))).message).toMatch(/between 0% and 50%/);
     expect((await t.svc.validateInterestParameters(dto({ interestRate: -1 }))).valid).toBe(false);
-    t.master.findOne.mockResolvedValue({ id: 1 }); expect((await t.svc.validateInterestParameters(dto())).message).toMatch(/already been calculated/);
+    expect((await mk({ overlap: [{ id: 1 }] }).svc.validateInterestParameters(dto())).message).toMatch(/already been calculated/); // ES-866: the same overlap rule as the real run
   });
   it('valid parameters return the eligible member count', async () => {
     expect(await mk().svc.validateInterestParameters(dto())).toEqual({ valid: true, message: 'Parameters are valid', eligibleMembers: 2 });
@@ -191,16 +191,15 @@ describe('interest/InterestService ES-754', () => {
     const r: any = await t.svc.previewInterestCalculation(dto({ accountType: 'FD' }));
     expect(r.failedMembers).toBeUndefined();
   });
-  it('start-up creates the two unique indexes on interestmaster, and only warns when old duplicates block one', async () => {
+  it('start-up keeps the unique id index on interestmaster and drops the type+period one (ES-866: runs for different members may share a period)', async () => {
     const t = mk();
-    const q = jest.fn(async (sql: string) => { if (/ux_interestmaster_type_period/.test(sql)) throw new Error('could not create unique index'); return []; });
+    const q = jest.fn(async () => []);
     (t.anySvc as any).dataSource.query = q;
-    const warn = jest.spyOn((t.anySvc as any).logger, 'warn').mockImplementation(() => undefined);
     await t.anySvc.onModuleInit();
     const sqls = q.mock.calls.map((c: any) => String(c[0]));
     expect(sqls.some((x) => x.includes('CREATE UNIQUE INDEX IF NOT EXISTS ux_interestmaster_id ON interestmaster (id)'))).toBe(true);
-    expect(sqls.some((x) => x.includes('ux_interestmaster_type_period ON interestmaster (inttype, frdt, todt)'))).toBe(true);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('ux_interestmaster_type_period skipped'));
+    expect(sqls.some((x) => x.includes('DROP INDEX IF EXISTS ux_interestmaster_type_period'))).toBe(true);
+    expect(sqls.some((x) => /CREATE UNIQUE INDEX[^;]*ux_interestmaster_type_period/.test(x))).toBe(false);
   });
 });
 

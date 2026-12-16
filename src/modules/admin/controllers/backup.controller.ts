@@ -9,6 +9,7 @@ import {
   Put,
   Req,
   UseGuards,
+  HttpException,
   HttpStatus,
 } from '@nestjs/common';
 import {
@@ -35,6 +36,7 @@ import {
   BackupVerificationDto,
 } from '../dto';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
+import { AlertBridge } from '../../alerts/alert-bridge';
 
 @ApiTags('Backup & Restore')
 @ApiBearerAuth()
@@ -83,8 +85,16 @@ export class BackupController {
   })
   async restoreBackup(
     @Body() restoreBackupDto: RestoreBackupDto,
+    @Req() req?: any,
   ): Promise<RestoreResultDto> {
-    return this.backupService.restoreDatabase(restoreBackupDto.filename);
+    AlertBridge.get()?.criticalAction({ by: req?.user?.username, action: 'Database restore started', detail: String(restoreBackupDto.filename).slice(0, 80) });
+    const result = await this.backupService.restoreDatabase(restoreBackupDto.filename);
+    // ES-1032: a restore that failed used to answer 201 with success:false hidden in the body, so a client that reads only the
+    // HTTP status showed success. A failed restore is now a 500 that carries the reason.
+    if (!result.success) {
+      throw new HttpException({ statusCode: 500, message: result.message, code: 'RESTORE_FAILED', error: 'Restore failed' }, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+    return result;
   }
 
   // Automatic backup: on/off, time of day, how long to keep, last result, and "back up now" (Settings > Backups)

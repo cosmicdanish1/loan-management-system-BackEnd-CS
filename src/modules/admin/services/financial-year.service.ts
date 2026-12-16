@@ -6,18 +6,19 @@ import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { FinancialYear } from '../entities/financial-year.entity';
-import { isDebitNormal } from '../../shared/utils/balance-direction';
+import { PL_YEAR_END_EXCLUDED_HEAD_CODES, RESERVE_FUND_HEAD_CODE, FY_DATE } from '../../utilities/carry-forward.sql';
+import { buildHeadBalancesSelect } from '../../utilities/head-balances.sql';
 
-// Heads with an Income/Expense pflag that must never participate in the P&L
-// Year End profit calculation or the Income/Expense zero-out. Confirmed with
-// the user (2026-08-23) after live testing surfaced E1030 "NET PROFIT": a
-// pflag='E' head with zero ledger activity ever, whose stale ₹1.40 crore
-// balance exactly duplicates the properly-recorded L1044 "NET PROFIT
-// F.Y.2018-2019" liability head — a legacy P&L-report formatting artifact,
-// not a real transactional expense. Without this exclusion it silently
-// swallowed most of the real profit and would have been zeroed with no
-// way to recover it.
-const PL_YEAR_END_EXCLUDED_HEAD_CODES = ['E1030'];
+/**
+ * ES-876: the closing balance of a head is calculated with the SAME query the Balance Sheet / Head screen use
+ * (buildHeadBalancesSelect), as at the last day of the year, so the archive can never disagree with the reports.
+ * pflag decides the side of a head here (A and E debit-normal), as it always did for the archive.
+ */
+const YEAR_END_BALANCES_OPTIONS = {
+    allHeads: true,
+    creditExpr: `UPPER(TRIM(COALESCE(hm.pflag, ''))) NOT IN ('A', 'E')`,
+    incomeExpenseExpr: `UPPER(TRIM(COALESCE(hm.pflag, ''))) IN ('I', 'E')`,
+};
 
 @Injectable()
 export class FinancialYearService {
@@ -173,6 +174,60 @@ export class FinancialYearService {
     }
 
     /**
+     * ES-876: every year before this one must be closed first. The balances carried forward are "everything up to the end of
+     * the closed year", so closing year 2 while year 1 is still open would leave year 1 out of the books for good.
+     */
+    private async assertEarlierYearsClosed(runner: { query: (sql: string, params?: any[]) => Promise<any> }, yearCode: number): Promise<void> {
+        const open = await runner.query(
+            `SELECT yearcode FROM yearend WHERE yearcode < $1 AND closed_at IS NULL ORDER BY yearcode LIMIT 1`, [yearCode]);
+        if (open?.length) {
+            throw new BadRequestException(`Financial Year ${open[0].yearcode} is not closed yet. Close the years in order: ${open[0].yearcode} first, then ${yearCode}.`);
+        }
+    }
+
+    /**
+     * ES-969: year-end (Transfer Entries and P&L Year End) is allowed only once the year's last day is the open working date
+     * or already behind it, so a running year can no longer be closed months early (its profit and carry-forward would be
+     * taken from a half-finished year and a year starting in the future would be created). A year that has not ended is
+     * also refused here when someone picks a future year in Transfer Entries.
+     * The rule RULE_YEAR_END_ALLOW_EARLY = 'true' in system_configs lifts it (off by default; meant for a test database).
+     */
+    private async assertYearHasEnded(runner: { query: (sql: string, params?: any[]) => Promise<any> }, yearCode: number): Promise<void> {
+        const end = await runner.query(`SELECT (${FY_DATE('end_date')})::text AS d FROM yearend WHERE yearcode = $1`, [yearCode]);
+        const endDate: string | undefined = end?.[0]?.d;
+        if (!endDate) throw new NotFoundException(`Financial Year with code '${yearCode}' not found`);
+        const wd = await runner.query(`SELECT working_date::date::text AS d FROM getworkingdate WHERE dayend_flag = 'N' ORDER BY working_date ASC LIMIT 1`);
+        let today: string | undefined = wd?.[0]?.d;
+        if (!today) today = (await runner.query(`SELECT CURRENT_DATE::text AS d`))?.[0]?.d;
+        if (!today || endDate <= today) return;
+        const rule = await runner.query(`SELECT value FROM system_configs WHERE key = 'RULE_YEAR_END_ALLOW_EARLY' AND "isActive" = true LIMIT 1`).catch(() => []);
+        if (['true', '1', 'y'].includes(String(rule?.[0]?.value ?? '').toLowerCase())) {
+            this.logger.warn(`Year-end for Financial Year ${yearCode} allowed before its last day (${endDate}) by RULE_YEAR_END_ALLOW_EARLY`);
+            return;
+        }
+        throw new BadRequestException({
+            statusCode: 400,
+            code: 'YEAR_NOT_ENDED',
+            error: 'Bad Request',
+            message: `Financial Year ${yearCode} has not ended: its last day is ${endDate} and the open working date is ${today}. Year-end can be run only on the last day of the year or after it.`,
+        });
+    }
+
+    /**
+     * ES-876: closing balance of every head as at the last day of the year, from the same query the reports use.
+     * Returns the rows (head_code, parent_code, closingbalance) and that last day (YYYY-MM-DD).
+     */
+    private async closingBalancesAtYearEnd(runner: { query: (sql: string, params?: any[]) => Promise<any> }, yearCode: number): Promise<{ endDate: string; rows: any[] }> {
+        const end = await runner.query(`SELECT (${FY_DATE('end_date')})::text AS d FROM yearend WHERE yearcode = $1`, [yearCode]);
+        const endDate = end?.[0]?.d;
+        if (!endDate) throw new NotFoundException(`Financial Year with code '${yearCode}' not found`);
+        const rows = await runner.query(
+            `SELECT head_code, parent_code, closingbalance FROM (${buildHeadBalancesSelect({ ...YEAR_END_BALANCES_OPTIONS, asOnParam: 1 })}) live`,
+            [endDate]);
+        return { endDate, rows };
+    }
+
+    /**
      * F6: Archive all head and member balances to yearend_head / yearend_member
      * Must run BEFORE performPLYearEndProcess (F7)
      */
@@ -192,20 +247,11 @@ export class FinancialYearService {
         await queryRunner.startTransaction();
 
         try {
-            // Calculate closing balance for each head using pflag-aware direction
-            const headBalances = await queryRunner.query(`
-                SELECT
-                    hm.code as head_code,
-                    hm.parent_code,
-                    hm.pflag,
-                    COALESCE(hm.op_bal, 0) as op_bal,
-                    COALESCE(SUM(CASE WHEN l.trans_type = 'DR' THEN l.trans_amt::numeric ELSE 0 END), 0) as total_dr,
-                    COALESCE(SUM(CASE WHEN l.trans_type = 'CR' THEN l.trans_amt::numeric ELSE 0 END), 0) as total_cr
-                FROM headmaster hm
-                LEFT JOIN ledger l ON l.code = hm.code
-                    AND l.trans_date >= $1::timestamp AND l.trans_date <= $2::timestamp
-                GROUP BY hm.code, hm.parent_code, hm.pflag, hm.op_bal
-            `, [fy.startDate, fy.endDate]);
+            await this.assertEarlierYearsClosed(queryRunner, yearCode);
+            await this.assertYearHasEnded(queryRunner, yearCode); // ES-969
+            // ES-876: closing = the Balance Sheet figure as at the last day of the year (opening balance + the ledger
+            // since the last closed year, or all of it for the first year), NOT one year of ledger on top of a lifetime opening
+            const { endDate: yearEndDay, rows: headBalances } = await this.closingBalancesAtYearEnd(queryRunner, yearCode);
 
             // Idempotent: clear previous archive for this yearcode
             await queryRunner.query(`DELETE FROM yearend_head WHERE yearcode = $1`, [yearCode]);
@@ -213,16 +259,7 @@ export class FinancialYearService {
 
             // Insert closing balances into yearend_head
             for (const head of headBalances) {
-                const opBal = parseFloat(head.op_bal) || 0;
-                const dr = parseFloat(head.total_dr) || 0;
-                const cr = parseFloat(head.total_cr) || 0;
-
-                let closingBal: number;
-                if (isDebitNormal(head.pflag)) {
-                    closingBal = opBal + dr - cr;
-                } else {
-                    closingBal = opBal + cr - dr;
-                }
+                const closingBal = parseFloat(head.closingbalance) || 0;
 
                 await queryRunner.query(
                     `INSERT INTO yearend_head (yearcode, head_code, parent_code, closing_bal)
@@ -263,9 +300,9 @@ export class FinancialYearService {
                 WHERE l.code IN ('L1004', 'L1002', 'L1045', 'L1001')
                   AND l.mbno IS NOT NULL AND l.mbno <> 0
                   AND l.trans_type IN ('CR', 'DR')
-                  AND l.trans_date <= $1::timestamp
+                  AND l.trans_date::date <= $1::date
                 GROUP BY l.mbno
-            `, [fy.endDate]);
+            `, [yearEndDay]);
 
             for (const row of fundBalances) {
                 const entries: Array<[string, number]> = [
@@ -338,6 +375,7 @@ export class FinancialYearService {
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
             this.logger.error('Year-end transfer failed', error);
+            if (error instanceof BadRequestException) throw error; // ES-969: keep the reason and its code (e.g. YEAR_NOT_ENDED)
             throw new BadRequestException('Year-end transfer failed: ' + error.message);
         } finally {
             await queryRunner.release();
@@ -456,17 +494,12 @@ export class FinancialYearService {
             throw new BadRequestException(`Financial Year ${yearCode} is already closed (closed at ${fy.closedAt.toISOString()}).`);
         }
 
-        // ES-459: close only if still open, in one statement (two parallel calls can no longer both stamp closed_at)
-        const closed = await this.dataSource.query(
-            `UPDATE yearend SET closed_at = NOW(), username = $1 WHERE yearcode = $2 AND closed_at IS NULL RETURNING yearcode`,
-            [username, yearCode],
+        // ES-876: from the moment a year is closed the readers take its closing balances from the opening balances of the heads
+        // and count only the ledger after it. Only P&L Year End writes those opening balances (and closes the year in the same
+        // transaction), so stamping closed_at here on its own would make every balance in the books drop the closed year.
+        throw new BadRequestException(
+            `Financial Year ${yearCode} is closed by "P&L Year End", which carries the balances forward and closes the year in one step. Run P&L Year End instead.`,
         );
-        if (!closed || (Array.isArray(closed[0]) ? closed[0].length === 0 : closed.length === 0)) {
-            throw new BadRequestException(`Financial Year ${yearCode} is already closed.`);
-        }
-
-        this.logger.log(`Financial Year ${yearCode} closed by ${username}`);
-        return { message: `Financial Year ${yearCode} has been formally closed.` };
     }
 
     /**
@@ -501,7 +534,6 @@ export class FinancialYearService {
 
         // Same reserve head performPLYearEndProcess posts profit to — kept in sync
         // so the preview here never disagrees with what Post actually does.
-        const RESERVE_FUND_HEAD_CODE = 'L1006';
         const reserveHead = await this.dataSource.query(
             `SELECT code, head_name FROM headmaster WHERE code = $1`, [RESERVE_FUND_HEAD_CODE]
         );
@@ -524,20 +556,48 @@ export class FinancialYearService {
     }
 
     /**
+     * ES-876: refuses P&L Year End when yearend_head no longer equals the closing balances the books give as at the last day
+     * of the year. Run inside the year-end transaction, after the lock, so the comparison and the carry-forward see the same ledger.
+     */
+    private async assertArchiveMatchesBooks(runner: { query: (sql: string, params?: any[]) => Promise<any> }, yearCode: number): Promise<void> {
+        const { rows: live, endDate } = await this.closingBalancesAtYearEnd(runner, yearCode);
+        const archived = await runner.query(`SELECT head_code, closing_bal FROM yearend_head WHERE yearcode = $1`, [yearCode]);
+        const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+        const archive = new Map<string, number>(archived.map((r: any) => [String(r.head_code).trim(), round2(parseFloat(r.closing_bal) || 0)]));
+        const different: string[] = [];
+        for (const row of live) {
+            const code = String(row.head_code).trim();
+            const now = round2(parseFloat(row.closingbalance) || 0);
+            const was = archive.get(code);
+            if (was === undefined ? Math.abs(now) > 0.004 : Math.abs(was - now) > 0.004) different.push(code);
+        }
+        for (const code of archive.keys()) {
+            if (!live.some((r: any) => String(r.head_code).trim() === code)) different.push(code);
+        }
+        if (different.length > 0) {
+            throw new BadRequestException(
+                `The year-end balances saved by Transfer Entries no longer match the books as at ${endDate} (${different.length} head(s), for example ${different.slice(0, 5).join(', ')}). ` +
+                `Run "Transfer Entries for Closing" again, then P&L Year End.`);
+        }
+    }
+
+    /**
      * F7: P&L Year-End — carry forward balances, calculate profit, zero out I/E
      * Prerequisite: initiateTransfer (F6) must have populated yearend_head
      */
     async performPLYearEndProcess(username: string, expectedYearCode?: number): Promise<{ success: boolean; message: string }> {
         this.logger.log(`Initiating P&L Year End Process by ${username}`);
 
-        const currentFY = await this.getCurrentFinancialYear();
+        // ES-969: year-end now runs only from the year's last day, and the year containing today stops being "current" once that
+        // day is behind us (the next year does not exist until this run creates it). So the year asked for is used when the
+        // screen names one; the year that contains today is the default. Years before it must be closed (checked below).
+        const currentFY = expectedYearCode !== undefined && expectedYearCode !== null
+            ? await this.getFinancialYear(Number(expectedYearCode))
+            : await this.getCurrentFinancialYear();
         if (!currentFY) {
             throw new BadRequestException('No active financial year found.');
         }
         const yearCode = currentFY.yearCode;
-        if (expectedYearCode !== undefined && Number(expectedYearCode) !== Number(yearCode)) {
-            throw new BadRequestException(`P&L Year End can only be run for the current open financial year (${yearCode}), not ${expectedYearCode}.`);
-        }
         // A year that was already closed must not be processed again (a second run re-stamped closed_at and
         // re-applied the carry-forward and profit).
         if (currentFY.closedAt) {
@@ -572,6 +632,15 @@ export class FinancialYearService {
                 );
             }
 
+            // ES-969: not before the year's last day; and the years before it must already be closed
+            await this.assertEarlierYearsClosed(queryRunner, yearCode);
+            await this.assertYearHasEnded(queryRunner, yearCode);
+
+            // ES-876: the archive must still equal the books. It was written by Transfer Entries; if the ledger has changed
+            // since (a late or backdated posting), or the rows were typed in by hand, carrying them forward would put figures
+            // into the opening balances that the ledger does not agree with.
+            await this.assertArchiveMatchesBooks(queryRunner, yearCode);
+
             // Step 1: Calculate Profit = SUM(Income closing) - SUM(Expense closing)
             // Excludes PL_YEAR_END_EXCLUDED_HEAD_CODES (see constant doc) — legacy
             // report-formatting heads with no real transactional activity that must
@@ -599,7 +668,6 @@ export class FinancialYearService {
             // the asset-side group header. Legacy's own PL2BSAc config table (meant to
             // designate this head) is empty/unconfigured in production, so there's no
             // legacy value to inherit — using the real Reserve Fund head instead.
-            const RESERVE_FUND_HEAD_CODE = 'L1006'; // RESERVE FUND
             const reserveHead = await queryRunner.query(
                 `SELECT code FROM headmaster WHERE code = $1`, [RESERVE_FUND_HEAD_CODE]
             );
@@ -613,14 +681,17 @@ export class FinancialYearService {
             // ES-1031: remember every opening balance before the year end changes them, for the audit row
             const opBefore = await queryRunner.query(`SELECT code, op_bal::float AS op_bal FROM headmaster`);
 
-            // Step 3: Carry forward A/L/R heads — set op_bal = closing_bal from yearend_head
+            // Step 3: Carry forward every head except income / expense — set op_bal = closing_bal from yearend_head.
+            // ES-876: was pflag IN ('A','L','R'), which skipped a head with an empty pflag (3 liability heads in the live
+            // data have one and carry ledger balances). Readers count only the ledger AFTER this year from now on, so a head
+            // that is not carried here would lose its whole balance.
             await queryRunner.query(`
                 UPDATE headmaster hm
                 SET op_bal = ROUND(yh.closing_bal::numeric, 2)
                 FROM yearend_head yh
                 WHERE yh.head_code = hm.code
                   AND yh.yearcode = $1
-                  AND hm.pflag IN ('A', 'L', 'R')
+                  AND UPPER(TRIM(COALESCE(hm.pflag, ''))) NOT IN ('I', 'E')
             `, [yearCode]);
 
             // Step 4: Add profit to Reserve head
@@ -669,17 +740,18 @@ export class FinancialYearService {
                 // 12 months. Legacy's Pr_YearEnd instead derives the new year from the
                 // old year's END date (start = end+1 day, end = end+1 year), guaranteeing
                 // the new year is always contiguous with no gap or overlap.
-                const newStart = new Date(currentFY.endDate);
-                newStart.setDate(newStart.getDate() + 1);
-                const newEnd = new Date(currentFY.endDate);
-                newEnd.setFullYear(newEnd.getFullYear() + 1);
-
+                // ES-876: the new year's dates are worked out in SQL from the calendar day of the old end and stored as plain
+                // midnight dates. They used to go through a JS Date in the server's time zone, which stored 00:00 for this
+                // year and 05:30 for the one before it.
+                const nd = await queryRunner.query(
+                    `SELECT ((${FY_DATE('end_date')} + 1))::text AS s, ((${FY_DATE('end_date')} + interval '1 year')::date)::text AS e
+                       FROM yearend WHERE yearcode = $1`, [yearCode]);
                 await queryRunner.query(
                     `INSERT INTO yearend (yearcode, start_date, end_date, username)
-                     VALUES ($1, $2, $3, $4)`,
-                    [newYearCode, newStart, newEnd, username]
+                     VALUES ($1, $2::date, $3::date, $4)`,
+                    [newYearCode, nd[0].s, nd[0].e, username]
                 );
-                this.logger.log(`Created new FY ${newYearCode}: ${newStart.toISOString()} to ${newEnd.toISOString()}`);
+                this.logger.log(`Created new FY ${newYearCode}: ${nd[0].s} to ${nd[0].e}`);
             }
 
             // Step 7: Mark current FY as closed

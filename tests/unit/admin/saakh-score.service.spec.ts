@@ -28,7 +28,7 @@ describe('admin/SaakhScoreService', () => {
   it('best possible profile scores 10 = Platinum, YES, 60 months', async () => {
     const r = await mk({
       member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(15), isactive: 'Y' },
-      loans: [loan()], funds: { shareamt: 300000, cdamt: 300000 }, sureties: [{ borrower_mbno: 2, loancaseno: 5 }], borrowerLoans: [{ mbno: 2, loancaseno: 5, balance: 0 }],
+      loans: [loan()], funds: { shareop: 300000, cdop: 300000 }, sureties: [{ borrower_mbno: 2, loancaseno: 5 }], borrowerLoans: [{ mbno: 2, loancaseno: 5, balance: 0 }],
     }).calculateSaakhScore('1');
     expect(r.totalScore).toBe(10); expect(r.tier).toBe('Platinum');
     expect(r.eligibility).toMatchObject({ eligible: 'YES', recommendedTenure: 60 });
@@ -72,7 +72,7 @@ describe('admin/SaakhScoreService', () => {
     expect(susp.improvementTips.join(' ')).toMatch(/suspense/);
   });
   it.each([[500000, 1.5], [300000, 1.2], [100000, 0.9], [50000, 0.6], [10000, 0.3], [0, 0.1]])('savings %d gives %d', async (amt, score) => {
-    const r = await mk({ funds: { shareamt: amt, cdamt: 0 } }).calculateSaakhScore('1');
+    const r = await mk({ funds: { shareop: amt, cdop: 0 } }).calculateSaakhScore('1');
     expect(r.factors[3].score).toBe(score);
   });
   it.each([[12, 1.0], [6, 0.8], [3, 0.6], [1, 0.4], [0, 0.2]])('tenure %d years gives %d', async (y, score) => {
@@ -99,7 +99,7 @@ describe('admin/SaakhScoreService', () => {
   });
   it('tier boundaries: 9 Platinum, 7 Gold, 5 Silver, 3 Bronze, below Critical', async () => {
     // build scores through funds / loans: just verify the mapping through known profiles
-    const gold = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(6), isactive: 'Y' }, loans: [loan()], funds: { shareamt: 100000 } }).calculateSaakhScore('1');
+    const gold = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(6), isactive: 'Y' }, loans: [loan()], funds: { shareop: 100000 } }).calculateSaakhScore('1');
     expect(gold.totalScore).toBe(8.9); expect(gold.tier).toBe('Gold');
   });
   it('a low scoring member is NO with no recommended amount', async () => {
@@ -107,12 +107,12 @@ describe('admin/SaakhScoreService', () => {
     expect(r.eligibility.eligible).toBe('NO'); expect(r.eligibility.recommendedAmount).toBe(0);
   });
   it('recommended amount is capped at 10 lakh and rounded to 1000', async () => {
-    const r = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(15), isactive: 'Y' }, funds: { shareamt: 5_000_000, cdamt: 5_000_000 } }).calculateSaakhScore('1');
+    const r = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(15), isactive: 'Y' }, funds: { shareop: 5_000_000, cdop: 5_000_000 } }).calculateSaakhScore('1');
     expect(r.eligibility.recommendedAmount).toBe(1_000_000);
   });
   it('a recommended new loan is reduced by the outstanding loans', async () => {
-    const free = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(15), isactive: 'Y' }, funds: { shareamt: 200000, cdamt: 100000 } }).calculateSaakhScore('1');
-    const busy = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(15), isactive: 'Y' }, funds: { shareamt: 200000, cdamt: 100000 }, loans: [loan({ balance: 90000 })] }).calculateSaakhScore('1');
+    const free = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(15), isactive: 'Y' }, funds: { shareop: 200000, cdop: 100000 } }).calculateSaakhScore('1');
+    const busy = await mk({ member: { mbno: 1, f_name: 'A', memb_date: yearsAgo(15), isactive: 'Y' }, funds: { shareop: 200000, cdop: 100000 }, loans: [loan({ balance: 90000 })] }).calculateSaakhScore('1');
     expect(busy.eligibility.recommendedAmount).toBeLessThan(free.eligibility.recommendedAmount);
   });
   it('member name joins the parts without double spaces', async () => {

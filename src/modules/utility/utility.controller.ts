@@ -24,6 +24,7 @@ import { SearchService } from './services/search.service';
 import { BalanceService } from './services/balance.service';
 import { DataConsistencyService } from './services/data-consistency.service';
 import { DataCorrectionService } from './services/data-correction.service';
+import { AlertBridge } from '../alerts/alert-bridge';
 import { SystemHealthMonitoringService } from './services/system-health-monitoring.service';
 import { 
   SearchFiltersDto, 
@@ -70,6 +71,7 @@ export class UtilityController {
     if (String(confirm).toLowerCase() !== 'true' || !reason || reason.trim().length < 5) {
       throw new BadRequestException(`data-correction/${op} changes data in bulk. Review GET /utilities/data-consistency/check first, then repeat the call with ?confirm=true&reason=<why, at least 5 characters>.`);
     }
+    AlertBridge.get()?.criticalAction({ by: req?.user?.username, action: 'Bulk data correction', detail: op });
     this.dcLogger.warn(`data-correction/${op} run by ${req?.user?.username || 'unknown'} - reason: ${reason.trim()}`);
   }
 

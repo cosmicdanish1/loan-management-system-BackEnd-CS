@@ -121,6 +121,6 @@ describe('loan/LoanRepaymentService.executeEarlyClosure guards', () => {
   });
   it('with a member number the lookup is restricted to that member', async () => {
     const t = mk(null); await closure(t, { mbno: '5' }).catch(() => undefined);
-    expect(t.qr.query.mock.calls[0][0]).toContain('AND mbno = $2'); expect(t.qr.query.mock.calls[0][1]).toEqual(['77', '5']);
+    expect(t.qr.query.mock.calls[0][0]).toContain('AND mbno = $2'); expect(t.qr.query.mock.calls[0][1]).toEqual(['77', '5', null]); // ES-945: loan type slot
   });
 });

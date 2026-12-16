@@ -44,6 +44,31 @@ export const ALERT_CATALOG: AlertDef[] = [
     { key: 'system.started', group: 'errors', label: 'Backend started', description: 'The backend server (re)started' },
     { key: 'system.db', group: 'errors', label: 'Database down / recovered', description: 'The database stopped answering, or came back' },
 
+    { key: 'system.crash', group: 'errors', label: 'Backend restarted unexpectedly', description: 'The backend started and the previous run did not stop cleanly (crash, killed process or power loss)' },
+    { key: 'log.size', group: 'errors', label: 'Log folder over its limit', description: 'The logs folder is bigger than LOG_MAX_TOTAL_GB after the hourly clean-up (at most one alert a day)' },
+    {
+        key: 'health.disk', group: 'errors', label: 'Disk space low', description: 'The drive holding the data, logs or backups is nearly full',
+        param: { label: 'Alert below', unit: '% free', default: 15, min: 2, max: 60 },
+    },
+    {
+        key: 'health.memory', group: 'errors', label: 'Memory high', description: 'The backend (or the server PC) has used too much memory for 10 minutes',
+        param: { label: 'Alert above', unit: '% used', default: 85, min: 50, max: 99 },
+    },
+    {
+        key: 'health.cpu', group: 'errors', label: 'CPU high', description: 'The backend has kept one CPU core busy for 10 minutes',
+        param: { label: 'Alert above', unit: '% of a core', default: 85, min: 30, max: 100 },
+    },
+    {
+        key: 'health.dbconn', group: 'errors', label: 'Database connections nearly full', description: 'Postgres connections are close to its limit',
+        param: { label: 'Alert above', unit: '% of limit', default: 80, min: 50, max: 99 },
+    },
+    {
+        key: 'health.slowquery', group: 'errors', label: 'Slow database query', description: 'A database query has been running for a long time',
+        param: { label: 'Running longer than', unit: 'seconds', default: 10, min: 2, max: 300 },
+    },
+    { key: 'update.result', group: 'errors', label: 'Server update result', description: 'A System Update finished, was rolled back or failed' },
+    { key: 'client.version', group: 'errors', label: 'App and backend versions do not match', description: 'A PC runs an app that needs a newer backend than this server has' },
+
     { key: 'login.success', group: 'activity', label: 'Logins', description: 'A user signed in (name, PC, IP and MAC address)' },
     { key: 'logout', group: 'activity', label: 'Logouts', description: 'A user signed out, with session length' },
     {
@@ -56,6 +81,16 @@ export const ALERT_CATALOG: AlertDef[] = [
         param: { label: 'Silent for', unit: 'minutes', default: 3, min: 1, max: 30 },
     },
     { key: 'presence.online', group: 'activity', label: 'Who is online now', description: 'The list posted when you press "Post to channels" in Settings' },
+    { key: 'login.newpc', group: 'activity', label: 'Login from a new PC', description: 'A user signed in from a PC they have not used before' },
+    {
+        key: 'login.offhours', group: 'activity', label: 'Login outside working hours', description: 'A sign-in late in the evening or at night',
+        param: { label: 'Quiet from', unit: 'o\'clock (to 06:00)', default: 21, min: 17, max: 23 },
+    },
+    {
+        key: 'security.probe', group: 'activity', label: 'Many denied requests from one address', description: 'One IP address was refused (401/403) many times: someone may be probing',
+        param: { label: 'Alert after', unit: 'denied requests in 10 min', default: 20, min: 5, max: 500 },
+    },
+    { key: 'admin.critical', group: 'activity', label: 'Critical admin action', description: 'A database restore, or a bulk data correction, was started' },
     { key: 'admin.user', group: 'activity', label: 'User accounts changed', description: 'A user was created, changed (role, enabled/disabled) or deleted' },
     { key: 'admin.rights', group: 'activity', label: 'Rights changed', description: 'Default rights of a user level were changed' },
     { key: 'admin.password', group: 'activity', label: 'Passwords changed', description: 'A user changed their own password, or an administrator reset one' },
@@ -68,6 +103,15 @@ export const ALERT_CATALOG: AlertDef[] = [
     {
         key: 'backup.missing', group: 'business', label: 'No recent backup', description: 'No successful backup for a long time',
         param: { label: 'After', unit: 'hours', default: 26, min: 2, max: 240 },
+    },
+    { key: 'backup.suspect', group: 'business', label: 'Backup looks wrong', description: 'A backup finished but is empty or much smaller than the previous one' },
+    {
+        key: 'dayend.overdue', group: 'business', label: 'Day-end not run', description: 'The working date is behind today: day-end has not been run',
+        param: { label: 'Behind by', unit: 'days', default: 2, min: 1, max: 30 },
+    },
+    {
+        key: 'ledger.mismatch', group: 'business', label: 'Ledger check failed', description: 'Vouchers of the last 2 days where debit does not equal credit, or a negative savings balance (checked once a day)',
+        param: { label: 'Check at', unit: 'o\'clock (0-23)', default: 7, min: 0, max: 23 },
     },
     { key: 'licence.expiry', group: 'business', label: 'Licence expiring', description: 'At 30, 7 and 1 days before expiry, and on expiry' },
 

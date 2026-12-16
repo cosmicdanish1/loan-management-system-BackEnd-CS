@@ -43,18 +43,25 @@ describe('BalanceService (live tables)', () => {
     await expect(new BalanceService(ds).getAccountBalance('loan', 1494)).rejects.toThrow('used by 2 members');
   });
 
-  it('statement: opening balance plus credits minus debits gives a running balance', async () => {
-    const ds = dsFor([
+  it('statement (all accounts, ES-921): each head gets its own opening, running balance and totals; the account-level figures are 0', async () => {
+    const sqls: string[] = [];
+    const ds: any = dsFor([
       [/FROM member_master m/, [MEMBER]],
-      [/SUM\(CASE WHEN trans_type IN \('CR', 'R'\)/, [{ balance: '1000' }]],
+      [/SUM\(CASE WHEN trans_type IN \('CR', 'R'\)/, [{ code: 'L1004', balance: '1000' }]],
       [/ORDER BY trans_date ASC/, [
-        { trans_no: '1', trans_date: new Date('2025-02-01'), trans_type: 'CR', trans_amt: '500', receipt_vchr_no: 'R1', narration: 'a' },
-        { trans_no: '2', trans_date: new Date('2025-03-01'), trans_type: 'DR', trans_amt: '200', receipt_vchr_no: 'P1', narration: 'b' },
+        { trans_no: '1', code: 'L1004', trans_date: new Date('2025-02-01'), trans_type: 'CR', trans_amt: '500', receipt_vchr_no: 'R1', narration: 'a' },
+        { trans_no: '2', code: 'L1004', trans_date: new Date('2025-03-01'), trans_type: 'DR', trans_amt: '200', receipt_vchr_no: 'P1', narration: 'b' },
       ]],
     ]);
-    const r = await new BalanceService(ds).generateAccountStatement({ memberId: 610026924, fromDate: '2025-01-01', toDate: '2025-12-31' });
-    expect(r.account).toMatchObject({ openingBalance: 1000, closingBalance: 1300 });
+    const original = ds.query;
+    ds.query = jest.fn(async (sql: string, params?: any[]) => { sqls.push(String(sql)); return original(sql, params); });
+    const r: any = await new BalanceService(ds).generateAccountStatement({ memberId: 610026924, fromDate: '2025-01-01', toDate: '2025-12-31' });
+    expect(r.account).toMatchObject({ openingBalance: 0, closingBalance: 0 }); // no single balance across different heads
+    expect(r.heads).toHaveLength(1);
+    expect(r.heads[0]).toMatchObject({ headCode: 'L1004', openingBalance: 1000, closingBalance: 1300, totalDebits: 200, totalCredits: 500 });
     expect(r.summary).toEqual({ totalDebits: 200, totalCredits: 500, transactionCount: 2 });
+    // the per-head openings query binds the From date as a parameter (a missing $ made it compare against the plain number 2)
+    expect(sqls.find((q) => /GROUP BY code/.test(q))).toMatch(/trans_date < \$\d/);
   });
 
   it('statement: From after To is a 400', async () => {

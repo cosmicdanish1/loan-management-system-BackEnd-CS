@@ -1,3 +1,4 @@
+import { RD_COUNTER_REMARKS, RD_WITHDRAWAL_REMARKS, undoRdVoucherEffects } from '../../rd/rd-voucher-effects';
 import { AuditLogService } from '../../../common/logging/audit.service';
 import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
 import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
@@ -18,7 +19,8 @@ import { isDebitNormal } from '../../shared/utils/balance-direction';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
 import { formatDateForDB } from '../../shared/utils/date-utils';
 import { MEMBER_BALANCE_TRANSFER_SOURCE_MODULE } from './member-balance-transfer.service';
-import { interestHeadForLoanType } from '../../loan/loan-interest-heads';
+import { interestHeadForLoanType, principalHeadForLoanType, wrongLoanLineHead } from '../../loan/loan-interest-heads';
+import { assertCaseMembersUsable, activateBorrowerIfInactive } from '../../loan/loan-member-status';
 
 /**
  * Pass Transaction Service - Handles final posting of transactions.
@@ -241,6 +243,10 @@ export class PassTransactionService {
                 const lpResult = await queryRunner.query(lpQuery, [loanCaseNo]);
                 if (lpResult.length === 0) throw new Error(`Loan case ${loanCaseNo} not found in loan_pending`);
                 const loan = lpResult[0];
+
+                // ES-800: re-check the borrower and sureties at payout, then make an inactive borrower active (logged)
+                await assertCaseMembersUsable(queryRunner, String(loanCaseNo));
+                await activateBorrowerIfInactive(queryRunner, loan.mbno, String(loanCaseNo), postedBy);
 
                 let rate = 12, penalrate = 2;
                 try {
@@ -969,7 +975,14 @@ export class PassTransactionService {
                     const withheld = Math.min(remainingDeduction, fullAmt);
                     remainingDeduction -= withheld;
                     const amt = fullAmt - withheld;
-                    const headCode = detail.code || (loan.loantype === 'RLN' ? 'A1002' : 'A1047');
+                    // ES-799: the loan principal is debited to the head of the LOAN TYPE (RLN = A1002, others A1047). A staged
+                    // line naming any other head (an expense head, for example) is refused, never posted there.
+                    const headCode = principalHeadForLoanType(loan.loantype);
+                    const stagedHead = wrongLoanLineHead(detail.code, loan.loantype);
+                    if (stagedHead) {
+                        throw new BadRequestException(
+                            `Voucher ${voucherNo}: the loan line is staged to head ${stagedHead}, but a ${loan.loantype} loan must be posted to ${headCode}. Reject (delete) the voucher and create it again.`);
+                    }
 
                     if (fullAmt <= 0) continue;
 
@@ -1427,6 +1440,44 @@ export class PassTransactionService {
     }
 
     /**
+     * ES-820: refuses the reversal of a loan disbursement when the loan has moved on since it was passed.
+     * Checks, for the loan case of the voucher: repayments in loan_repayment_ledger, a repayment or early-closure voucher
+     * that is pending or already posted (loan_repayment_holds / loan_early_closure_holds), and a later loan that absorbed
+     * this one (loan_master.consolidated_into_loancaseno). The old loans THIS disbursement absorbed are not a blocker:
+     * undoing that is the ES-819 part of the reversal.
+     */
+    private async assertLoanUntouchedForReverse(queryRunner: QueryRunner, voucherNo: string, loanCaseNo: string): Promise<void> {
+        const state = await queryRunner.query(
+            `SELECT m.mbno, m.loantype, m.consolidated_into_loancaseno::text AS absorbed_into,
+                    (SELECT COUNT(*) FROM loan_repayment_ledger r
+                      WHERE r.loancaseno::text = $1 AND r.mbno = m.mbno AND r.loantype = m.loantype)::int AS repayments
+               FROM loan_master m WHERE m.loancaseno::text = $1`,
+            [loanCaseNo],
+        );
+        const loan = state?.[0];
+        if (!loan) return; // never activated in loan_master: nothing can depend on it
+        const refuse = (why: string) => {
+            throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed: loan ${loanCaseNo} ${why}`);
+        };
+        if (loan.absorbed_into) {
+            refuse(`has been consolidated into loan ${loan.absorbed_into}. Reverse that loan's disbursement first.`);
+        }
+        if ((parseInt(loan.repayments, 10) || 0) > 0) {
+            refuse(`already has ${loan.repayments} repayment(s) posted. A loan with repayments cannot be reversed; use early closure or correct it with support.`);
+        }
+        for (const [table, label] of [['loan_repayment_holds', 'repayment'], ['loan_early_closure_holds', 'early-closure']] as const) {
+            const exists = await queryRunner.query(`SELECT to_regclass('public.${table}') IS NOT NULL AS ok`);
+            if (!exists?.[0]?.ok) continue;
+            const hold = await queryRunner.query(
+                `SELECT voucher_no, status FROM ${table}
+                  WHERE loancaseno::text = $1 AND mbno::text = $2 AND status <> 'CANCELLED' LIMIT 1`,
+                [loanCaseNo, String(loan.mbno)],
+            );
+            if (hold?.length) refuse(`has a ${label} voucher (${hold[0].voucher_no}, ${hold[0].status}). Cancel it or pass and handle it first.`);
+        }
+    }
+
+    /**
      * Reverse Transaction - Rollback Posting
      */
     async reverseTransaction(voucherNo: string, reversedBy: string = 'admin', reason?: string) {
@@ -1463,6 +1514,12 @@ export class PassTransactionService {
             // ES-749: keep a copy of everything this reversal is about to remove (all paths below, re-agreement included)
             await this.archiveBeforeReverse(queryRunner, voucherNo, header, reversedBy, reason);
 
+            // ES-844: an RD/CD counter payment or withdrawal also changed the RD instalment ledger / balance events;
+            // put those back too (or refuse, with the reason, when that is not possible), in this same transaction.
+            if (header.remarks === RD_COUNTER_REMARKS || header.remarks === RD_WITHDRAWAL_REMARKS) {
+                await undoRdVoucherEffects(queryRunner, voucherNo, header.remarks, Number(header.totalAmount) || 0);
+            }
+
             // Re-agreement vouchers are undone by the re-agreement service (new case out, old case back).
             if (header.sourceModule === 'LOAN_REAGREEMENT' || /REAGREEMENT:\d+/.test(header.remarks || '')) {
                 const undone = await this.reagreementService!.reverseInTransaction(queryRunner, voucherNo, reversedBy);
@@ -1482,6 +1539,13 @@ export class PassTransactionService {
             const remarksMatch = (header.remarks || '').match(/LOAN_CASE:([^|]+)/);
             const loanCaseNo = remarksMatch ? remarksMatch[1] : null;
 
+            // ES-820: a disbursement can only be reversed while the loan is untouched. Reversing deletes the loan, so a loan
+            // that already has repayments, a repayment / early-closure voucher, or that a later loan has absorbed would be
+            // left with rows pointing at a loan that no longer exists. Refused here, before anything is removed.
+            if (loanCaseNo) {
+                await this.assertLoanUntouchedForReverse(queryRunner, voucherNo, loanCaseNo);
+            }
+
             // ES-577: the RD/CD money a loan disbursement credited to the member (the RD shortfall and any cleared negative
             // RD, both ledger L1004 / CD credits) went into the member's RD/CD balance, so reversing the disbursement
             // takes it out again. Read BEFORE the ledger rows are deleted below.
@@ -1499,6 +1563,25 @@ export class PassTransactionService {
                     if (!(amount > 0)) continue;
                     await queryRunner.query(
                         `UPDATE member_balances SET compulsory_deposit = COALESCE(compulsory_deposit, 0) - $1 WHERE mbno::numeric = $2::numeric`,
+                        [amount, mbnoKey],
+                    );
+                }
+
+                // ES-819: the share shortfall withheld at Pass was credited to member_balances.shares (Share GL head, acc_type SHR).
+                // Reverse used to leave it there, so the member kept shares the reversed loan had paid in.
+                const shareCredits = await queryRunner.query(
+                    `SELECT mbno, trans_amt FROM ledger
+                      WHERE receipt_vchr_no = $1 AND acc_type = 'SHR' AND UPPER(TRIM(trans_type)) IN ('CR', 'R')`,
+                    [voucherNo],
+                );
+                const sharesByMember = new Map<string, number>();
+                for (const row of shareCredits || []) {
+                    sharesByMember.set(String(row.mbno), round2((sharesByMember.get(String(row.mbno)) || 0) + (parseFloat(row.trans_amt) || 0)));
+                }
+                for (const [mbnoKey, amount] of sharesByMember) {
+                    if (!(amount > 0)) continue;
+                    await queryRunner.query(
+                        `UPDATE member_balances SET shares = COALESCE(shares, 0) - $1 WHERE mbno::numeric = $2::numeric`,
                         [amount, mbnoKey],
                     );
                 }
@@ -1523,6 +1606,54 @@ export class PassTransactionService {
                     `SELECT mbno, loantype, loan_amt FROM loan_master WHERE loancaseno::text = $1`,
                     [loanCaseNo]
                 );
+                // ES-819: when this disbursement consolidated older cases of the member (Pass zeroed each one's balance, linked it
+                // to this case and wrote a "Consolidated into" ledger row), every one of them is brought back here. Done before the
+                // new case is deleted. consolidatedPrincipal is the old balances Pass folded in: they were already part of the
+                // member's loan balance, so they were NOT added to member_balances again, and must not be taken out of it now.
+                let consolidatedPrincipal = 0;
+                if (loanRows[0]) {
+                    const oldCases = await queryRunner.query(
+                        `SELECT loancaseno::text AS loancaseno, payment_date FROM loan_master
+                          WHERE consolidated_into_loancaseno::text = $1 AND mbno = $2 AND loantype = $3 FOR UPDATE`,
+                        [loanCaseNo, loanRows[0].mbno, loanRows[0].loantype],
+                    );
+                    for (const old of oldCases) {
+                        const removed = await queryRunner.query(
+                            `DELETE FROM loan_repayment_ledger
+                              WHERE loancaseno::text = $1 AND mbno = $2 AND loantype = $3
+                                AND narration LIKE $4 RETURNING principal_amount, payment_date`,
+                            [old.loancaseno, loanRows[0].mbno, loanRows[0].loantype, `Consolidated into loan case ${loanCaseNo} (%`],
+                        );
+                        const removedRows = Array.isArray(removed?.[0]) ? removed[0] : removed;
+                        if (!removedRows || removedRows.length === 0) {
+                            throw new BadRequestException(
+                                `Voucher ${voucherNo} cannot be reversed: old loan ${old.loancaseno} was consolidated into this case but its "Consolidated into" ledger row is missing, so its balance can not be restored. Please contact support.`);
+                        }
+                        const folded = round2(removedRows.reduce((s: number, r: any) => s + (parseFloat(r.principal_amount) || 0), 0));
+                        // Pass folded in the balance MINUS any payroll-lag principal already collected on the case (that lag
+                        // money stays in the ledger as its own rows), so the lag is put back to get the balance before Pass.
+                        const lagRows = await queryRunner.query(
+                            `SELECT COALESCE(SUM(principal_amount), 0) AS lag FROM loan_repayment_ledger
+                              WHERE loancaseno::text = $1 AND mbno = $2 AND loantype = $3 AND is_payroll_lag_credit = true
+                                AND payment_date <= $4::date
+                                AND payment_date >= COALESCE(
+                                      (SELECT MAX(effective_date) FROM loan_schedule_versions
+                                        WHERE loancaseno::text = $1 AND mbno = $2 AND loantype = $3 AND effective_date <= $4::date),
+                                      $5::date)`,
+                            [old.loancaseno, loanRows[0].mbno, loanRows[0].loantype, removedRows[0].payment_date, old.payment_date],
+                        );
+                        const lag = round2(parseFloat(lagRows[0]?.lag) || 0);
+                        await queryRunner.query(
+                            `UPDATE loan_master SET balance = $1, consolidated_into_loancaseno = NULL
+                              WHERE loancaseno::text = $2 AND mbno = $3 AND loantype = $4`,
+                            [round2(folded + lag), old.loancaseno, loanRows[0].mbno, loanRows[0].loantype],
+                        );
+                        // loan_amt = old balances + sanctioned - lag, and Pass added sanctioned - lag to the member balance,
+                        // so what Pass did NOT add is exactly the old balances as they were (folded principal + lag).
+                        consolidatedPrincipal = round2(consolidatedPrincipal + folded + lag);
+                        console.log(`[PassTransaction] ES-819: old case ${old.loancaseno} restored to balance ₹${round2(folded + lag)} (consolidation into ${loanCaseNo} undone)`);
+                    }
+                }
                 if (loanRows[0]) {
                     // ES-688: the RD addition the disbursement made to the member's RD timeline is taken back too
                     await this.rdBalanceEventsService.removeLoanAddition(String(loanRows[0].mbno), String(loanCaseNo), queryRunner);
@@ -1542,6 +1673,12 @@ export class PassTransactionService {
                 await (this.rdLienService ?? new RdLienService(
                     this.dataSource, this.rdBalanceEventsService, new RdRulesService(this.dataSource),
                 )).release(String(loanCaseNo), reversedBy, 'DISBURSEMENT REVERSED', queryRunner);
+                // ES-819: Loan Against RD — the locks Pass released on the absorbed old cases are made active again.
+                if (loanRows[0]) {
+                    await (this.rdLienService ?? new RdLienService(
+                        this.dataSource, this.rdBalanceEventsService, new RdRulesService(this.dataSource),
+                    )).reinstateConsolidated(String(loanRows[0].mbno), String(loanCaseNo), queryRunner);
+                }
 
                 if (loanRows.length > 0) {
                     const loan = loanRows[0];
@@ -1552,7 +1689,9 @@ export class PassTransactionService {
                     // that must be seen and fixed, not hidden by clamping it to 0.
                     const balRow = await queryRunner.query(
                         `SELECT COALESCE(${balanceCol}, 0) AS bal FROM member_balances WHERE mbno = $1 FOR UPDATE`, [loan.mbno]);
-                    const loanAmt = parseFloat(loan.loan_amt) || 0;
+                    // ES-819: loan_amt of a consolidating loan is the COMBINED principal; Pass added only the new money
+                    // (combined minus what it folded in from the old cases) to the member's balance.
+                    const loanAmt = round2((parseFloat(loan.loan_amt) || 0) - consolidatedPrincipal);
                     const curBal = balRow.length ? parseFloat(balRow[0].bal) || 0 : 0;
                     if (curBal - loanAmt < -0.005) {
                         throw new BadRequestException(

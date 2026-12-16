@@ -22,6 +22,15 @@ export class InitiateDayEndDto {
   processDate: string;
 
   @ApiProperty({
+    description: 'ES-990: the next working date chosen on the Day End screen (after a holiday it can be more than one day ahead). Optional: when left out, the next day is used.',
+    example: '2024-01-16',
+    required: false,
+  })
+  @IsDateString()
+  @IsOptional()
+  nextWorkingDate?: string;
+
+  @ApiProperty({
     description: 'Ignored (ES-753): a day that Day-End has already closed is never processed again',
     example: false,
     default: false,

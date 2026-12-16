@@ -2259,6 +2259,8 @@ export class UtilitiesService {
       'RULE_TIERED_LOAN_PENALTY_ENABLED', 'RULE_TIERED_LOAN_PENALTY_ACTIVATION_DATE',
       // ES-591: how strictly the Import Demand List treats a file with problems (STRICT | STANDARD).
       'RULE_DEMAND_IMPORT_STRICTNESS',
+      // ES-823: BLOCK (default) = the maker of a voucher cannot pass or reverse it; ALLOW = they can, each case is audit-logged.
+      'RULE_PASS_SELF_APPROVAL',
       // RD system (built from scratch — see rd-business-rules.ts). Defaults
       // here are placeholders pending the society's final policy numbers,
       // not authoritative thresholds.
@@ -2313,6 +2315,7 @@ export class UtilitiesService {
       RULE_TIERED_LOAN_PENALTY_ACTIVATION_DATE: '',
       // when the rule has never been saved the import is STRICT (DemandImportService.getStrictness does the same)
       RULE_DEMAND_IMPORT_STRICTNESS: 'STRICT',
+      RULE_PASS_SELF_APPROVAL: 'BLOCK',
       ...RD_RULE_DEFAULTS,
     };
     for (const row of rows) {
@@ -2538,6 +2541,10 @@ export class UtilitiesService {
         // anything other than STANDARD is stored as STRICT, so a bad value can never loosen the import.
         ...(data.RULE_DEMAND_IMPORT_STRICTNESS !== undefined
           ? [{ key: 'RULE_DEMAND_IMPORT_STRICTNESS', value: String(data.RULE_DEMAND_IMPORT_STRICTNESS).trim().toUpperCase() === 'STANDARD' ? 'STANDARD' : 'STRICT', dataType: 'string' as const }]
+          : []),
+        // ES-823: written only when sent; anything other than ALLOW is stored as BLOCK, so a bad value can never loosen the control.
+        ...(data.RULE_PASS_SELF_APPROVAL !== undefined
+          ? [{ key: 'RULE_PASS_SELF_APPROVAL', value: String(data.RULE_PASS_SELF_APPROVAL).trim().toUpperCase() === 'ALLOW' ? 'ALLOW' : 'BLOCK', dataType: 'string' as const }]
           : []),
         // Fund Management — read by the interest run, profit distribution and the dashboard, but this
         // screen never saved them. Written only when the screen actually sent the value, so an older

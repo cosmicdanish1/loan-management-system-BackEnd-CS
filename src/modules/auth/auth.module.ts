@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { TermsGuard } from '../onboarding/terms.guard';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import {
@@ -66,6 +67,8 @@ import { PassAuthorityGuard } from './guards/pass-authority.guard';
     // (login, refresh, health, licence status/activate, client-log upload)
     // opt out explicitly instead of everything opting in.
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    // ES-924: Terms and Conditions acceptance enforced on the server (only when system_settings terms.enforce = 'true'); needs req.user, so right after JwtAuthGuard
+    { provide: APP_GUARD, useClass: TermsGuard },
     // ES-362: right to pass / reverse / reject vouchers (Transaction Auth flag + Pass Transactions menu right).
     // Placed before the authenticator-code guard so a user without the right is refused before being asked for a code.
     { provide: APP_GUARD, useClass: PassAuthorityGuard },

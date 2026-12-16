@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { isSbEnabled } from '../../shared/utils/sb-feature';
-import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL } from '../../report/services-v2/ledger-types';
+import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL, cashOpeningSql } from '../../report/services-v2/ledger-types';
 
 /**
  * Figures for the dashboard widgets, in one call. Every section runs on its own, so
@@ -39,11 +39,10 @@ export class DashboardSummaryService {
         const days = Math.min(31, Math.max(1, Math.floor(Number(daysRequested)) || 7));
         const rows = await this.dataSource.query(`
             WITH span AS (SELECT (current_date - ($1::int - 1))::date AS first_day),
+            -- ES-795: the SAME opening as the daily Cash Book (head opening balance + ledger before the day, year-end carry-forward
+            -- included), not a bare ledger sum that left out headmaster.op_bal of A1001.
             opening AS (
-                SELECT coalesce(sum(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) -
-                       coalesce(sum(CASE WHEN trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) AS balance
-                FROM ledger, span
-                WHERE code = 'A1001' AND trans_date < span.first_day
+                ${cashOpeningSql('(SELECT first_day FROM span)')}
             ),
             daily AS (
                 SELECT trans_date::date AS day,

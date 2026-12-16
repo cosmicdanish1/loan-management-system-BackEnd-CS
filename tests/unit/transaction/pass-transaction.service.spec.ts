@@ -12,6 +12,14 @@ interface RunnerOptions {
   balances?: Record<string, number>;
   failOn?: string;
   ledgerRows?: any[];
+  // ES-819 / ES-820
+  shareRows?: any[];                       // ledger share credits (acc_type SHR) of the voucher
+  loanState?: any;                         // result of the ES-820 "is the loan untouched" query
+  holdTables?: boolean;                    // the repayment / early-closure hold tables exist
+  holds?: Record<string, any[]>;           // hold rows by table name
+  oldCases?: any[];                        // old loans absorbed by this disbursement
+  consolidationRows?: any[];               // their deleted "Consolidated into" ledger rows
+  lag?: string;                            // payroll-lag principal on the old case
 }
 
 const build = (opts: RunnerOptions = {}) => {
@@ -32,6 +40,15 @@ const build = (opts: RunnerOptions = {}) => {
       if (sql.includes('MAX(trans_no)')) return [{ max_no: '20' }];
       if (sql.includes('FROM loan_pending')) return opts.loan ? [opts.loan] : [];
       if (sql.includes('FROM loan_master WHERE loancaseno::text')) return opts.loanMasterRows ?? [];
+      if (sql.includes('AS repayments')) return opts.loanState ? [opts.loanState] : [];
+      if (sql.includes('to_regclass')) return opts.holdTables ? [{ ok: true }] : [{ ok: false }];
+      if (/FROM (loan_repayment_holds|loan_early_closure_holds)/.test(sql)) {
+        return opts.holds?.[/FROM (\w+)/.exec(sql)![1]] ?? [];
+      }
+      if (sql.includes('consolidated_into_loancaseno::text = $1 AND mbno')) return opts.oldCases ?? [];
+      if (sql.includes('DELETE FROM loan_repayment_ledger')) return [opts.consolidationRows ?? [], (opts.consolidationRows ?? []).length];
+      if (sql.includes('is_payroll_lag_credit')) return [{ lag: opts.lag ?? '0' }];
+      if (sql.includes("acc_type = 'SHR'")) return opts.shareRows ?? [];
       if (sql.includes('FROM transactions WHERE receipt_vchr_no = $1')) return opts.stagedRows ?? [];
       if (sql.includes('FROM member_balances WHERE mbno')) {
         const key = String(params?.[0]);
@@ -53,7 +70,7 @@ const build = (opts: RunnerOptions = {}) => {
     passInTransaction: jest.fn().mockResolvedValue({ newLoanCaseNo: 'NEW1' }),
     reverseInTransaction: jest.fn().mockResolvedValue({ reversed: true }),
   };
-  const lien: any = { place: jest.fn(), release: jest.fn() };
+  const lien: any = { place: jest.fn(), release: jest.fn(), reinstateConsolidated: jest.fn().mockResolvedValue(undefined) };
 
   const service = new PassTransactionService(
     dataSource, config, eligibility, rdEvents, repayment, reagreement, lien,
@@ -318,5 +335,185 @@ describe('PassTransactionService reversal', () => {
     expect(reagreement.reverseInTransaction).toHaveBeenCalled();
     expect(result).toMatchObject({ success: true, reagreement: { reversed: true } });
     expect(calls.some(({ sql }) => sql.includes('DELETE FROM ledger'))).toBe(false);
+  });
+});
+
+describe('PassTransactionService reversal of a loan disbursement - ES-820 (only an untouched loan can be reversed)', () => {
+  const disbursement = (over: Partial<RunnerOptions> = {}) => build({
+    header: { ...journalHeader(), voucherType: 'PAYMENT', status: 'POSTED', remarks: 'LOAN_CASE:LC1' },
+    loanMasterRows: [{ mbno: 1001, loantype: 'RLN', loan_amt: '5000' }],
+    balances: { '1001': 5000 },
+    holdTables: true,
+    loanState: { mbno: 1001, loantype: 'RLN', absorbed_into: null, repayments: 0 },
+    ...over,
+  });
+  const nothingRemoved = (calls: Call[]) => {
+    expect(calls.some(({ sql }) => sql.includes('DELETE FROM loan_master'))).toBe(false);
+    expect(calls.some(({ sql }) => sql.includes('DELETE FROM ledger'))).toBe(false);
+    expect(calls.some(({ sql }) => sql.includes('UPDATE member_balances'))).toBe(false);
+  };
+
+  it('refuses when the loan already has repayments, and changes nothing', async () => {
+    const { service, calls, qr } = disbursement({ loanState: { mbno: 1001, loantype: 'RLN', absorbed_into: null, repayments: 2 } });
+    await expect(service.reverseTransaction('P1')).rejects.toThrow(/already has 2 repayment/);
+    nothingRemoved(calls);
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses when a later loan has absorbed this one', async () => {
+    const { service, calls } = disbursement({ loanState: { mbno: 1001, loantype: 'RLN', absorbed_into: '889999', repayments: 0 } });
+    await expect(service.reverseTransaction('P1')).rejects.toThrow(/consolidated into loan 889999/);
+    nothingRemoved(calls);
+  });
+
+  it('refuses when a repayment voucher is pending or posted for the loan', async () => {
+    const { service, calls } = disbursement({ holds: { loan_repayment_holds: [{ voucher_no: 'VCH9', status: 'PENDING' }] } });
+    await expect(service.reverseTransaction('P1')).rejects.toThrow(/repayment voucher \(VCH9, PENDING\)/);
+    nothingRemoved(calls);
+  });
+
+  it('refuses when an early-closure voucher exists for the loan', async () => {
+    const { service, calls } = disbursement({ holds: { loan_early_closure_holds: [{ voucher_no: 'VCH8', status: 'POSTED' }] } });
+    await expect(service.reverseTransaction('P1')).rejects.toThrow(/early-closure voucher \(VCH8, POSTED\)/);
+    nothingRemoved(calls);
+  });
+
+  it('looks only at hold rows that are not cancelled, scoped to this loan and member', async () => {
+    const { service, calls } = disbursement();
+    await service.reverseTransaction('P1');
+    const holdQuery = calls.find(({ sql }) => /FROM loan_repayment_holds/.test(sql));
+    expect(holdQuery?.sql).toContain("status <> 'CANCELLED'");
+    expect(holdQuery?.params).toEqual(['LC1', '1001']);
+  });
+
+  it('skips the hold checks when those tables do not exist yet', async () => {
+    const { service, calls } = disbursement({ holdTables: false });
+    await service.reverseTransaction('P1');
+    expect(calls.some(({ sql }) => /FROM loan_repayment_holds/.test(sql))).toBe(false);
+    expect(calls.some(({ sql }) => sql.includes('DELETE FROM loan_master'))).toBe(true);
+  });
+
+  it('still reverses an untouched loan', async () => {
+    const { service, calls, qr } = disbursement();
+    await expect(service.reverseTransaction('P1')).resolves.toBeDefined();
+    expect(calls.some(({ sql }) => sql.includes('DELETE FROM loan_master'))).toBe(true);
+    expect(qr.commitTransaction).toHaveBeenCalled();
+  });
+
+  it('does not run the loan checks for a voucher that is not a loan disbursement', async () => {
+    const { service, calls } = build({ header: { ...journalHeader(), status: 'POSTED' }, stagedRows: [] });
+    await service.reverseTransaction('J1');
+    expect(calls.some(({ sql }) => sql.includes('AS repayments'))).toBe(false);
+  });
+});
+
+describe('PassTransactionService reversal of a consolidating loan disbursement - ES-819', () => {
+  const consolidating = (over: Partial<RunnerOptions> = {}) => build({
+    header: { ...journalHeader(), voucherType: 'PAYMENT', status: 'POSTED', remarks: 'LOAN_CASE:LC1' },
+    loanMasterRows: [{ mbno: 900000003, loantype: 'ALN', loan_amt: '300000' }], // combined principal
+    balances: { '900000003': 300000 },
+    holdTables: true,
+    loanState: { mbno: 900000003, loantype: 'ALN', absorbed_into: null, repayments: 0 },
+    oldCases: [{ loancaseno: '889341', payment_date: '2026-12-01' }],
+    consolidationRows: [{ principal_amount: '20000', payment_date: '2026-12-09' }],
+    ...over,
+  });
+  const find = (calls: Call[], text: string) => calls.find(({ sql }) => sql.includes(text));
+
+  it('brings the absorbed loan back: balance restored, link cleared, "Consolidated into" row deleted', async () => {
+    const { service, calls } = consolidating();
+    await service.reverseTransaction('VCH611');
+
+    const del = find(calls, 'DELETE FROM loan_repayment_ledger');
+    expect(del?.params).toEqual(['889341', 900000003, 'ALN', 'Consolidated into loan case LC1 (%']);
+    const restore = find(calls, 'UPDATE loan_master SET balance = $1, consolidated_into_loancaseno = NULL');
+    expect(restore?.params).toEqual([20000, '889341', 900000003, 'ALN']);
+    // the old case is restored BEFORE the new case row is deleted
+    expect(calls.indexOf(restore!)).toBeLessThan(calls.findIndex(({ sql }) => sql.includes('DELETE FROM loan_master')));
+  });
+
+  it('takes back only what Pass added to the member loan balance (new money), not the combined principal', async () => {
+    const { service, calls } = consolidating();
+    await service.reverseTransaction('VCH611');
+    // 300,000 combined - 20,000 folded in from the old case = 280,000 added at Pass; the 20,000 stays
+    expect(find(calls, 'UPDATE member_balances SET emergency_loan_balance = COALESCE(emergency_loan_balance, 0) - $1')?.params)
+      .toEqual([280000, 900000003]);
+  });
+
+  it('puts payroll-lag principal back into the restored balance and keeps the balance maths right', async () => {
+    // old balance 20,500, 500 already collected as payroll lag: Pass folded in 20,000, combined = 20,500 + 280,000 - 500
+    const { service, calls } = consolidating({ lag: '500', balances: { '900000003': 299500 } });
+    await service.reverseTransaction('VCH611');
+    expect(find(calls, 'UPDATE loan_master SET balance = $1, consolidated_into_loancaseno = NULL')?.params?.[0]).toBe(20500);
+    // Pass added sanctioned - lag = 279,500
+    expect(find(calls, 'UPDATE member_balances SET emergency_loan_balance = COALESCE(emergency_loan_balance, 0) - $1')?.params)
+      .toEqual([279500, 900000003]);
+  });
+
+  it('restores every absorbed loan when more than one was folded in', async () => {
+    const { service, calls } = consolidating({
+      oldCases: [{ loancaseno: '889341', payment_date: '2026-12-01' }, { loancaseno: '889342', payment_date: '2026-12-02' }],
+      consolidationRows: [{ principal_amount: '20000', payment_date: '2026-12-09' }],
+      loanMasterRows: [{ mbno: 900000003, loantype: 'ALN', loan_amt: '320000' }],
+      balances: { '900000003': 320000 },
+    });
+    await service.reverseTransaction('VCH611');
+    expect(calls.filter(({ sql }) => sql.includes('consolidated_into_loancaseno = NULL'))).toHaveLength(2);
+    // 2 x 20,000 folded in: 320,000 - 40,000 = 280,000 added at Pass
+    expect(find(calls, 'UPDATE member_balances SET emergency_loan_balance = COALESCE(emergency_loan_balance, 0) - $1')?.params)
+      .toEqual([280000, 900000003]);
+  });
+
+  it('takes the share shortfall credit back out of member_balances.shares', async () => {
+    const { service, calls } = consolidating({ shareRows: [{ mbno: 900000003, trans_amt: '14000' }] });
+    await service.reverseTransaction('VCH611');
+    expect(find(calls, 'UPDATE member_balances SET shares = COALESCE(shares, 0) - $1')?.params).toEqual([14000, '900000003']);
+    // read and applied before the ledger rows are deleted
+    expect(calls.findIndex(({ sql }) => sql.includes('SET shares'))).toBeLessThan(calls.findIndex(({ sql }) => sql.includes('DELETE FROM ledger')));
+  });
+
+  it('leaves shares alone when no share shortfall was withheld', async () => {
+    const { service, calls } = consolidating();
+    await service.reverseTransaction('VCH611');
+    expect(calls.some(({ sql }) => sql.includes('SET shares'))).toBe(false);
+  });
+
+  it('re-activates the Loan Against RD locks Pass released on the old cases', async () => {
+    const { service, lien, qr } = consolidating();
+    await service.reverseTransaction('VCH611');
+    expect(lien.release).toHaveBeenCalledWith('LC1', 'admin', 'DISBURSEMENT REVERSED', qr);
+    expect(lien.reinstateConsolidated).toHaveBeenCalledWith('900000003', 'LC1', qr);
+    expect(lien.release.mock.invocationCallOrder[0]).toBeLessThan(lien.reinstateConsolidated.mock.invocationCallOrder[0]);
+  });
+
+  it('refuses, and changes nothing, when an absorbed loan has lost its "Consolidated into" ledger row', async () => {
+    const { service, calls, qr } = consolidating({ consolidationRows: [] });
+    await expect(service.reverseTransaction('VCH611')).rejects.toThrow(/"Consolidated into" ledger row is missing/);
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+    expect(calls.some(({ sql }) => sql.includes('consolidated_into_loancaseno = NULL'))).toBe(false);
+  });
+
+  it('a disbursement that consolidated nothing behaves as before: no old-case restore, full loan_amt taken back', async () => {
+    const { service, calls } = consolidating({ oldCases: [], loanMasterRows: [{ mbno: 900000003, loantype: 'ALN', loan_amt: '280000' }], balances: { '900000003': 280000 } });
+    await service.reverseTransaction('VCH611');
+    expect(calls.some(({ sql }) => sql.includes('consolidated_into_loancaseno = NULL'))).toBe(false);
+    expect(find(calls, 'UPDATE member_balances SET emergency_loan_balance = COALESCE(emergency_loan_balance, 0) - $1')?.params)
+      .toEqual([280000, 900000003]);
+  });
+});
+
+describe('RdLienService.reinstateConsolidated - ES-819', () => {
+  it('re-activates only the member locks released with the reason "CONSOLIDATED INTO <new case>"', async () => {
+    const { RdLienService } = await import('../../../src/modules/rd/services/rd-lien.service');
+    const svc = new RdLienService({} as any, {} as any, {} as any);
+    const query = jest.fn().mockResolvedValue([]);
+    await svc.reinstateConsolidated('900000003', 'LC1', { query } as any);
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql, params] = query.mock.calls[0];
+    expect(sql).toContain("SET status = 'ACTIVE', released_at = NULL, released_by = NULL, release_reason = NULL");
+    expect(sql).toContain("status = 'RELEASED' AND release_reason = $2");
+    expect(params).toEqual(['900000003', 'CONSOLIDATED INTO LC1']);
   });
 });

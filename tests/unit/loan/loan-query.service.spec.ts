@@ -39,7 +39,7 @@ describe('loan/LoanQueryService case lookups', () => {
     expect(t.ds.query.mock.calls[0][0]).toMatch(/mbno\s*=\s*\$2|lm\.mbno\s*=\s*\$2/); expect(r).toBeDefined();
   });
   it('the case number is a bound parameter', async () => {
-    const t = mk(); await t.svc.getMemberLoanFromMaster("55' OR 1=1"); expect(t.ds.query.mock.calls[0][1]).toEqual(["55' OR 1=1", null]); // case number, then the optional member (ES-391)
+    const t = mk(); await t.svc.getMemberLoanFromMaster("55' OR 1=1"); expect(t.ds.query.mock.calls[0][1]).toEqual(["55' OR 1=1", null, null]); // case number, the optional member (ES-391), the optional loan type (ES-945)
   });
   it('null when the case does not exist', async () => { expect(await mk().svc.getMemberLoanFromMaster('1')).toBeNull(); });
 });

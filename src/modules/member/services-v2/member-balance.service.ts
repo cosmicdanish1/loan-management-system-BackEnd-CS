@@ -43,9 +43,9 @@ export class MemberBalanceService {
             const loanResult = await this.dataSource.query(
                 `SELECT
                     COALESCE(loantype, 'UNKNOWN') as loantype,
-                    SUM(CASE WHEN balance IS NOT NULL AND balance != '' THEN balance::numeric ELSE 0 END) as total_balance
+                    SUM(COALESCE(balance, 0)) as total_balance
                  FROM loan_master
-                 WHERE mbno = $1 AND balance IS NOT NULL AND balance != ''
+                 WHERE mbno = $1 AND balance IS NOT NULL
                  GROUP BY loantype`,
                 [memberNo],
             );
@@ -57,7 +57,7 @@ export class MemberBalanceService {
                 }
             }
         } catch (error) {
-            console.log('[MemberBalance] loan_master table query failed, using member_balances data only');
+            console.error('[MemberBalance] loan_master query failed; loan_master loans are NOT included:', (error as Error)?.message);
         }
         return byType;
     }

@@ -54,7 +54,7 @@ describe('loan lookups by case number (ES-391)', () => {
     expect(await mk(two).svc.getMemberLoanFromMaster('55')).toBeNull();
     expect(await mk(two).svc.getMemberLoanFromPending('55')).toBeNull();
     const t = mk([two[1]]); expect(await t.svc.getMemberLoanFromMaster('55', '5')).toMatchObject({ memberNo: '5' });
-    expect(t.ds.query.mock.calls[0][1]).toEqual(['55', '5']);
+    expect(t.ds.query.mock.calls[0][1]).toEqual(['55', '5', null]); // ES-945: loan type slot
   });
   it('a case that belongs to one member is returned even without a member', async () => {
     expect(await mk([two[0]]).svc.getMemberLoanFromMaster('55')).toMatchObject({ memberNo: '9' });

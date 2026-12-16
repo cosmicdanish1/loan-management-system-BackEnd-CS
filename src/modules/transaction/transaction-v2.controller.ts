@@ -12,6 +12,7 @@ import {
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { VoucherService, PassTransactionService } from './services-v2';
 import { RequireAuthCode } from '../auth/twofa/require-auth-code';
+import { RequireSeparateApprover } from '../auth/guards/pass-authority.guard';
 import { RequirePassAuthority } from '../auth/guards/pass-authority.guard';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 
@@ -104,6 +105,7 @@ export class TransactionV2Controller {
     @RequireMenuAction('PASS_TRANSACTIONS')
     @Post('pass/:voucherNo')
     @RequirePassAuthority() // ES-362
+    @RequireSeparateApprover() // ES-823: the maker cannot pass their own voucher
     @RequireAuthCode('pass_transactions', async (req, tf) => (await tf.isReagreementVoucher(req.params.voucherNo)) ? 'reagreement_pass' : null)
     @ApiOperation({ summary: 'Pass transaction - final posting to ledger and cashbook' })
     @ApiResponse({ status: 200, description: 'Transaction passed successfully' })
@@ -118,6 +120,7 @@ export class TransactionV2Controller {
     @RequireMenuAction('PASS_TRANSACTIONS')
     @Post('reverse/:voucherNo')
     @RequirePassAuthority() // ES-362
+    @RequireSeparateApprover() // ES-823: the maker cannot reverse their own voucher
     @RequireAuthCode('reverse_transactions')
     @ApiOperation({ summary: 'Reverse a posted transaction' })
     @ApiResponse({ status: 200, description: 'Transaction reversed successfully' })

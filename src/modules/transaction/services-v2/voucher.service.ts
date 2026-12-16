@@ -7,6 +7,7 @@ import { NotificationChannel } from '../../notification/entities/notification-lo
 import { parseBusinessDate } from '../../shared/utils/date-utils';
 import { assertPostingDateOpen, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
 import { LoanReagreementService } from '../../loan/services-v2/reagreement/loan-reagreement.service';
+import { principalHeadForLoanType, wrongLoanLineHead, REGULAR_LOAN_HEAD, EMERGENCY_LOAN_HEAD } from '../../loan/loan-interest-heads';
 
 /** Voucher types this service stages; anything else is refused (ES-313) */
 const VOUCHER_TYPES = ['RECEIPT', 'PAYMENT'];
@@ -292,6 +293,41 @@ export class VoucherService {
                 }
                 totalAmount = round2(actual);
             }
+            // ES-799: the head a loan is debited to comes from the loan type, never from the client. A Payment (loan) line may
+            // only carry that head (or none, it is filled in); a Receipt line (fee / share / RD deduction) must be a real
+            // head and can never be a loan-account head (it would quietly credit, i.e. reduce, the loan).
+            const loanHead = principalHeadForLoanType(loan.loantype);
+            let stagedBreakdown: any[] = Array.isArray(voucherData.breakdown) ? voucherData.breakdown : [];
+            if (Array.isArray(voucherData.breakdown) && voucherData.breakdown.length > 0) {
+                const isReceiptLine = (e: any) => /^r/i.test(String(e?.rp ?? e?.type ?? '').trim());
+                const receiptHeads = new Set<string>();
+                stagedBreakdown = voucherData.breakdown.map((e: any) => {
+                    const code = String(e?.code ?? '').trim().toUpperCase();
+                    if (isReceiptLine(e)) {
+                        if (!code) throw new BadRequestException('Every Receipt (deduction) line needs its head code.');
+                        if (code === REGULAR_LOAN_HEAD || code === EMERGENCY_LOAN_HEAD) {
+                            throw new BadRequestException(`A Receipt line cannot use the loan account head ${code}.`);
+                        }
+                        receiptHeads.add(code);
+                        return e;
+                    }
+                    const wrongHead = wrongLoanLineHead(code, loan.loantype);
+                    if (wrongHead) {
+                        throw new BadRequestException(
+                            `The loan line of case ${voucherData.loanCaseNo} (${loan.loantype}) must be posted to the loan account head ${loanHead}, not ${wrongHead}.`);
+                    }
+                    return { ...e, code: loanHead };
+                });
+                if (receiptHeads.size > 0) {
+                    const known = await queryRunner.query(
+                        `SELECT UPPER(TRIM(code)) AS code FROM headmaster WHERE UPPER(TRIM(code)) = ANY($1::text[])`, [[...receiptHeads]]);
+                    const knownCodes = new Set((known || []).map((r: any) => String(r.code)));
+                    const unknown = [...receiptHeads].filter((c) => !knownCodes.has(c));
+                    if (unknown.length > 0) {
+                        throw new BadRequestException(`Unknown head code${unknown.length > 1 ? 's' : ''} on the voucher: ${unknown.join(', ')}.`);
+                    }
+                }
+            }
             if (Array.isArray(voucherData.breakdown) && voucherData.breakdown.length > 0) {
                 const lines = voucherData.breakdown.map((e: any) => Number(e.amount));
                 if (lines.some((a: number) => !Number.isFinite(a) || a < 0)) {
@@ -331,8 +367,8 @@ export class VoucherService {
             ]);
 
             // 4. Insert breakdown into 'transactions' table with pass_flag = 'N'
-            if (voucherData.breakdown && Array.isArray(voucherData.breakdown)) {
-                for (const entry of voucherData.breakdown) {
+            if (stagedBreakdown.length > 0) {
+                for (const entry of stagedBreakdown) {
                     const transNo = await this.getNextId(queryRunner, 'transactions');
                     const transQuery = `
                         INSERT INTO transactions (

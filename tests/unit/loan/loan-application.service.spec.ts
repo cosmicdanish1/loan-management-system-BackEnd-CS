@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { LoanApplicationService } from '../../../src/modules/loan/services-v2/loan-application.service';
 import { systemDateText } from '../../../src/modules/shared/utils/posting-date';
 
-interface Opt { working?: string | null; policy?: 'WORKING' | 'SYSTEM'; unknownMembers?: string[]; pending?: any[]; outstanding?: number; card?: any; cfg?: Record<string, number>; suretyRows?: any[]; throwOn?: RegExp }
+interface Opt { working?: string | null; policy?: 'WORKING' | 'SYSTEM'; unknownMembers?: string[]; pending?: any[]; outstanding?: number; card?: any; cfg?: Record<string, number>; suretyRows?: any[]; openApps?: any[]; throwOn?: RegExp; memberStatus?: Record<string, any> }
 function mk(o: Opt = {}) {
   const calls: any[] = [];
   const route = (sql: string, p?: any[]) => {
@@ -11,9 +11,10 @@ function mk(o: Opt = {}) {
     if (/to_regclass/.test(sql)) return o.policy ? [{ t: 'window_date_policy' }] : [{ t: null }];
     if (/FROM window_date_policy WHERE window_key/.test(sql)) return o.policy ? [{ mode: o.policy }] : [];
     if (/FROM getworkingdate WHERE dayend_flag = 'N'/.test(sql)) return o.working ? [{ d: o.working }] : [];
-    if (/FROM member_master/.test(sql)) return (o.unknownMembers ?? []).includes(String(p![0])) ? [] : [{ '?column?': 1 }];
+    if (/FROM member_master/.test(sql)) return (o.unknownMembers ?? []).includes(String(p![0])) ? [] : [{ isactive: 'Y', flg_retire: 'N', name: 'M', ...((o.memberStatus ?? {})[String(p![0])] ?? {}) }];
     if (/FROM busrules/.test(sql)) return o.card ? [o.card] : [];
     if (/FROM member_balances/.test(sql)) return [{ total: o.outstanding ?? 0 }];
+    if (/open_case/.test(sql)) return o.openApps ?? [];
     if (/SELECT loancaseno.*FROM loan_pending/.test(sql)) return o.pending ?? [];
     if (/FROM suretymaster/.test(sql)) return o.suretyRows ?? [];
     if (/INSERT INTO loan_pending|UPDATE loan_pending/.test(sql)) return [{ loancaseno: p![p!.length - 1] }];
@@ -23,7 +24,7 @@ function mk(o: Opt = {}) {
   const ds: any = { query: jest.fn(async (s: string, p?: any[]) => route(s, p)), createQueryRunner: jest.fn(() => qr) };
   const seq: any = { generateNextLoanCaseNo: jest.fn().mockResolvedValue('1001') };
   const cfg: any = { getConfigValue: jest.fn(async (k: string) => { const v = (o.cfg ?? {})[k]; if (v === undefined) throw new Error('missing'); return v; }) };
-  const elig: any = { enforceEligibility: jest.fn().mockResolvedValue(undefined) };
+  const elig: any = { enforceEligibility: jest.fn().mockResolvedValue(undefined), getMaxExposureLimit: jest.fn(async () => (Number(o.card?.max_amt) > 0 ? Number(o.card!.max_amt) : Number((o.cfg ?? {}).RULE_LOAN_R_MAX_LIMIT ?? 1000000))) };
   return { svc: new LoanApplicationService(ds, seq, cfg, elig), ds, qr, seq, elig, calls };
 }
 const app = (x: any = {}) => ({ memberNo: '5', loanType: 'Regular', loanAmount: 100000, noOfInstallments: 60, ...x });
@@ -48,6 +49,25 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
   });
   it('ES-804: a given case number that is not an open application is refused', async () => {
     await expect(mk({ card: { max_amt: 1000000, max_inst: 120 } }).svc.saveLoanApplication(app({ loanCaseNo: '55' }))).rejects.toThrow(/is not an open application/);
+  });
+  it('ES-808: a new application is refused when the member already has an open one of the same loan type, nothing is inserted', async () => {
+    const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, openApps: [{ open_case: 1, loancaseno: '889341' }] });
+    await expect(t.svc.saveLoanApplication(app())).rejects.toThrow(/already has an open RLN application \(case 889341\)/);
+    expect(t.qr.query.mock.calls.some((c: any[]) => /INSERT INTO loan_pending/.test(c[0]))).toBe(false);
+    expect(t.qr.rollbackTransaction).toHaveBeenCalled();
+  });
+  it('ES-808: the member is locked before the open-application check, and the check is per member and loan type', async () => {
+    const t = mk({ card: { max_amt: 1000000, max_inst: 120 } }); await t.svc.saveLoanApplication(app({ memberNo: '77', loanType: 'Emergency' }));
+    const sqls = t.qr.query.mock.calls.map((c: any[]) => c[0] as string);
+    const lock = sqls.findIndex((s) => /pg_advisory_xact_lock/.test(s)); const check = sqls.findIndex((s) => /open_case/.test(s));
+    expect(lock).toBeGreaterThanOrEqual(0); expect(check).toBeGreaterThan(lock);
+    expect(t.qr.query.mock.calls[check][1]).toEqual(['77', 'ALN']);
+    expect(t.qr.query.mock.calls[lock][1]).toEqual(['loan_application:77']);
+  });
+  it('ES-808: editing an existing case does not run the open-application check', async () => {
+    const open = { loancaseno: '55', mbno: '5', flg_sanctioned: 'N', flg_paid: 'N' };
+    const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, pending: [open], openApps: [{ open_case: 1, loancaseno: '55' }] });
+    await expect(t.svc.saveLoanApplication(app({ loanCaseNo: '55' }))).resolves.toBeDefined();
   });
   it('a new case is inserted unsanctioned and unpaid with sanctioned amount 0', async () => {
     const t = mk({ card: { max_amt: 1000000, max_inst: 120 } }); await t.svc.saveLoanApplication(app());
@@ -74,7 +94,7 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
     await expect(t.svc.saveLoanApplication(app({ noOfInstallments: 61 }))).rejects.toThrow(/exceeds maximum allowed tenure/);
   });
   it('falls back to system config when the card has no limits', async () => {
-    const t = mk({ card: { max_amt: 0, max_inst: 0 }, cfg: { RULE_LOAN_LT_MAX_AMT: 200000, RULE_LOAN_LT_MAX_TENURE: 36 } });
+    const t = mk({ card: { max_amt: 0, max_inst: 0 }, cfg: { RULE_LOAN_R_MAX_LIMIT: 200000, RULE_LOAN_LT_MAX_TENURE: 36 } });
     await expect(t.svc.saveLoanApplication(app({ loanAmount: 250000, noOfInstallments: 12 }))).rejects.toThrow(/2,00,000|200,000/);
   });
   it('loan against RD is not capped by outstanding + applied (but still by tenure)', async () => {

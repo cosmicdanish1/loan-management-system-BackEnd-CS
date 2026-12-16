@@ -217,6 +217,17 @@ export class RdLienService {
         );
     }
 
+    /** ES-819: undo of the releases a consolidating disbursement made on the absorbed old cases (reason
+     *  "CONSOLIDATED INTO <new case>") when that disbursement is reversed. Same rows, so history stays in one place.
+     *  A no-op when nothing was released that way. */
+    async reinstateConsolidated(mbno: string, newCaseNo: string, queryRunner: QueryRunner): Promise<void> {
+        await queryRunner.query(
+            `UPDATE rd_lien SET status = 'ACTIVE', released_at = NULL, released_by = NULL, release_reason = NULL
+              WHERE mbno::text = $1 AND status = 'RELEASED' AND release_reason = $2`,
+            [mbno, `CONSOLIDATED INTO ${newCaseNo}`],
+        );
+    }
+
     private async getCurrentYearcode(queryRunner: QueryRunner): Promise<number | null> {
         const rows = await queryRunner.query(
             `SELECT yearcode FROM yearend WHERE start_date <= NOW() AND end_date >= NOW() LIMIT 1`,

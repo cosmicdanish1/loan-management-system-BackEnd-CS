@@ -2,6 +2,8 @@ import { Injectable, Logger, BadRequestException, NotFoundException, Inject, for
 import { RdFinancialYearClosingService } from '../rd/services/rd-financial-year-closing.service';
 import { GroupInsuranceService } from '../group-insurance/group-insurance.service';
 import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
+import { ensureVoucherAuditTable } from '../shared/utils/voucher-audit';
+import { AuditLogService } from '../../common/logging/audit.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, Between } from 'typeorm';
 import { InterestMaster, InterestPaid, Ledger } from './entities';
@@ -90,13 +92,41 @@ export class InterestService implements OnModuleInit {
     // ES-754: interestmaster had no key at all (id nullable, no index), so the same interest period could be stored
     // twice if the overlap check in updateSavingInterest were ever bypassed. The database now refuses it too.
     // Idempotent; if old duplicate rows exist the index is skipped and a warning says so (nothing is deleted).
-    for (const [name, columns] of [['ux_interestmaster_id', 'id'], ['ux_interestmaster_type_period', 'inttype, frdt, todt']] as const) {
-      try {
-        await this.dataSource.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${name} ON interestmaster (${columns})`);
-      } catch (e: any) {
-        this.logger.warn(`interestmaster unique index ${name} skipped (duplicate rows?): ${e?.message ?? e}`);
-      }
+    try {
+      await this.dataSource.query(`CREATE UNIQUE INDEX IF NOT EXISTS ux_interestmaster_id ON interestmaster (id)`);
+    } catch (e: any) {
+      this.logger.warn(`interestmaster unique index ux_interestmaster_id skipped (duplicate rows?): ${e?.message ?? e}`);
     }
+    // ES-866: the second index (inttype, frdt, todt) is gone. A run for ONE member and a run for another member of the same
+    // period are both legal now (the overlap check works per member, see findOverlappingRun), and interestmaster has no
+    // member column, so that index would refuse the second one. The advisory lock + the overlap check guard the period.
+    try {
+      await this.dataSource.query(`DROP INDEX IF EXISTS ux_interestmaster_type_period`);
+    } catch (e: any) {
+      this.logger.warn(`could not drop ux_interestmaster_type_period: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
+   * ES-866: the earlier run of this type that overlaps the period AND matters for this run, or null.
+   * A run for all members is stopped by any overlapping run. A run for ONE member is stopped only by an overlapping run
+   * that paid THAT member, so one member's run no longer locks the period for everyone else. A run with no payment rows at
+   * all (old data) cannot say whom it paid, so it stops everybody, as before.
+   */
+  private async findOverlappingRun(manager: any, accountTypeCode: string, fromDate: Date, toDate: Date, memberNo?: string): Promise<{ id: any; reason: string } | null> {
+    const rows: Array<{ id: any; has_rows?: boolean; paid_member?: boolean }> = await manager.query(
+      `SELECT im.id,
+              EXISTS (SELECT 1 FROM interestpaid ip WHERE ip.id = im.id) AS has_rows,
+              EXISTS (SELECT 1 FROM interestpaid ip WHERE ip.id = im.id AND ip.mbno::text = $4) AS paid_member
+         FROM interestmaster im WHERE im.inttype = $1 AND im.frdt <= $2 AND im.todt >= $3 ORDER BY im.id`,
+      [accountTypeCode, toDate, fromDate, memberNo === undefined || memberNo === null || String(memberNo) === '' ? null : String(memberNo)],
+    );
+    for (const r of rows) {
+      if (memberNo === undefined || memberNo === null || String(memberNo) === '') return { id: r.id, reason: 'all' };
+      if (!r.has_rows) return { id: r.id, reason: 'unknown' };
+      if (r.paid_member) return { id: r.id, reason: 'member' };
+    }
+    return null;
   }
 
   constructor(
@@ -151,12 +181,12 @@ export class InterestService implements OnModuleInit {
       // Take the lock for this account type BEFORE the overlap check: two runs started at the same moment
       // would otherwise both see "no overlap" and both post the same period (released at commit/rollback).
       await queryRunner.manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`interest_run:${accountTypeCode}`]);
-      const overlapping = await queryRunner.manager.query(
-        `SELECT id FROM interestmaster WHERE inttype = $1 AND frdt <= $2 AND todt >= $3 LIMIT 1`,
-        [accountTypeCode, toDate, fromDate]
-      );
-      if (overlapping.length > 0) {
-        throw new BadRequestException('Interest has already been calculated for this period or dates overlap with existing records');
+      const overlapping = await this.findOverlappingRun(queryRunner.manager, accountTypeCode, fromDate, toDate, dto.memberNo);
+      if (overlapping) {
+        throw new BadRequestException(
+          overlapping.reason === 'member'
+            ? `Interest has already been calculated for member ${dto.memberNo} for this period or dates overlap with an earlier run (run ${overlapping.id}). Reverse that run first if it was wrong.`
+            : 'Interest has already been calculated for this period or dates overlap with existing records');
       }
 
       // Get all eligible members (active members), optionally filtered to one member
@@ -383,6 +413,140 @@ export class InterestService implements OnModuleInit {
     } catch (error) {
       await queryRunner.rollbackTransaction();
       this.logger.error('Interest calculation failed:', error);
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  /**
+   * ES-866: reverse an interest run that was wrong. Until now a posted run was permanent (nothing could undo it).
+   *
+   * Books: every ledger leg of the run's voucher is posted again the other way round under a NEW voucher (a contra entry,
+   * dated the working day), so the original stays visible. For SB the same interest is taken back off sbmaster.balance
+   * (refused when a member has already spent it). The run's interestpaid / interestmaster rows are removed so the period
+   * can be run again, and a copy of everything removed goes to voucher_reversal_audit with the reason and the user.
+   *
+   * Refused when: the type is FD (on hold, its interest also moves fdmaster), the run is not found, a LATER run of the same
+   * type has already paid one of the same members (reverse that one first, its opening balances include this interest), or
+   * the working day is closed. Whole run or nothing, one transaction.
+   */
+  async reverseInterestRun(
+    dto: { interestId?: number | string; voucherNumber?: string; reason?: string },
+    username: string = 'SYSTEM',
+  ): Promise<{ reversedRunId: number; originalVoucher: string; reversalVoucher: string; members: number; totalInterest: number }> {
+    const reason = String(dto?.reason ?? '').trim();
+    if (reason.length < 5) throw new BadRequestException('Give the reason for reversing this interest run (at least 5 characters).');
+    if ((dto?.interestId === undefined || dto.interestId === null || String(dto.interestId).trim() === '') && !String(dto?.voucherNumber ?? '').trim()) {
+      throw new BadRequestException('Give the interest run id or its voucher number.');
+    }
+    await ensureVoucherAuditTable(this.dataSource); // outside the transaction so the DDL commits on its own
+    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      const m = queryRunner.manager;
+      let runId = dto.interestId !== undefined && dto.interestId !== null && String(dto.interestId).trim() !== '' ? Number(dto.interestId) : NaN;
+      if (dto.interestId !== undefined && dto.interestId !== null && String(dto.interestId).trim() !== '' && !Number.isInteger(runId)) {
+        throw new BadRequestException('The interest run id must be a whole number.');
+      }
+      if (!Number.isInteger(runId)) {
+        const byVoucher = await m.query(`SELECT id FROM interestpaid WHERE vchrno = $1 LIMIT 1`, [String(dto.voucherNumber).trim()]);
+        if (byVoucher.length === 0) throw new NotFoundException(`No interest run was posted under voucher ${String(dto.voucherNumber).trim()}.`);
+        runId = Number(byVoucher[0].id);
+      }
+      const runs = await m.query(`SELECT id, inttype, frdt, todt, rate FROM interestmaster WHERE id = $1`, [runId]);
+      if (runs.length === 0) throw new NotFoundException(`Interest run ${runId} was not found (it may already be reversed).`);
+      const run = runs[0];
+      const type = String(run.inttype);
+      if (type === 'FD') throw new BadRequestException('A Fixed Deposit interest run cannot be reversed here: FD is on hold and its interest also moves the FD accounts.');
+
+      // the same lock a run takes, so a run and its reversal never interleave
+      await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`interest_run:${type}`]);
+
+      const paid: Array<{ mbno: any; interest: any; vchrno: string; account_number: any }> = await m.query(
+        `SELECT mbno, interest, vchrno, account_number FROM interestpaid WHERE id = $1 ORDER BY rowid`, [runId]);
+      if (paid.length === 0) throw new BadRequestException(`Interest run ${runId} has no payment rows, so there is nothing to reverse.`);
+      const vouchers = [...new Set(paid.map((p) => String(p.vchrno)))];
+      const memberNos = paid.map((p) => String(p.mbno));
+
+      const later = await m.query(
+        `SELECT DISTINCT im.id FROM interestmaster im JOIN interestpaid ip ON ip.id = im.id
+          WHERE im.inttype = $1 AND im.id > $2 AND ip.mbno::text = ANY($3::text[]) ORDER BY im.id LIMIT 1`,
+        [type, runId, memberNos],
+      );
+      if (later.length > 0) {
+        throw new BadRequestException(`A later interest run (${later[0].id}) has already paid some of the same members. Reverse that run first: its balances include this interest.`);
+      }
+
+      const posting = await resolvePostingDate(m, 'INTEREST_CALC_POST');
+      await assertPostingDateOpen(m, posting.date);
+
+      const legs: any[] = await m.query(
+        `SELECT trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, narration FROM ledger
+          WHERE receipt_vchr_no = ANY($1::text[]) AND vchr_type = 'IN' AND trans_type IN ('CR','DR') ORDER BY trans_no`,
+        [vouchers],
+      );
+      if (legs.length === 0) throw new BadRequestException(`The ledger legs of interest run ${runId} (voucher ${vouchers.join(', ')}) were not found, so nothing can be reversed.`);
+
+      // SB: take the interest back off the savings balance, but never below zero
+      if (type === 'SB') {
+        const short: string[] = [];
+        for (const p of paid) {
+          const row = await m.query(`SELECT balance FROM sbmaster WHERE mbno::text = $1::text FOR UPDATE`, [String(p.mbno)]);
+          if (row.length === 0 || Number(row[0].balance) + 1e-9 < Number(p.interest)) short.push(String(p.mbno));
+        }
+        if (short.length > 0) {
+          throw new BadRequestException(`The run cannot be reversed: member(s) ${short.slice(0, 10).join(', ')}${short.length > 10 ? ` and ${short.length - 10} more` : ''} no longer have the interest in their saving balance.`);
+        }
+        for (const p of paid) {
+          await m.query(`UPDATE sbmaster SET balance = COALESCE(balance, 0) - $1 WHERE mbno::text = $2::text`, [round2(Number(p.interest)), String(p.mbno)]);
+        }
+      }
+
+      // the contra voucher: every leg the other way round
+      const reversalVoucher = await generateVoucherNo(m, 'J');
+      await lockLedgerIds(m);
+      const ids = await m.query(`SELECT COALESCE(MAX(trans_no), 0) + 1 AS next_no, COALESCE(MAX(ledgerid), 0) + 1 AS next_ledger_id FROM ledger`);
+      let transNo = Number(ids[0].next_no); let ledgerId = Number(ids[0].next_ledger_id);
+      const day = postingDateAsDate(posting.date);
+      for (const leg of legs) {
+        await m.query(
+          `INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'IN', 'T', 0, $10, $11, $12)`,
+          [transNo++, day, leg.trans_type === 'CR' ? 'DR' : 'CR', leg.code, leg.mbno, leg.acc_no, leg.acc_type, leg.trans_amt, reversalVoucher,
+            `REVERSAL of ${leg.receipt_vchr_no}: ${reason}`.slice(0, 500), String(username).slice(0, 50), ledgerId++],
+        );
+      }
+      const totalInterest = round2(paid.reduce((t, p) => t + Number(p.interest), 0));
+
+      // header for the contra voucher, and the original header marked reversed
+      await lockNextId(m, 'vouchers', 'id');
+      const vid = Number((await m.query(`SELECT COALESCE(MAX(id), 0) + 1 AS n FROM vouchers`))[0].n);
+      await m.query(
+        `INSERT INTO vouchers (id, "voucherNumber", "voucherDate", "voucherType", "totalAmount", description, "payeeName", status, remarks, "createdAt")
+         VALUES ($1, $2, $3::date, 'JOURNAL', $4, $5, '', 'POSTED', 'INTEREST_RUN_REVERSAL', NOW())`,
+        [vid, reversalVoucher, posting.date, totalInterest, `Reversal of interest run ${runId} (${vouchers.join(', ')})`.slice(0, 250)],
+      );
+      await m.query(`UPDATE vouchers SET status = 'REVERSED' WHERE "voucherNumber" = ANY($1::text[]) AND remarks = 'INTEREST_RUN'`, [vouchers]);
+
+      // evidence first, then the run is removed so the period can be run again
+      await m.query(
+        `INSERT INTO voucher_reversal_audit (voucher_no, voucher_type, voucher_date, total_amount, reversed_by, reason, snapshot, action)
+         VALUES ($1, 'INTEREST', $2::date, $3, $4, $5, $6::jsonb, 'REVERSED')`,
+        [vouchers.join(',').slice(0, 40), run.todt, totalInterest, String(username).slice(0, 100), reason,
+          JSON.stringify({ run, paid, ledgerLegs: legs, reversalVoucher })],
+      );
+      await m.query(`DELETE FROM interestpaid WHERE id = $1`, [runId]);
+      await m.query(`DELETE FROM interestmaster WHERE id = $1`, [runId]);
+
+      await queryRunner.commitTransaction();
+      AuditLogService.record('INTEREST_REVERSED', String(username), `Interest run ${runId} (${type}, voucher ${vouchers.join(', ')}) reversed by ${reversalVoucher}: ${reason.slice(0, 200)}`);
+      return { reversedRunId: runId, originalVoucher: vouchers.join(', '), reversalVoucher, members: paid.length, totalInterest };
+    } catch (error) {
+      try { await queryRunner.rollbackTransaction(); } catch { /* the original error is the one to report */ }
       throw error;
     } finally {
       await queryRunner.release();
@@ -1018,13 +1182,7 @@ export class InterestService implements OnModuleInit {
       }
 
       // Check for existing calculation
-      const existingRun = await this.interestMasterRepository.findOne({
-        where: {
-          fromDate: fromDate,
-          toDate: toDate,
-          intType: dto.accountType || 'SB',
-        },
-      });
+      const existingRun = await this.findOverlappingRun(this.dataSource.manager, typeCode, fromDate, toDate, dto.memberNo);
 
       if (existingRun) {
         return { valid: false, message: 'Interest has already been calculated for this period' };

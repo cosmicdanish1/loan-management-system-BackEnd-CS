@@ -19,6 +19,7 @@ export type AuditAction =
   | 'MEMBER_UPDATED'
   | 'DAY_END_RUN'
   | 'INTEREST_POSTED'
+  | 'INTEREST_REVERSED'
   | 'BACKUP_TAKEN'
   | 'BACKUP_RESTORED'
   | 'LICENSE_ACTIVATED'
@@ -56,6 +57,7 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
   RD_OPENED: 'interest',
   SB_OPENED: 'interest',
   INTEREST_POSTED: 'interest',
+  INTEREST_REVERSED: 'interest',
   MEMBER_CREATED: 'member',
   MEMBER_UPDATED: 'member',
   DAY_END_RUN: 'day-end',

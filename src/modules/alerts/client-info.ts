@@ -5,6 +5,8 @@ export interface ClientInfo {
     host: string;
     mac: string;
     version: string;
+    /** Oldest backend this app works with (sent by the app as X-Client-Requires-Backend). */
+    requires?: string;
 }
 
 const clean = (v: unknown, max: number): string =>
@@ -23,5 +25,6 @@ export function clientInfoOf(req: Request | undefined): ClientInfo {
         host: clean(req.headers?.['x-client-host'], 60),
         mac: clean(req.headers?.['x-client-mac'], 20).toUpperCase(),
         version: clean(req.headers?.['x-client-version'], 20),
+        requires: clean(req.headers?.['x-client-requires-backend'], 20),
     };
 }

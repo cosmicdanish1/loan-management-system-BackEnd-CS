@@ -200,6 +200,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       const alerts = AlertBridge.get();
       if (!alerts) return;
       const url = (request.originalUrl || request.url || '').split('?')[0];
+      if (status === HttpStatus.UNAUTHORIZED || status === HttpStatus.FORBIDDEN) {
+        alerts.authDenied?.({ ip: clientInfoOf(request).ip, status, route: url.replace(/\/\d+(?=\/|$)/g, '/:id') });
+      }
       const route = (request as any).route?.path || url.replace(/\/\d+(?=\/|$)/g, '/:id');
       const user = (request as any).user?.username;
       const requestId = (request as any).requestId;

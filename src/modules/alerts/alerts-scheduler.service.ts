@@ -157,6 +157,12 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
             [this.state.lastBackupId ?? 0],
         );
         for (const r of rows) {
+            const ok = String(r.status).toLowerCase() === 'success';
+            if (ok && this.settings.isEnabled('backup.suspect')) {
+                const prev = await this.ds.query("SELECT file_size FROM backup_log WHERE id < $1 AND lower(status) = 'success' ORDER BY id DESC LIMIT 1", [r.id]);
+                const size = Number(r.file_size) || 0, before = Number(prev[0]?.file_size) || 0;
+                if (size < 100 * 1024 || (before > 1024 * 1024 && size < before * 0.5)) this.alerts.backupSuspect({ fileName: r.file_name, sizeBytes: size, previousBytes: before || undefined });
+            }
             this.alerts.backupResult({
                 ok: String(r.status).toLowerCase() === 'success',
                 fileName: r.file_name,

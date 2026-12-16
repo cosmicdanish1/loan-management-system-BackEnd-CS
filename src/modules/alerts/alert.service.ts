@@ -12,6 +12,15 @@ const MAX_QUEUE = 200;
 const FAILED_LOGIN_WINDOW_MS = 10 * 60 * 1000;
 
 import { card, esc, explainClient, explainError } from './alert-format';
+import { BACKEND_VERSION } from '../../app.service';
+
+/** >0 when a is a newer x.y.z than b. */
+export const cmpVersion = (a: string, b: string): number => {
+    const p = (v: string) => String(v).split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+    const [x, y] = [p(a), p(b)];
+    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+    return 0;
+};
 export { esc };
 
 /**
@@ -86,6 +95,11 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
     private readonly sessions = new Map<string, Date>();
     /** Who is online: one entry per user per PC, kept alive by the app's heartbeat. */
     private readonly presence = new Map<string, Presence>();
+    private readonly knownPcs = new Map<string, Set<string>>();
+    private readonly offHoursSeen = new Set<string>();
+    private readonly lastSent = new Map<string, number>();
+    private logSizeAlert?: { at: number; mb: number };
+    private readonly backendVersion = BACKEND_VERSION;
 
     /** What the daily digest reports. Kept in memory (and saved by the scheduler) because the
      *  access-log table is not written to; reset after each digest. */
@@ -355,6 +369,7 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
         if (!this.stats.users.includes(e.username)) this.stats.users.push(e.username);
         this.sessions.set(String(e.userId), new Date());
         this.touchPresence(e);
+        try { this.newPcAlert(e); } catch { /* never block a login */ }
         if (!this.on('login.success')) return;
         this.send('login.success', 'activity',
             `🟢 <b>${esc(e.username)}</b> logged in${e.role ? ` <i>(${esc(String(e.role).toLowerCase())})</i>` : ''}\n${this.where(e.client)}\n${this.extra(e.client)}`);
@@ -389,6 +404,7 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
     // ───────────────────────── presence (who is online) ─────────────────────────
 
     private touchPresence(e: { userId: string | number; username: string; role?: string; client: ClientInfo }): void {
+        try { this.checkVersion(e.client, e.username); } catch { /* optional */ }
         const key = `${e.userId}|${e.client.host || e.client.ip || 'unknown'}`;
         const now = new Date();
         const cur = this.presence.get(key);
@@ -560,6 +576,242 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
         if (!this.on('licence.expiry')) return;
         this.send('licence.expiry', 'business',
             `⏳ <b>Licence ${days <= 0 ? 'has expired' : `expires in ${days} day${days === 1 ? '' : 's'}`}</b>\nValid until ${esc(until)}.${days <= 0 ? ' The grace period applies.' : ' Renew to avoid the grace period.'}`);
+    }
+
+    // ───────────────────────── server health ─────────────────────────
+
+    /** Hourly clean-up left the logs folder over its limit (at most one alert a day, sooner if it grew by a fifth). */
+    logFolderOver(e: { limitGb: number; sizeMb: number; deleted: number; freedMb: number; biggest: { name: string; mb: number }[]; openMb: number }): void {
+        if (!this.on('log.size')) return;
+        const last = this.logSizeAlert;
+        if (last && Date.now() - last.at < 24 * 3600_000 && e.sizeMb < last.mb * 1.2) return;
+        this.logSizeAlert = { at: Date.now(), mb: e.sizeMb };
+        const over = e.sizeMb / 1024 / e.limitGb;
+        this.send('log.size', 'errors', card({
+            icon: e.deleted === 0 ? '🚨' : '⚠️', title: 'Log folder over its limit', context: `${(e.sizeMb / 1024).toFixed(1)} GB of ${e.limitGb} GB`,
+            fields: [
+                { label: 'Clean-up', value: e.deleted ? `${e.deleted} old file(s) deleted, ${Math.round(e.freedMb)} MB freed` : 'nothing could be deleted' },
+                { label: 'Open log files', value: `${Math.round(e.openMb)} MB (cannot be deleted while the backend writes to them)` },
+                { label: 'Biggest', value: e.biggest.map((b) => `${b.name} ${Math.round(b.mb)} MB`).join(' · ') },
+            ],
+            plain: e.deleted === 0
+                ? `The logs folder is ${over.toFixed(1)}× bigger than allowed, and the clean-up found nothing it is allowed to delete. Only finished (zipped) files are removed; the files above are still open or are not rotated. The disk will keep filling. Check the biggest file (often a database-query log) and lower logging or restart the backend so it rotates.`
+                : 'The logs folder grew past its limit, so the oldest finished log files were deleted. If this repeats every hour, something is writing logs much faster than normal.',
+        }));
+    }
+
+    diskLow(e: { drive: string; freePct: number; freeGb: number; totalGb: number; what: string }): void {
+        if (!this.on('health.disk')) return;
+        if (!this.throttle(`disk:${e.drive}`, 6 * 3600_000)) return;
+        this.send('health.disk', 'errors', card({
+            icon: e.freePct < 5 ? '🚨' : '⚠️', title: 'Disk space low', context: `${e.freePct.toFixed(0)}% free`,
+            fields: [
+                { label: 'Drive', value: e.drive, code: true },
+                { label: 'Free', value: `${e.freeGb.toFixed(1)} GB of ${e.totalGb.toFixed(0)} GB` },
+                { label: 'Used for', value: e.what },
+            ],
+            plain: 'When this drive fills up, the database cannot save, backups fail and the backend can stop. Free space (old backups, logs, other files) or move the backups to another drive.',
+        }));
+    }
+
+    memoryHigh(e: { what: 'backend' | 'server'; pct: number; usedMb: number; limitMb: number }): void {
+        if (!this.on('health.memory')) return;
+        if (!this.throttle(`mem:${e.what}`, 3600_000)) return;
+        this.send('health.memory', 'errors', card({
+            icon: '⚠️', title: e.what === 'backend' ? 'Backend memory high' : 'Server PC memory high', context: `${e.pct.toFixed(0)}% for 10 min`,
+            fields: [{ label: 'Used', value: `${Math.round(e.usedMb)} MB of ${Math.round(e.limitMb)} MB` }],
+            plain: e.what === 'backend'
+                ? 'The backend keeps using more memory and is not giving it back. This is usually a memory leak. If it keeps climbing, the backend will crash and restart. Restart it in a quiet moment and tell the developer.'
+                : 'The server PC is almost out of memory, so everything on it slows down. Close other programs or add memory.',
+        }));
+    }
+
+    cpuHigh(e: { pct: number }): void {
+        if (!this.on('health.cpu')) return;
+        if (!this.throttle('cpu', 3600_000)) return;
+        this.send('health.cpu', 'errors', card({
+            icon: '⚠️', title: 'Backend CPU high', context: `${e.pct.toFixed(0)}% for 10 min`,
+            plain: 'The backend has been working flat out for 10 minutes. A heavy report, an import or a runaway loop can cause this. Users may feel the app is slow.',
+        }));
+    }
+
+    dbConnectionsHigh(e: { used: number; max: number }): void {
+        if (!this.on('health.dbconn')) return;
+        if (!this.throttle('dbconn', 3600_000)) return;
+        this.send('health.dbconn', 'errors', card({
+            icon: '⚠️', title: 'Database connections nearly full', context: `${e.used} of ${e.max}`,
+            plain: 'Postgres allows only a fixed number of connections. When they run out, every screen fails with "too many connections". Usually many requests at once, or connections that are never released.',
+        }));
+    }
+
+    slowQuery(e: { seconds: number; verb: string; table: string; state: string }): void {
+        if (!this.on('health.slowquery')) return;
+        if (!this.throttle(`sq:${e.verb}:${e.table}`, 30 * 60_000)) return;
+        this.send('health.slowquery', 'errors', card({
+            icon: '🐢', title: 'Slow database query', context: `${Math.round(e.seconds)} s and running`,
+            fields: [{ label: 'Query', value: `${e.verb} on ${e.table || 'unknown table'}`, code: true }, { label: 'State', value: e.state }],
+            plain: 'A database query has been running for a long time. It usually means a missing index, a very large table scan or a lock held by another operation. Only the table name is shown, never the values.',
+        }));
+    }
+
+    /** The previous run of the backend did not stop cleanly. */
+    restartedUnexpectedly(e: { lastAlive?: string; version?: string }): void {
+        if (!this.on('system.crash')) return;
+        this.send('system.crash', 'errors', card({
+            icon: '🚨', title: 'Backend restarted unexpectedly', context: e.version ? `v${e.version}` : undefined,
+            fields: [{ label: 'Last seen alive', value: e.lastAlive }, { label: 'Back up at', value: hhmm() }],
+            plain: 'The backend started, but the previous run never recorded a normal shutdown. It crashed, was force-closed, or the PC lost power. Check the error log just before the last-seen time. Users were disconnected in between.',
+        }));
+    }
+
+    updateResult(e: { state: string; from?: string; to?: string; error?: string; by?: string }): void {
+        if (!this.on('update.result')) return;
+        const ok = e.state === 'success';
+        this.send('update.result', 'errors', card({
+            icon: ok ? '✅' : e.state === 'rolled-back' ? '⚠️' : '🚨',
+            title: ok ? 'Server updated' : e.state === 'rolled-back' ? 'Server update rolled back' : 'Server update failed',
+            context: `${e.from || '?'} → ${e.to || '?'}`,
+            fields: [{ label: 'Started by', value: e.by }],
+            technical: e.error,
+            plain: ok
+                ? 'The update was installed and the backend started on the new version.'
+                : e.state === 'rolled-back'
+                    ? 'The update failed part-way, so the server put the previous version back. It is running on the old version again and nothing was lost.'
+                    : 'The update failed and the automatic roll-back also failed. The server may not be running correctly. Check the update log on the server.',
+        }));
+    }
+
+    private versionAlerted = new Set<string>();
+    /** A PC runs an app that needs a newer backend than this one. */
+    private checkVersion(c: ClientInfo, username: string): void {
+        if (!c.requires || !this.on('client.version') || !this.backendVersion) return;
+        if (!(cmpVersion(c.requires, this.backendVersion) > 0)) return;
+        const key = `${c.host || c.ip}|${c.version}`;
+        if (this.versionAlerted.has(key)) return;
+        this.versionAlerted.add(key);
+        this.send('client.version', 'errors', card({
+            icon: '⚠️', title: 'App needs a newer backend', context: `app v${c.version || '?'}`,
+            fields: [
+                { label: 'PC', value: `${c.host || 'unknown PC'}${c.ip ? ` · ${c.ip}` : ''}` },
+                { label: 'User', value: username },
+                { label: 'App needs backend', value: `${c.requires} or newer`, code: true },
+                { label: 'This backend', value: this.backendVersion, code: true },
+            ],
+            plain: 'This PC was updated, but the server was not. Some screens on that PC may fail or show wrong data. Update the backend (Utility → System Update).',
+        }));
+    }
+
+    // ───────────────────────── security ─────────────────────────
+
+    private denied = new Map<string, number[]>();
+    /** Counts 401/403 answers per IP; alerts at the limit from Settings, then at every multiple of it. */
+    authDenied(e: { ip: string; status: number; route: string }): void {
+        if (!e.ip) return;
+        const now = Date.now();
+        const hits = (this.denied.get(e.ip) || []).filter((t) => now - t < 10 * 60_000);
+        hits.push(now);
+        this.denied.set(e.ip, hits);
+        if (this.denied.size > 500) for (const [k, v] of this.denied) if (now - v[v.length - 1] > 10 * 60_000) this.denied.delete(k);
+        const limit = this.settings.param('security.probe') || 20;
+        if (hits.length % limit !== 0 || !this.on('security.probe')) return;
+        this.send('security.probe', 'activity', card({
+            icon: '🔐', title: 'Many denied requests', context: `${hits.length} in 10 min`,
+            fields: [{ label: 'From IP', value: e.ip, code: true }, { label: 'Latest', value: `HTTP ${e.status} on ${e.route}`, code: true }],
+            plain: 'One address was refused (wrong password, expired login or no rights) many times in a row. It can be a PC with a broken saved login, or someone trying to get in. Nothing was let through.',
+        }));
+    }
+
+    criticalAction(e: { by: string; action: string; detail?: string }): void {
+        if (!this.on('admin.critical')) return;
+        this.send('admin.critical', 'activity', card({
+            icon: '🛡', title: 'Critical admin action', context: e.action,
+            fields: [{ label: 'By', value: `${e.by || 'unknown'} · ${hhmm()}` }, { label: 'Detail', value: e.detail, code: true }],
+            plain: 'This action changes data in bulk or replaces the whole database. If you did not expect it, check who is signed in as this user.',
+        }));
+    }
+
+    private newPcAlert(e: { username: string; role?: string; client: ClientInfo }): void {
+        const user = e.username.toLowerCase();
+        const pc = (e.client.host || e.client.mac || e.client.ip || '').toLowerCase();
+        if (pc) {
+            const set = this.knownPcs.get(user) ?? new Set<string>();
+            const isNew = set.size > 0 && !set.has(pc);
+            set.add(pc);
+            this.knownPcs.set(user, set);
+            if (isNew && this.on('login.newpc')) {
+                this.send('login.newpc', 'activity', card({
+                    icon: '🔐', title: 'Login from a new PC', context: e.username,
+                    fields: [{ label: 'PC', value: this.where(e.client).replace(/🖥 /g, '') }, { label: 'MAC', value: e.client.mac, code: true }, { label: 'Time', value: hhmm() }],
+                    plain: `${e.username} has signed in from a PC that was never used for this account before. If this is a new PC or a new staff member, ignore it. If not, change the password.`,
+                }));
+            }
+        }
+        const hour = new Date().getHours();
+        const from = this.settings.param('login.offhours') || 21;
+        if ((hour >= from || hour < 6) && this.on('login.offhours')) {
+            const day = `${user}|${new Date().toDateString()}`;
+            if (!this.offHoursSeen.has(day)) {
+                this.offHoursSeen.add(day);
+                if (this.offHoursSeen.size > 200) this.offHoursSeen.clear();
+                this.send('login.offhours', 'activity', card({
+                    icon: '🌙', title: 'Login outside working hours', context: hhmm(),
+                    fields: [{ label: 'User', value: e.username }, { label: 'PC', value: this.where(e.client).replace(/🖥 /g, '') }],
+                    plain: `${e.username} signed in between ${from}:00 and 06:00. One alert per user per day. If this is normal overtime, ignore it.`,
+                }));
+            }
+        }
+    }
+
+    /** Which PCs each user has used (saved by the scheduler so a restart does not forget them). */
+    exportKnownPcs(): Record<string, string[]> {
+        return Object.fromEntries([...this.knownPcs].map(([k, v]) => [k, [...v]]));
+    }
+    importKnownPcs(m?: Record<string, string[]>): void {
+        for (const [k, v] of Object.entries(m || {})) this.knownPcs.set(k, new Set(v));
+    }
+
+    // ───────────────────────── data safety ─────────────────────────
+
+    backupSuspect(e: { fileName?: string; sizeBytes: number; previousBytes?: number }): void {
+        if (!this.on('backup.suspect')) return;
+        const mb = (b: number) => `${(b / 1024 / 1024).toFixed(1)} MB`;
+        this.send('backup.suspect', 'business', card({
+            icon: '🚨', title: 'Backup looks wrong', context: mb(e.sizeBytes),
+            fields: [{ label: 'File', value: e.fileName, code: true }, { label: 'Previous backup', value: e.previousBytes ? mb(e.previousBytes) : 'none' }],
+            plain: e.sizeBytes < 100 * 1024
+                ? 'The backup finished but the file is almost empty, so it cannot restore anything. Run a new backup and check the database connection.'
+                : 'The backup finished but is much smaller than the one before it. The database may have lost data, or the backup stopped early. Do not rely on this file until you have checked it.',
+        }));
+    }
+
+    dayEndOverdue(e: { workingDate: string; daysBehind: number }): void {
+        if (!this.on('dayend.overdue')) return;
+        this.send('dayend.overdue', 'business', card({
+            icon: '⏳', title: 'Day-end not run', context: `${e.daysBehind} day(s) behind`,
+            fields: [{ label: 'Working date', value: e.workingDate, code: true }],
+            plain: 'The system is still on this working date, so new entries are being posted to an old day and reports will not match. Run Day-End (Utility menu).',
+        }));
+    }
+
+    ledgerMismatch(e: { unbalanced: number; vouchers: number; samples: string[]; negativeSb: number; signature: string }): void {
+        if (!this.on('ledger.mismatch')) return;
+        this.send('ledger.mismatch', 'business', card({
+            icon: '🚨', title: 'Ledger check failed', context: hhmm(),
+            fields: [
+                { label: 'Unbalanced', value: e.unbalanced ? `${e.unbalanced} of ${e.vouchers} vouchers in the last 2 days (debit ≠ credit)` : '' },
+                { label: 'Vouchers', value: e.samples.join(' · '), code: true },
+                { label: 'Negative savings', value: e.negativeSb ? `${e.negativeSb} savings account(s) below zero` : '' },
+            ],
+            plain: 'In a correct ledger every voucher has equal debit and credit, and savings never go below zero. Open Ledger Reports for the vouchers above. No member names or amounts are sent here.',
+        }));
+    }
+
+    /** True at most once per `ms` for this key. */
+    private throttle(key: string, ms: number): boolean {
+        const now = Date.now();
+        if (now - (this.lastSent.get(key) || 0) < ms) return false;
+        this.lastSent.set(key, now);
+        return true;
     }
 
     /** Returns what the digest counters held and starts a fresh day. */

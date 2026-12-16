@@ -40,7 +40,9 @@ export class JottingReportController {
       headCode,
       asOnDate,
       wingName,
+      wingNo,
       officeName,
+      officeNo,
       sortBy,
     });
   }

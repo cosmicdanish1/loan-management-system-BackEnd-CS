@@ -123,14 +123,27 @@ export class SaakhScoreService {
     const totalOriginalLoanAmt = activeLoans.reduce((s, l) => s + l.openbalance, 0);
 
     // ── 3. Funds master ─────────────────────────────────────────────────────
+    // ES-965: real balances = opening balance (fundsmaster.*opbal) + ledger movement of the head (CR adds, DR subtracts).
+    // fundsmaster.cdamt / mdamt / shareamt are the monthly instalments, not balances.
     const fundsRows = await this.dataSource.query(
-      `SELECT shareamt, cdamt, mdamt, suspbal FROM fundsmaster WHERE CAST(mbno AS TEXT) = $1`,
+      `SELECT COALESCE(MAX(shareopbal), 0) AS shareop, COALESCE(MAX(cdopbal), 0) AS cdop,
+              COALESCE(MAX(mdopbal), 0) AS mdop, COALESCE(MAX(suspbal), 0) AS suspbal
+         FROM fundsmaster WHERE CAST(mbno AS TEXT) = $1`,
       [mbno],
     );
+    const moveRows = await this.dataSource.query(
+      `SELECT code, COALESCE(SUM(CASE WHEN trans_type IN ('CR','R') THEN trans_amt::numeric
+                                      WHEN trans_type IN ('DR','P') THEN -trans_amt::numeric ELSE 0 END), 0) AS net
+         FROM ledger WHERE CAST(mbno AS TEXT) = $1 AND code IN ('L1001','L1004','L1002')
+        GROUP BY code`,
+      [mbno],
+    );
+    const net: Record<string, number> = {};
+    for (const m of moveRows) net[String(m.code)] = parseFloat(m.net) || 0;
     const funds = fundsRows[0] || {};
-    const shareCapital = parseFloat(funds.shareamt) || 0;
-    const cdBalance = parseFloat(funds.cdamt) || 0;
-    const mdBalance = parseFloat(funds.mdamt) || 0;
+    const shareCapital = (parseFloat(funds.shareop) || 0) + (net.L1001 || 0);
+    const cdBalance = (parseFloat(funds.cdop) || 0) + (net.L1004 || 0);
+    const mdBalance = (parseFloat(funds.mdop) || 0) + (net.L1002 || 0);
     const suspBal = parseFloat(funds.suspbal) || 0;
 
     // ── 4. Guarantor info ───────────────────────────────────────────────────

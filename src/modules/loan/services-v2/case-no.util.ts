@@ -20,7 +20,16 @@ export function normaliseSurety(raw: unknown, label = 'Surety'): string {
     const text = String(raw ?? '').trim();
     if (text === '' || /^0+$/.test(text)) return '0';
     if (!/^\d{1,15}$/.test(text)) throw new BadRequestException(`${label} must be a member number or left blank.`);
-    return text;
+    return canonicalMemberNo(text);
+}
+
+/**
+ * ES-801: member numbers are numbers, so 0900000003 and 900000003 are the same member. Leading zeros are dropped before
+ * two numbers are compared (self-surety, same surety twice); text that is not all digits is returned trimmed, unchanged.
+ */
+export function canonicalMemberNo(raw: unknown): string {
+    const text = String(raw ?? '').trim();
+    return /^\d{1,15}$/.test(text) ? String(Number(text)) : text;
 }
 
 export const isRealSurety = (v: unknown): boolean => normaliseSurety(v) !== '0';

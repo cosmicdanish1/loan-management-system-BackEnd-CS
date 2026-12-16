@@ -11,6 +11,7 @@ import { Repository, DataSource } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
 import { systemDateText } from '../../shared/utils/posting-date';
 import { cashOpeningSql, DEBIT_TYPES_SQL, CREDIT_TYPES_SQL } from '../../report/services-v2/ledger-types';
+import { cashBookOpeningSql } from '../../utilities/carry-forward.sql';
 import { assertSaneClientDate } from '../../shared/utils/date-utils';
 import {
   DayEndProcess,
@@ -57,6 +58,9 @@ export function reconcileCash(ledger: CashFigures, cashBook: CashFigures) {
   const balanced = Math.abs(difference.opening) < 0.01 && Math.abs(difference.receipts) < 0.01 && Math.abs(difference.payments) < 0.01;
   return { ledger, cashBook, difference, balanced };
 }
+
+/** ES-990: the next working date chosen on the Day End screen may skip holidays, but not more than this many days. */
+const MAX_NEXT_WORKING_GAP_DAYS = 31;
 
 @Injectable()
 export class DayEndService implements OnModuleInit {
@@ -129,6 +133,10 @@ export class DayEndService implements OnModuleInit {
     }
     // FIX BUG 7: Normalize to midnight to ensure consistent timestamp comparison
     processDate.setHours(0, 0, 0, 0);
+
+    // ES-990: the Day End screen sends the next working date the user picked (after a holiday it is more than one day
+    // ahead). It must be after the day being closed and not more than 31 days later.
+    const nextWorkingDate = DayEndService.resolveNextWorkingDate(processDate, initiateDayEndDto?.nextWorkingDate);
 
     // The checks and the insert run in ONE transaction under an advisory lock (ES-429). Without it two requests that
     // arrive together (a double click, or the 11:30 PM job plus a manual run) both pass "nothing is in progress" and
@@ -210,11 +218,30 @@ export class DayEndService implements OnModuleInit {
     }
 
     // Start processing asynchronously — errors are caught and persisted internally
-    this.executeDayEndProcess(savedProcess.id).catch(error => {
+    this.executeDayEndProcess(savedProcess.id, nextWorkingDate).catch(error => {
       this.logger.error(`Day-end process ${savedProcess.id} failed:`, error);
     });
 
     return this.mapToResponseDto(savedProcess);
+  }
+
+  /** ES-990: validates the chosen next working date; returns it as a local-midnight Date, or undefined (use the next day). */
+  static resolveNextWorkingDate(processDate: Date, raw?: string): Date | undefined {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+    const text = String(raw).trim().slice(0, 10);
+    const chosen = new Date(`${text}T00:00:00`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(chosen.getTime()) || localDateText(chosen) !== text) {
+      throw new BadRequestException('Next working date is not a valid date.');
+    }
+    const earliest = new Date(processDate); earliest.setHours(0, 0, 0, 0); earliest.setDate(earliest.getDate() + 1);
+    const latest = new Date(processDate); latest.setHours(0, 0, 0, 0); latest.setDate(latest.getDate() + MAX_NEXT_WORKING_GAP_DAYS);
+    if (chosen < earliest) {
+      throw new BadRequestException(`Next working date must be after the day being closed (${localDateText(processDate)}).`);
+    }
+    if (chosen > latest) {
+      throw new BadRequestException(`Next working date cannot be more than ${MAX_NEXT_WORKING_GAP_DAYS} days after the day being closed.`);
+    }
+    return chosen;
   }
 
   async getDayEndProcess(id: number): Promise<DayEndProcessResponseDto> {
@@ -381,10 +408,8 @@ export class DayEndService implements OnModuleInit {
       `SELECT COALESCE(SUM(CASE WHEN trans_type IN ${DEBIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) AS receipts,
               COALESCE(SUM(CASE WHEN trans_type IN ${CREDIT_TYPES_SQL} THEN CAST(trans_amt AS numeric) ELSE 0 END), 0) AS payments
          FROM ledger WHERE code = 'A1001' AND trans_date::date = $1::date`, [day]);
-    const bookOpen = await this.dataSource.query(
-      `SELECT COALESCE(SUM(COALESCE(rcash,0)) - SUM(COALESCE(pcash,0)), 0)
-              + COALESCE((SELECT CAST(op_bal AS numeric) FROM headmaster WHERE code = 'A1001' LIMIT 1), 0) AS balance
-         FROM tblcashbook WHERE trans_date::date < $1::date`, [day]);
+    // ES-876: after a financial year is closed the A1001 opening balance already holds the cash book up to the close
+    const bookOpen = await this.dataSource.query(cashBookOpeningSql('$1'), [day]);
     const bookDay = await this.dataSource.query(
       `SELECT COALESCE(SUM(COALESCE(rcash,0)), 0) AS receipts, COALESCE(SUM(COALESCE(pcash,0)), 0) AS payments
          FROM tblcashbook WHERE trans_date::date = $1::date`, [day]);
@@ -528,7 +553,7 @@ export class DayEndService implements OnModuleInit {
     }
   }
 
-  private async executeDayEndProcess(processId: number): Promise<void> {
+  private async executeDayEndProcess(processId: number, nextWorkingDate?: Date): Promise<void> {
     const dayEndStartedAt = Date.now();
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -624,8 +649,9 @@ export class DayEndService implements OnModuleInit {
       }
 
       // Insert next working day (skip if already exists)
-      const nextDay = new Date(process.processDate);
-      nextDay.setDate(nextDay.getDate() + 1);
+      // ES-990: the date the user chose on the screen; the next day when none was sent (e.g. the 11:30 PM job)
+      const nextDay = nextWorkingDate ? new Date(nextWorkingDate) : new Date(process.processDate);
+      if (!nextWorkingDate) nextDay.setDate(nextDay.getDate() + 1);
 
       const existingNext = await queryRunner.query(
         `SELECT 1 FROM getworkingdate WHERE working_date::date = $1::date`, [nextDay]

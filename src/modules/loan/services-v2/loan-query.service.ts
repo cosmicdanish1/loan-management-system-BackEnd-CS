@@ -448,22 +448,6 @@ export class LoanQueryService {
                 : null;
             const version = scheduleRows[0] ?? null;
 
-            // Get payment status from demand_master for this member
-            const demandQuery = `
-                SELECT
-                    demand_for_year as year,
-                    demand_for_month as month,
-                    CASE
-                        WHEN ${loanMaster.loantype.toLowerCase()}_amount > 0 THEN 'Paid'
-                        ELSE 'Pending'
-                    END as status
-                FROM demand_master
-                WHERE mbno = $1
-                ORDER BY demand_for_year ASC, demand_for_month ASC
-            `;
-
-            const demandRecords = await this.dataSource.query(demandQuery, [loanMaster.mbno]);
-
             // ES-483: payroll demand rows alone cannot say whether THIS loan's installments were paid
             // (a repaid or re-agreed loan has no demand rows left, so every month read "Overdue").
             // Principal actually paid on this loan's own ledger (member + type + case, never the
@@ -480,13 +464,6 @@ export class LoanQueryService {
             let principalPool = parseFloat(paidRows[0]?.principal_paid) || 0;
             const loanIsClosed = !!loanMaster.consolidated_into_loancaseno
                 || (parseFloat(loanMaster.balance) <= 0.005 && principalPool > 0);
-
-            // Create a map of payment status by year-month
-            const paymentStatusMap = new Map();
-            demandRecords.forEach((record: any) => {
-                const key = `${record.year}-${record.month}`;
-                paymentStatusMap.set(key, record.status);
-            });
 
             // The instalments as the society bills them: equal principal, the loan's own interest (see emi-chart-rows.util).
             const startDate = new Date(loanMaster.payment_date);
@@ -531,8 +508,8 @@ export class LoanQueryService {
                 dueDate.setDate(Math.max(1, Math.min(graceDayOfMonth, realDaysInDueMonth)));
 
                 // Determine payment status
-                const yearMonth = `${dueDate.getFullYear()}-${dueDate.getMonth() + 1}`;
-                let status = paymentStatusMap.get(yearMonth) || 'Pending';
+                // ES-784: a demand row only says money was demanded, not paid; status comes from this loan's own repayments only.
+                let status = 'Pending';
 
                 // The loan's own payments settle installments oldest first.
                 if (status !== 'Paid' && principalPool >= principalAmount - 0.5) {

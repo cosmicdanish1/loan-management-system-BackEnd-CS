@@ -71,9 +71,10 @@ describe('ES-718: Member Statement counts the balances carried into the ledger',
       .mockResolvedValueOnce([{ count: '0' }]) // count
       .mockResolvedValueOnce([]) // transactions
       .mockResolvedValueOnce([{ share: 100, md: 1344, cd: 72744, md1: 2856 }]) // fundsmaster
+      .mockResolvedValueOnce([{ rln: 0, aln: 0 }]) // ES-892 loan openings
       .mockResolvedValueOnce([{ code: 'L1001', head_name: 'SHARE VALUE' }, { code: 'L1004', head_name: 'COMPULSORY DEPOSIT' }]); // head names
     const r: any = await new (MemberReportsService as any)({ query: q }).getMemberStatement({ memberNo: '30001358', fromDate: '2000-01-01', toDate: '2027-03-31' });
-    expect(r.openings).toEqual({ L1001: 100, L1002: 1344, L1004: 72744, L1045: 2856 });
+    expect(r.openings).toEqual({ A1002: 0, A1047: 0, L1001: 100, L1002: 1344, L1004: 72744, L1045: 2856 });
     expect(r.headNames).toEqual({ L1001: 'SHARE VALUE', L1004: 'COMPULSORY DEPOSIT' });
     expect(r.transactions).toEqual([]);
     expect(String(q.mock.calls[3][0])).toContain('fundsmaster');
@@ -84,6 +85,6 @@ describe('ES-718: Member Statement counts the balances carried into the ledger',
       .mockResolvedValueOnce([{ mbno: '1', member_name: 'A', office_name: 'O' }]).mockResolvedValueOnce([{ count: '0' }]).mockResolvedValueOnce([])
       .mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     const r: any = await new (MemberReportsService as any)({ query: q }).getMemberStatement({ memberNo: '1' });
-    expect(r.openings).toEqual({ L1001: 0, L1002: 0, L1004: 0, L1045: 0 });
+    expect(r.openings).toEqual({ A1002: 0, A1047: 0, L1001: 0, L1002: 0, L1004: 0, L1045: 0 });
   });
 });

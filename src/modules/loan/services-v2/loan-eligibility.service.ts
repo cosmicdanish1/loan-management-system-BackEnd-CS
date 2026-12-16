@@ -203,6 +203,27 @@ export class LoanEligibilityService {
         }
     }
 
+    /**
+     * ES-802: THE maximum total exposure for a loan type, used by the application, the sanction and the eligibility panel.
+     * The Max Amount on the type's own card in Modify Business Rules (busrules.rlnmaxloanamt / alnmaxloanamt) wins; a card
+     * left empty or zero falls back to the general RULE_LOAN_R_MAX_LIMIT. Before, the application used the card and the
+     * sanction used the general limit for every type, so the two screens disagreed.
+     */
+    async getMaxExposureLimit(loanType?: string): Promise<number> {
+        const type = (loanType || '').toString().trim().toUpperCase();
+        const cardCol = ({ RLN: 'rlnmaxloanamt', ALN: 'alnmaxloanamt' } as Record<string, string>)[type];
+        if (cardCol) {
+            try {
+                const r = await this.dataSource.query(`SELECT ${cardCol} AS max_amt FROM busrules ORDER BY appdate DESC LIMIT 1`);
+                const cardMax = Number(r?.[0]?.max_amt) || 0;
+                if (cardMax > 0) return cardMax;
+            } catch (e: any) {
+                this.logger.warn(`Could not read the ${type} limit from Business Rules, using the general limit: ${e.message}`);
+            }
+        }
+        return this.getRule('RULE_LOAN_R_MAX_LIMIT');
+    }
+
     private exemptResult(loanAmount: number, message: string): EligibilityStatus {
         return {
             ruleApplies: false,
@@ -323,7 +344,7 @@ export class LoanEligibilityService {
         }
 
         const [maxLimit, rdPct, sharePct, shortfallMode, limitCalc, rdHeadCode, shareHeadCode] = await Promise.all([
-            this.getRule('RULE_LOAN_R_MAX_LIMIT'),
+            this.getMaxExposureLimit(loanType),
             this.getRule('RULE_LOAN_R_RD_PCT'),
             this.getRule('RULE_LOAN_R_SHARE_PCT'),
             this.getRule('RULE_LOAN_R_SHORTFALL_MODE'),
@@ -663,7 +684,7 @@ export class LoanEligibilityService {
         const type = (loanType || '').toString().trim().toUpperCase();
         if (type === 'ELN') return;
         if (!(await this.isEligibilityRuleApplicable(type))) return;
-        const [maxLimit, limitCalc] = await Promise.all([this.getRule('RULE_LOAN_R_MAX_LIMIT'), this.getRule('RULE_LOAN_R_LIMIT_CALC')]);
+        const [maxLimit, limitCalc] = await Promise.all([this.getMaxExposureLimit(type), this.getRule('RULE_LOAN_R_LIMIT_CALC')]);
         if (limitCalc === 'NEW_ONLY') return;
         const [existing, sanctionedNotPaid] = await Promise.all([
             this.getExistingOutstanding(memberNo, type),

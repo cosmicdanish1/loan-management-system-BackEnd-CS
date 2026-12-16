@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL, isCreditType, isDebitType } from './ledger-types';
 import { DataSource } from 'typeorm';
+import { loanHeadOpeningSql } from '../../loan/loan-opening-balance';
 import { parseSafeDate } from '../../shared/utils/date-utils';
 
 /**
@@ -156,8 +157,16 @@ export class MemberReportsService {
          FROM fundsmaster WHERE mbno::numeric = $1::numeric`,
       [memberNo],
     );
+    // ES-892: loans carried into the ledger live in loan_master.openbalance (no ledger disbursement row); without them a repaid
+    // loan printed a negative balance. Same one-opening-per-loan-type rule as the Member Ledger.
+    const loanOpen = await this.dataSource.query(
+      `SELECT ${loanHeadOpeningSql('$1::numeric', 'true')} AS rln, ${loanHeadOpeningSql('$1::numeric', 'false')} AS aln`,
+      [memberNo],
+    );
     const f = Array.isArray(funds) ? funds[0] : undefined;
     const openings = {
+      A1002: Math.round((Number(loanOpen?.[0]?.rln) || 0) * 100) / 100,
+      A1047: Math.round((Number(loanOpen?.[0]?.aln) || 0) * 100) / 100,
       L1001: Math.round((Number(f?.share) || 0) * 100) / 100,
       L1002: Math.round((Number(f?.md) || 0) * 100) / 100,
       L1004: Math.round((Number(f?.cd) || 0) * 100) / 100,
@@ -373,67 +382,107 @@ export class MemberReportsService {
   }
 
   /**
-   * Get annual member statement (from annualstatement table)
+   * Annual member statement as on a date (ES-951).
+   *
+   * It used to read the annualstatement table, which nothing ever fills, so the report was always empty and the As-on
+   * date was ignored. It is now worked out from the live balances for the chosen date: the member's CURRENT stored
+   * balance (member_balances, loan_master) is wound back by what the ledger / loan repayment ledger moved AFTER the date.
+   * "Op" figures are the same thing as on the day before the financial year (the one that contains the date) started.
+   *   Thrift = compulsory deposit (L1004), thrift interest = the year's interest credited to it,
+   *   Share = L1001, Welfare = FRS balance (MD L1002 + MD1 L1045),
+   *   Regular loan = RLN loans, Term loan = every other loan type; only loans paid out on or before the date count.
+   * A date before the migration is only as good as the ledger history that exists for the member.
    */
-  async getAnnualMemberStatement(dto: { wingNo?: string; officeNo?: string }) {
+  async getAnnualMemberStatement(dto: { wingNo?: string; officeNo?: string; asOnDate?: string }) {
     const { wingNo, officeNo } = dto;
+    const asOnText = String(dto.asOnDate ?? '').trim().slice(0, 10);
+    const asOn = /^\d{4}-\d{2}-\d{2}$/.test(asOnText) ? asOnText : null;
 
-    let query = `
-      SELECT 
-        a.accno as "accountNo",
-        COALESCE(a.op_triftamt, 0) as "opThriftAmount",
-        COALESCE(a.cur_triftamt, 0) as "curThriftAmount",
-        COALESCE(a.cur_tfintrec, 0) as "curThriftInterest",
-        COALESCE(a.op_tfintrec, 0) as "opThriftInterest",
-        COALESCE(a.op_shareamt, 0) as "opShareAmount",
-        COALESCE(a.cur_shareamt, 0) as "curShareAmount",
-        COALESCE(a.op_wfamt, 0) as "opWelfareAmount",
-        COALESCE(a.cur_wfamt, 0) as "curWelfareAmount",
-        COALESCE(a.rlbalance, 0) as "regularLoanBalance",
-        COALESCE(a.tlbalance, 0) as "termLoanBalance",
-        mm.mbno as "memberNo",
-        REGEXP_REPLACE(TRIM(COALESCE(mm.f_name, '') || ' ' || COALESCE(mm.m_name, '') || ' ' || COALESCE(mm.l_name, '')), '\\s+', ' ', 'g') as "memberName",
-        mm.wingno as "wingNo",
-        mm.officeno as "officeNo"
-      FROM annualstatement a
-      LEFT JOIN member_master mm ON a.accno::text = mm.mbno::text
-      WHERE 1=1
-    `;
+    // the financial year that holds the date (yearend), else the April-March year of the date
+    const asOnDate: string = asOn ?? (await this.dataSource.query(`SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS d`))[0].d;
+    const fy = await this.dataSource.query(
+      `SELECT to_char(start_date::date, 'YYYY-MM-DD') AS s FROM yearend WHERE $1::date BETWEEN start_date::date AND end_date::date ORDER BY start_date LIMIT 1`,
+      [asOnDate],
+    );
+    const y = Number(asOnDate.slice(0, 4)); const m = Number(asOnDate.slice(5, 7));
+    const fyStart: string = fy[0]?.s ?? `${m >= 4 ? y : y - 1}-04-01`;
 
-    const params: any[] = [];
+    const params: any[] = [asOnDate, fyStart];
+    let filter = '';
+    if (wingNo) { params.push(wingNo); filter += ` AND mm.wingno = $${params.length}`; }
+    if (officeNo) { params.push(officeNo); filter += ` AND mm.officeno::text = $${params.length}`; }
 
-    if (wingNo) {
-      query += ` AND mm.wingno = $${params.length + 1}`;
-      params.push(wingNo);
-    }
-
-    if (officeNo) {
-      query += ` AND mm.officeno::text = $${params.length + 1}`;
-      params.push(officeNo);
-    }
-
-    query += ` ORDER BY mm.mbno`;
-
+    const query = `
+      WITH mv AS (
+        SELECT l.mbno,
+          SUM(CASE WHEN l.code='L1004' AND l.trans_date::date > $1::date THEN s.v ELSE 0 END) AS cd_after_cur,
+          SUM(CASE WHEN l.code='L1004' THEN s.v ELSE 0 END)                                    AS cd_after_op,
+          SUM(CASE WHEN l.code='L1001' AND l.trans_date::date > $1::date THEN s.v ELSE 0 END) AS sh_after_cur,
+          SUM(CASE WHEN l.code='L1001' THEN s.v ELSE 0 END)                                    AS sh_after_op,
+          SUM(CASE WHEN l.code IN ('L1002','L1045') AND l.trans_date::date > $1::date THEN s.v ELSE 0 END) AS wf_after_cur,
+          SUM(CASE WHEN l.code IN ('L1002','L1045') THEN s.v ELSE 0 END)                                    AS wf_after_op,
+          SUM(CASE WHEN l.code='L1004' AND l.trans_date::date BETWEEN $2::date AND $1::date
+                    AND l.trans_type='CR' AND l.narration ILIKE '%INTT ON%COMPULSORY%' THEN l.trans_amt ELSE 0 END) AS cd_intt_cur
+        FROM ledger l
+        CROSS JOIN LATERAL (SELECT CASE l.trans_type WHEN 'CR' THEN l.trans_amt WHEN 'DR' THEN -l.trans_amt ELSE 0 END AS v) s
+        WHERE l.code IN ('L1004','L1001','L1002','L1045') AND l.mbno > 0
+          AND l.trans_date::date >= $2::date -- everything that moved since the day before the year began
+        GROUP BY l.mbno
+      ),
+      ln AS (
+        SELECT lm.mbno,
+          SUM(CASE WHEN UPPER(lm.loantype)='RLN' THEN lm.balance::numeric + COALESCE(r.after_cur,0) ELSE 0 END) AS rl_cur,
+          SUM(CASE WHEN UPPER(lm.loantype)<>'RLN' THEN lm.balance::numeric + COALESCE(r.after_cur,0) ELSE 0 END) AS tl_cur
+        FROM loan_master lm
+        LEFT JOIN LATERAL (SELECT SUM(principal_amount) AS after_cur FROM loan_repayment_ledger rl
+                            WHERE rl.mbno = lm.mbno AND rl.loancaseno::text = lm.loancaseno::text AND rl.payment_date > $1::date) r ON true
+        WHERE lm.payment_date::date <= $1::date
+        GROUP BY lm.mbno
+      )
+      SELECT mm.mbno AS "memberNo",
+        REGEXP_REPLACE(TRIM(COALESCE(mm.f_name,'') || ' ' || COALESCE(mm.m_name,'') || ' ' || COALESCE(mm.l_name,'')), '\\s+', ' ', 'g') AS "memberName",
+        mm.wingno AS "wingNo", mm.officeno AS "officeNo",
+        COALESCE(mb.compulsory_deposit,0) - COALESCE(mv.cd_after_cur,0) AS "curThriftAmount",
+        COALESCE(mb.compulsory_deposit,0) - COALESCE(mv.cd_after_op,0)  AS "opThriftAmount",
+        COALESCE(mv.cd_intt_cur,0)                                      AS "curThriftInterest",
+        COALESCE(mb.shares,0) - COALESCE(mv.sh_after_cur,0)             AS "curShareAmount",
+        COALESCE(mb.shares,0) - COALESCE(mv.sh_after_op,0)              AS "opShareAmount",
+        COALESCE(mb.frsbalance,0) - COALESCE(mv.wf_after_cur,0)         AS "curWelfareAmount",
+        COALESCE(mb.frsbalance,0) - COALESCE(mv.wf_after_op,0)          AS "opWelfareAmount",
+        COALESCE(ln.rl_cur,0) AS "regularLoanBalance",
+        COALESCE(ln.tl_cur,0) AS "termLoanBalance"
+      FROM member_master mm
+      LEFT JOIN member_balances mb ON mb.mbno::numeric = mm.mbno::numeric
+      LEFT JOIN mv ON mv.mbno = mm.mbno
+      LEFT JOIN ln ON ln.mbno = mm.mbno
+      WHERE (COALESCE(mb.compulsory_deposit,0) <> 0 OR COALESCE(mb.shares,0) <> 0 OR COALESCE(mb.frsbalance,0) <> 0
+             OR mv.mbno IS NOT NULL OR ln.mbno IS NOT NULL)${filter}
+      ORDER BY mm.mbno`;
     const result = await this.dataSource.query(query, params);
+    const n = (v: any) => Math.round((parseFloat(v) || 0) * 100) / 100;
+    // a member whose every figure is zero on that date has nothing to show
+    const rows = result.filter((r: any) => ['curThriftAmount', 'opThriftAmount', 'curThriftInterest', 'curShareAmount', 'opShareAmount', 'curWelfareAmount', 'opWelfareAmount', 'regularLoanBalance', 'termLoanBalance'].some((k) => n(r[k]) !== 0));
 
     // Fetch Society Details
     const societyDetails = await this.dataSource.query('SELECT * FROM society_details LIMIT 1');
     const society = societyDetails[0] || {};
 
     return {
-      reportData: result.map((item, index) => ({
+      asOnDate,
+      financialYearStart: fyStart,
+      reportData: rows.map((item: any, index: number) => ({
         key: index.toString(),
-        accountNo: item.accountNo,
-        opThriftAmount: parseFloat(item.opThriftAmount) || 0,
-        curThriftAmount: parseFloat(item.curThriftAmount) || 0,
-        curThriftInterest: parseFloat(item.curThriftInterest) || 0,
-        opThriftInterest: parseFloat(item.opThriftInterest) || 0,
-        opShareAmount: parseFloat(item.opShareAmount) || 0,
-        curShareAmount: parseFloat(item.curShareAmount) || 0,
-        opWelfareAmount: parseFloat(item.opWelfareAmount) || 0,
-        curWelfareAmount: parseFloat(item.curWelfareAmount) || 0,
-        regularLoanBalance: parseFloat(item.regularLoanBalance) || 0,
-        termLoanBalance: parseFloat(item.termLoanBalance) || 0,
+        accountNo: item.memberNo,
+        opThriftAmount: n(item.opThriftAmount),
+        curThriftAmount: n(item.curThriftAmount),
+        curThriftInterest: n(item.curThriftInterest),
+        opThriftInterest: 0, // the previous year's interest is already inside the opening thrift balance
+        opShareAmount: n(item.opShareAmount),
+        curShareAmount: n(item.curShareAmount),
+        opWelfareAmount: n(item.opWelfareAmount),
+        curWelfareAmount: n(item.curWelfareAmount),
+        regularLoanBalance: n(item.regularLoanBalance),
+        termLoanBalance: n(item.termLoanBalance),
         memberNo: item.memberNo,
         memberName: item.memberName,
       })),
