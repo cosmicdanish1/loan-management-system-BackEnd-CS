@@ -602,3 +602,36 @@ describe('ES-591: import strictness (Modify Business Rules)', () => {
     expect(result.skippedDetails[0].reason).toContain('No member found');
   });
 });
+
+// ES-832: a bad amount is an Error row (it used to stay Valid, read as 0, and the save wiped the member's earlier demand)
+describe('DemandImportService bad amounts (ES-832)', () => {
+  const row = (over: any[]) => workbook([[1, '2604', 'C1', '1001', 'PS1', 'Asha', ...over]]);
+  it('a negative amount makes the row an Error, even when TOTAL is 0', async () => {
+    const { service } = build();
+    const r = await service.previewFromBuffer(row([0, -5, 0, 0, 0]));
+    expect(r.rows[0].status).toBe('Error');
+    expect(r.rows[0].remarks).toMatch(/non-negative/);
+    expect(r.errorCount).toBe(1);
+  });
+  it('a text amount makes the row an Error', async () => {
+    const { service } = build();
+    const r = await service.previewFromBuffer(row([0, 'abc', 0, 0, 0]));
+    expect(r.rows[0].status).toBe('Error');
+  });
+  it('an absurdly large amount is refused (more than one crore)', async () => {
+    const { service } = build();
+    const r = await service.previewFromBuffer(row([1e15, 1e15, 0, 0, 0]));
+    expect(r.rows[0].status).toBe('Error');
+    expect(r.rows[0].remarks).toMatch(/maximum/);
+  });
+  it('a good row stays Valid', async () => {
+    const { service } = build();
+    const r = await service.previewFromBuffer(row([130, 10, 100, 0, 20]));
+    expect(r.rows[0].status).toBe('Valid');
+  });
+  it('a period outside 2000-2100 is not saved', async () => {
+    const { service } = build();
+    await expect(service.saveRows(4, 2060 + 50, [previewRow()])).rejects.toThrow(/between 2000 and 2100/);
+    await expect(service.saveRows(13, 2026, [previewRow()])).rejects.toThrow(/month/);
+  });
+});

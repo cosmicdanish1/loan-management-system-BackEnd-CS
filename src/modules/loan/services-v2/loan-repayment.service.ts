@@ -1,7 +1,7 @@
 import { assertNoPendingVoucher, lockLoanForPendingVoucher } from './loan-pending-voucher.util';
 import { penalPrefixForLoanType } from './loan-rate-defaults.util';
 import { computeApClosureInterest } from './loan-closure.util';
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { assertOneOpenLoanType } from './loan-case-pick';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { DataSource, QueryRunner } from 'typeorm';
@@ -244,6 +244,8 @@ interface LoanPenaltyPolicy {
 
 @Injectable()
 export class LoanRepaymentService {
+    private readonly logger = new Logger('LoanRepaymentService');
+
     constructor(
         private readonly dataSource: DataSource,
         private readonly loanEligibility: LoanEligibilityService,
@@ -308,7 +310,8 @@ export class LoanRepaymentService {
             if (v === null || v === undefined) return null;
             const n = Number(v);
             return Number.isFinite(n) && n >= 0 ? n : null;
-        } catch {
+        } catch (e) {
+            this.logger.warn('Could not read loan_master.penal_override, Business Rules apply: ' + (e as Error)?.message);
             return null;   // column not created yet (migration pending): Business Rules apply
         }
     }
@@ -405,7 +408,8 @@ export class LoanRepaymentService {
                 `SELECT ${prefix}gracedays AS g FROM busrules ORDER BY appdate DESC, srno DESC NULLS LAST LIMIT 1`,
             );
             return parseInt(rows[0]?.g, 10) || 0;
-        } catch {
+        } catch (e) {
+            this.logger.warn('Could not read the grace days from busrules, using 0 days: ' + (e as Error)?.message);
             return 0;
         }
     }
@@ -424,7 +428,8 @@ export class LoanRepaymentService {
                 `SELECT value FROM system_configs WHERE key = 'RULE_LOAN_NEXT_MONTH_ALLOW_NR' AND "isActive" = true LIMIT 1`,
             );
             return !rows.length || ['true', '1', 'yes'].includes(String(rows[0]?.value ?? '').toLowerCase());
-        } catch {
+        } catch (e) {
+            this.logger.warn('Could not read RULE_LOAN_NEXT_MONTH_ALLOW_NR, assuming allowed: ' + (e as Error)?.message);
             return true;
         }
     }
@@ -440,7 +445,8 @@ export class LoanRepaymentService {
                 `SELECT value FROM system_configs WHERE key = 'RULE_LOAN_CLOSURE_GRACE_ENABLED' AND "isActive" = true LIMIT 1`,
             );
             return ['true', '1', 'yes'].includes(String(rows[0]?.value ?? '').toLowerCase());
-        } catch {
+        } catch (e) {
+            this.logger.warn('Could not read RULE_LOAN_CLOSURE_GRACE_ENABLED, assuming off: ' + (e as Error)?.message);
             return false;
         }
     }
@@ -814,12 +820,15 @@ export class LoanRepaymentService {
         // month, no further penalty is ever computed for that same due
         // month's remaining principal, no matter how long it's still short.
         const penalizedMonthsRows = await queryRunner.query(
-            `SELECT DISTINCT payment_month, payment_year FROM loan_repayment_ledger
-             WHERE loancaseno = $1 AND mbno = $2 AND loantype = $3 AND payment_date <= $4 AND penal_amount > 0`,
+            `SELECT payment_month, payment_year, SUM(penal_amount)::float8 AS penal_paid FROM loan_repayment_ledger
+             WHERE loancaseno = $1 AND mbno = $2 AND loantype = $3 AND payment_date <= $4 AND penal_amount > 0
+             GROUP BY payment_month, payment_year`,
             [loancaseno, loan.mbno, loan.loantype, asOfDate],
         );
-        const alreadyPenalizedMonths = new Set<string>(
-            penalizedMonthsRows.map((r: any) => `${r.payment_month}-${r.payment_year}`),
+        // ES-827: how much of each month's penalty has been PAID, not just whether any was. A part payment used to make
+        // the whole penalty vanish (any penal row at all zeroed it); now only the paid part is taken off.
+        const alreadyPenalizedMonths = new Map<string, number>(
+            penalizedMonthsRows.map((r: any) => [`${r.payment_month}-${r.payment_year}`, Number(r.penal_paid) || 0] as [string, number]),
         );
 
         // Recovery order is penal → interest → principal, so principal is always
@@ -1032,8 +1041,10 @@ export class LoanRepaymentService {
                 monthsOverdue = tierResult.monthsOverdue;
                 // This due month already had a penalty charged against it in an earlier visit — don't charge a
                 // second one on whatever principal crumb that earlier penalty's own collection left behind.
-                const alreadyPenalized = alreadyPenalizedMonths.has(`${dueDate.getMonth() + 1}-${dueDate.getFullYear()}`);
-                penalDue = alreadyPenalized ? 0 : tierResult.penalDue;
+                // ES-827: what is still owed of it is the penalty now minus what was paid (never below zero, so the crumb
+                // left behind by a fully collected penalty still earns no second one).
+                const penalPaid = alreadyPenalizedMonths.get(`${dueDate.getMonth() + 1}-${dueDate.getFullYear()}`) ?? 0;
+                penalDue = penalPaid > 0 ? Math.max(0, Math.round((tierResult.penalDue - penalPaid) * 100) / 100) : tierResult.penalDue;
             }
 
             result.push({
@@ -1118,7 +1129,8 @@ export class LoanRepaymentService {
                 installments: Array.isArray(r.applied_installments) ? r.applied_installments : [],
                 postedBy: r.posted_by, createdAt: r.created_at,
             }));
-        } catch {
+        } catch (e) {
+            this.logger.warn('Could not read the excess-payment history for case ' + loancaseno + ', returning none: ' + (e as Error)?.message);
             return [];
         }
     }

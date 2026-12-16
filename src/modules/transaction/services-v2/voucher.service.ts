@@ -6,6 +6,7 @@ import { NotificationService } from '../../notification/services/notification.se
 import { NotificationChannel } from '../../notification/entities/notification-log.entity';
 import { parseBusinessDate } from '../../shared/utils/date-utils';
 import { assertPostingDateOpen, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
+import { assertBankHead } from '../../loan/services-v2/loan-pending-voucher.util';
 import { LoanReagreementService } from '../../loan/services-v2/reagreement/loan-reagreement.service';
 import { principalHeadForLoanType, wrongLoanLineHead, REGULAR_LOAN_HEAD, EMERGENCY_LOAN_HEAD } from '../../loan/loan-interest-heads';
 
@@ -81,6 +82,13 @@ export class VoucherService {
                     throw new BadRequestException(`Entry ${i + 1}: amount can have at most 2 decimal places.`);
                 }
             }
+            // ES-904: the remarks are free text; the posting path is chosen from tags the SERVER writes into them
+            // (LOAN_CASE:, SIGN:, PAY_MODE:, BANK:, REAGREEMENT: ...), so a typed tag must never be accepted.
+            const userRemarks = String(dto.remarks ?? '').trim();
+            if (userRemarks.includes('|') || /\b(LOAN_CASE|SIGN|PAY_MODE|BANK|REAGREEMENT|OLD_CASE|NEW_CASE|ECASE|RCASE|RECEIPT_TYPE|PAYROLL_POSTING|MBT_DEBIT|MBT_CREDIT|NEW_MEMBER_CD|SOURCE)\s*:/i.test(userRemarks)) {
+                throw new BadRequestException("Remarks cannot contain '|' or system tags such as LOAN_CASE:, SIGN: or PAY_MODE:. Write plain text.");
+            }
+            dto.remarks = userRemarks;
             dto.voucherDate = parseBusinessDate(dto.voucherDate, 'Voucher date');
             if (dto.chequeDate) dto.chequeDate = parseBusinessDate(dto.chequeDate, 'Cheque date', 365);
             if (dto.memberId !== undefined && dto.memberId !== null && dto.memberId !== '') {
@@ -100,6 +108,20 @@ export class VoucherService {
                 const knownSet = new Set(known.map((h: any) => h.code.toString().trim()));
                 const unknown = entryCodes.filter(c => !knownSet.has(c));
                 if (unknown.length > 0) throw new BadRequestException(`Unknown head code(s): ${unknown.join(', ')}`);
+            }
+
+            // ES-859: the payment method decides cash or bank; the bank head is checked before anything is written.
+            const payMethod = String(dto.paymentMethod ?? '').trim().toUpperCase();
+            if (payMethod !== 'CASH' && payMethod !== 'BANK') throw new BadRequestException('paymentMethod must be CASH or BANK.');
+            dto.paymentMethod = payMethod;
+            if (payMethod === 'BANK') {
+                const bankHead = String(dto.bankCode || dto.receiveIntoCode || '').trim();
+                if (!bankHead) throw new BadRequestException('Bank mode requires bankCode (the bank head to debit/credit).');
+                await assertBankHead(queryRunner, bankHead);
+                dto.bankCode = bankHead;
+                // Pass reads this tag (not the typed remarks) to post the voucher as a bank transfer, not cash
+                dto.remarks = (dto.remarks ? dto.remarks : '') + `|PAY_MODE:BANK|BANK:${bankHead}`;
+                dto.bankName = dto.bankName || bankHead;
             }
 
             // 1. Get sequential voucher number
@@ -173,6 +195,7 @@ export class VoucherService {
             if (!counterCode) {
                 throw new BadRequestException('Bank mode requires bankCode (the bank head to debit/credit).');
             }
+            if (!isCashMode) await assertBankHead(queryRunner, counterCode); // ES-814: the cash / bank counter leg must be a real bank head
             const isReceipt = dto.voucherType !== 'PAYMENT';
             const counterTransNo = await this.getNextId(queryRunner, 'transactions');
             await queryRunner.query(`
@@ -282,6 +305,7 @@ export class VoucherService {
             if (paidByBank && !bankHead) {
                 throw new BadRequestException('A loan paid by bank needs the bank account (bank head) it is paid from.');
             }
+            if (paidByBank) await assertBankHead(queryRunner, bankHead); // ES-814: same class, the payout must leave from a real bank head
 
             // The voucher pays the sanctioned amount; a client amount may only be lower, never more than sanctioned (ES-319)
             const sanctioned = round2(parseFloat(loan.sanctioned_amt.toString().replace(/[^0-9.-]+/g, "")));

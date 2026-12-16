@@ -13,10 +13,29 @@ import { redactText } from './redact';
 function redactValue<T>(value: T): T {
   if (value === undefined || value === null) return value;
   try {
-    return JSON.parse(redactText(JSON.stringify(value)));
+    return walkRedact(value, 0) as T;
   } catch {
-    return value;
+    return '[REDACTED: could not be sanitised]' as unknown as T; // fail closed, never store the raw value
   }
+}
+
+/** Redacts an object tree without a JSON round-trip: the old stringify -> redactText -> parse approach threw when a
+ *  string VALUE held a 'key: value' pattern (the replacement adds quotes), and then stored the raw object (ES-1092).
+ *  A key is judged by the same patterns as text (so password/token/bankAccount/mobile/... stay covered); a string
+ *  value is cleaned as text. */
+export function walkRedact(v: unknown, depth: number): unknown {
+  if (v === null || v === undefined) return v;
+  if (typeof v === 'string') return redactText(v);
+  if (typeof v !== 'object') return v;
+  if (depth > 12) return '[truncated]';
+  if (Array.isArray(v)) return v.map((x) => walkRedact(x, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    const probe = `"${k}":"x"`;
+    if (val !== null && typeof val !== 'object' && redactText(probe) !== probe) out[k] = '[REDACTED]';
+    else out[k] = walkRedact(val, depth + 1);
+  }
+  return out;
 }
 
 export type ServiceLogLevel = 'info' | 'warn' | 'error';

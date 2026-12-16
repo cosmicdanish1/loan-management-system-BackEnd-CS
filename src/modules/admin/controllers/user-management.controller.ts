@@ -118,6 +118,7 @@ export class UserManagementController {
     return this.userManagementService.getRolePermissions();
   }
 
+  @RequireMenuAction('USER_MANAGEMENT') // ES-786: reading needs the window right too, not only changing
   @Get('activities')
   @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER)
   @RequirePermissions(UserPermission.MANAGE_USERS)
@@ -154,7 +155,7 @@ export class UserManagementController {
     @CurrentUser() actor: any,
   ) {
     const target: any = await this.userManagementService.findUserById(id).catch(() => null);
-    const result = await this.userManagementService.setUserMenuRights(id, body?.menuIds);
+    const result = await this.userManagementService.setUserMenuRights(id, body?.menuIds, Number(actor?.id ?? actor?.userid));
     try {
       AlertBridge.get()?.userChanged({ by: actor?.username, username: target?.username ?? `#${id}`, changes: ['window rights'] });
     } catch { /* alerting must never affect user admin */ }
@@ -295,6 +296,7 @@ export class UserManagementController {
     return updated;
   }
 
+  @RequireMenuAction('USER_MANAGEMENT')
   @Post(':id/activities')
   @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER)
   @RequirePermissions(UserPermission.MANAGE_USERS)
@@ -319,6 +321,7 @@ export class UserManagementController {
     return this.userManagementService.logUserActivity(id, seen);
   }
 
+  @RequireMenuAction('USER_MANAGEMENT')
   @Get(':id/activities')
   @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER)
   @RequirePermissions(UserPermission.MANAGE_USERS)
@@ -339,6 +342,7 @@ export class UserManagementController {
     return this.userManagementService.getUserActivities(id, page, limit);
   }
 
+  @RequireMenuAction('USER_MANAGEMENT')
   @Get(':id/login-history')
   @Roles(UserRole.ADMIN, UserRole.BRANCH_MANAGER)
   @RequirePermissions(UserPermission.MANAGE_USERS)

@@ -10,6 +10,7 @@ import {
 } from './dto/search-params.dto';
 import { UpdateUserPreferenceDto } from './dto/update-user-preference.dto';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { RoleGuard } from '../auth/guards/role.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../auth/entities/user.entity';
@@ -157,6 +158,7 @@ export class UtilitiesController {
     };
   }
 
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-877
   @Get('system-settings/:key')
   @ApiOperation({ summary: 'Get global system setting' })
   async getSystemSetting(@Param('key') key: string) {
@@ -181,25 +183,8 @@ export class UtilitiesController {
     };
   }
 
-  @RequireMenuAction('MEMBER_BALANCE_TRANSFER', 'MODIFY_MEMBER_BAL') // ES-464
-  @Post('balance-transfer')
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth('JWT-auth')
-  @ApiOperation({ summary: 'Process a manual balance transfer between accounts' })
-  async processBalanceTransfer(
-    @Body() body: {
-      fromAccount: string;
-      toAccount: string;
-      amount: number;
-      transferDate: string;
-      description: string;
-    },
-    @Req() req: any,
-  ) {
-    const username = req.user?.susername || req.user?.username || 'system';
-    const result = await this.utilitiesService.processBalanceTransfer(body, username);
-    return result;
-  }
+  // ES-938: POST /utilities/balance-transfer was removed. It wrote ledger rows (head OTH) with no voucher, Pass or balance
+  // check. Member Balance Transfer works only through /transactions/member-balance-transfer (staged, passed, reversible).
 
   @Get('head-master')
   @UseGuards(JwtAuthGuard)

@@ -6,7 +6,7 @@ const dto = (rows: any[], over: Partial<Record<string, any>> = {}): any => ({
   transferType: 'headToHead', narration: 'test', rows, ...over,
 });
 
-const build = (opts: { heads?: string[]; members?: number[]; inactive?: number[]; fail?: string; working?: string | null; closedYear?: boolean; policy?: 'WORKING' | 'SYSTEM' } = {}) => {
+const build = (opts: { heads?: string[]; members?: number[]; inactive?: number[]; fail?: string; working?: string | null; closedYear?: boolean; policy?: 'WORKING' | 'SYSTEM'; balance?: number } = {}) => {
   const calls: Array<{ sql: string; params?: any[] }> = [];
   const qr: any = {
     connect: jest.fn().mockResolvedValue(undefined),
@@ -33,6 +33,7 @@ const build = (opts: { heads?: string[]; members?: number[]; inactive?: number[]
       if (/SELECT mbno(, isactive)? FROM member_master/.test(sql)) {
         return (params?.[0] || []).filter((m: number) => (opts.members ?? [1001]).includes(Number(m))).map((m: number) => ({ mbno: m, isactive: (opts.inactive ?? []).includes(Number(m)) ? 'N' : 'Y' }));
       }
+      if (/FROM member_balances WHERE mbno/.test(sql)) return [{ bal: opts.balance ?? 1_000_000 }]; // ES-867
       if (opts.fail && sql.includes(opts.fail)) throw new Error('db down');
       return [];
     }),
@@ -96,6 +97,19 @@ describe('JournalTransferService member-to-member', () => {
       { code: 'A1005', debit: 0.1, credit: 0 }, { code: 'A1005', debit: 0.2, credit: 0 }, { code: 'L1001', debit: 0, credit: 0.3 },
     ]));
     expect(res.success).toBe(true);
+  });
+});
+
+describe('JournalTransferService member balance pre-check (ES-867)', () => {
+  const rows = [{ mbno: 1001, code: 'L1004', debit: 10, credit: 0 }, { code: 'A1005', debit: 0, credit: 10 }];
+  it('refuses a debit larger than the member holds, with the amounts in the message, before anything is staged', async () => {
+    const { service, calls } = build({ heads: ['L1004', 'A1005'], balance: 4 });
+    await expect(service.postJournalEntry(dto(rows, { transferType: 'memberToMember' }))).rejects.toThrow(/holds only ₹4\.00 of CD \/ RD balance, so ₹10\.00 cannot be debited/);
+    expect(calls.some(c => c.sql.includes('INSERT INTO transactions'))).toBe(false);
+  });
+  it('lets a debit through when the member holds enough', async () => {
+    const { service } = build({ heads: ['L1004', 'A1005'], balance: 10 });
+    expect((await service.postJournalEntry(dto(rows, { transferType: 'memberToMember' }))).success).toBe(true);
   });
 });
 

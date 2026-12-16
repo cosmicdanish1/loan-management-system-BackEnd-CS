@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { AnalyticsBodyMiddleware } from './analytics-body.middleware';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserSession } from './entities/user-session.entity';
 import { PageVisit } from './entities/page-visit.entity';
@@ -22,4 +23,8 @@ import { AnalyticsTrackingController } from './controllers/analytics-tracking.co
   providers: [AnalyticsTrackingService],
   exports: [AnalyticsTrackingService],
 })
-export class AnalyticsModule {}
+export class AnalyticsModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(AnalyticsBodyMiddleware).forRoutes(AnalyticsTrackingController); // ES-878
+  }
+}

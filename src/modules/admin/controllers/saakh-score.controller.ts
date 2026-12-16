@@ -1,4 +1,6 @@
 import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../../auth/menu-action-map';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiParam } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RoleGuard } from '../../auth/guards/role.guard';
@@ -14,6 +16,7 @@ import { SaakhScoreService } from '../services/saakh-score.service';
 export class SaakhScoreController {
   constructor(private readonly saakhScoreService: SaakhScoreService) {}
 
+  @RequireMenuAction('SAAKH_SCORE', 'MEMBER_COMPLETE_DETAIL', 'LOAN_APP', 'MEMBER_MASTER') // ES-941
   @Get('saakh-score/:mbno')
   @RequirePermissions(UserPermission.READ_MEMBER)
   @ApiOperation({ summary: 'Calculate Saakh Score (member financial health index 0-10) for a member' })

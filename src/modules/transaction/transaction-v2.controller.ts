@@ -70,6 +70,7 @@ export class TransactionV2Controller {
         return this.voucherService.generateLoanVoucher({ ...(voucherData ?? {}), createdBy: req?.user?.username || 'SYSTEM' });
     }
 
+    @RequireMenuAction('PASS_TRANSACTIONS', 'RECEIPT_PAYMENT_VOUCHER_CREATION', 'RECEIPT_PAYMENT', 'VOUCHER_PAYMENT', 'JOURNAL_TRANSFER_ENTRY', 'LOAN_PAYMENT', 'LOAN_ENTRY', 'LOAN_REPAYMENT', 'LOAN_EARLY_CLOSURE', 'RECEIPT_PAYMENT_VOUCHER', 'JOURNAL_TRANSFER_VOUCHER') // ES-927
     @Get('vouchers/pending')
     @ApiOperation({ summary: 'Get all pending vouchers' })
     async getPendingVouchers() {
@@ -83,6 +84,7 @@ export class TransactionV2Controller {
         return this.voucherService.getRejectedVouchers(limit ? Number(limit) : 200);
     }
 
+    @RequireMenuAction('PASS_TRANSACTIONS', 'RECEIPT_PAYMENT_VOUCHER_CREATION', 'RECEIPT_PAYMENT', 'VOUCHER_PAYMENT', 'JOURNAL_TRANSFER_ENTRY', 'LOAN_PAYMENT', 'LOAN_ENTRY', 'LOAN_REPAYMENT', 'LOAN_EARLY_CLOSURE', 'RECEIPT_PAYMENT_VOUCHER', 'JOURNAL_TRANSFER_VOUCHER') // ES-927
     @Get('voucher/:voucherNo')
     @ApiOperation({ summary: 'Get voucher details by number' })
     async getVoucherDetails(@Param('voucherNo') voucherNo: string) {

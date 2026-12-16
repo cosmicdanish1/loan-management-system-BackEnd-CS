@@ -64,6 +64,14 @@ export class MemberBalanceTransferService {
         for (const c of codes) {
             if (!by.has(c)) throw new BadRequestException(`Head ${c} does not exist.`);
         }
+        // ES-871: the transfer takes a balance OFF the debit head and puts it on the credit head, which only works for heads
+        // that hold a credit balance (deposits, shares, MD / FRS). A debit-normal head (a loan, Cash in Hand, a bank) was
+        // debited again, doubling the loan instead of moving it, so these heads are refused.
+        for (const c of codes) {
+            if (isDebitNormal(by.get(c)?.pflag)) {
+                throw new BadRequestException(`Head ${c} cannot be used in a Member Balance Transfer: only deposit, share and similar heads that hold a credit balance can be moved (not loans, cash or bank heads).`);
+            }
+        }
         const type = (c: string) => String(by.get(c)?.headtype ?? '').trim() || 'OTH';
         return {
             debitNormal: { db: isDebitNormal(by.get(debitHead)?.pflag), cr: isDebitNormal(by.get(creditHead)?.pflag) },

@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { loanHeadOpeningSql } from '../loan-opening-balance';
 import { DataSource } from 'typeorm';
+import { postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { LoanRepaymentService } from './loan-repayment.service';
 import { LoanPaymentFlagService, WatchedLoan, EvaluateInput, LoanFlagCode } from './loan-payment-flag.service';
 
@@ -61,7 +62,8 @@ export class LoanPositionService {
     ) { }
 
     async getPosition(mbno: string, loancaseno: string, loantype?: string, asOfDate?: Date) {
-        const asOf = asOfDate && !isNaN(asOfDate.getTime()) ? asOfDate : new Date();
+        // ES-829: the same date the dues, the plan and the voucher use: the Day-End working date, not the PC clock
+        const asOf = asOfDate && !isNaN(asOfDate.getTime()) ? asOfDate : postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_REPAYMENT')).date);
         const loanRows = await this.dataSource.query(
             `SELECT mbno::text AS mbno, loancaseno::text AS loancaseno, loantype, loan_amt, balance, rate, no_of_instal, instal_amt,
                     intt_amount, delay_months, payment_date, payroll_lag_watch_until, payroll_lag_old_principal, payroll_lag_old_interest,
@@ -451,6 +453,14 @@ export class LoanPositionService {
     async acknowledge(body: {
         mbno: string; loancaseno: string; loantype?: string; code: string; date: string; amount: number; message?: string; username?: string; note?: string;
     }): Promise<{ success: boolean; message: string }> {
+        // ES-927: only a notice that is really raised on this loan right now can be marked as checked
+        // (the member, case, code, date and amount used to be accepted as typed, so a forged mark could hide a real notice).
+        const live = await this.getPosition(String(body.mbno), String(body.loancaseno), body.loantype);
+        const raised = (live?.notices || []).some((n: any) =>
+            n.code === body.code
+            && (n.date == null || String(n.date).slice(0, 10) === String(body.date).slice(0, 10))
+            && (n.amount == null || Math.abs(Number(n.amount) - Number(body.amount)) < 0.01));
+        if (!raised) throw new BadRequestException('That notice is not raised on this loan, so it cannot be marked as checked.');
         const existing = await this.dataSource.query(
             `SELECT id FROM loan_payment_flags WHERE source = 'ACK' AND mbno = $1::numeric AND loancaseno = $2 AND flag_code = $3
                 AND event_date = $4::date AND ABS(amount - $5) < 0.005 AND status = 'CHECKED' LIMIT 1`,

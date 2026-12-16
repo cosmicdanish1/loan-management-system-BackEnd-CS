@@ -15,6 +15,22 @@ import { safeStringify } from './safe-stringify';
  */
 let patched = false;
 
+/** Rows of a result are clipped before they are logged: a report query can return thousands of rows, which is what
+ *  made service_log_db_queries grow to 18-20 GB (ES-704/ES-747). The file keeps the first rows and the row count. */
+const MAX_LOGGED_ROWS = 20;
+const MAX_LOGGED_CHARS = 2000;
+function clipRows(rows: unknown): unknown {
+  if (Array.isArray(rows) && rows.length > MAX_LOGGED_ROWS) {
+    return { _truncated: true, totalRows: rows.length, firstRows: rows.slice(0, MAX_LOGGED_ROWS) };
+  }
+  const json = safeStringify(rows);
+  return json.length > MAX_LOGGED_CHARS ? { _truncated: true, chars: json.length, preview: json.slice(0, MAX_LOGGED_CHARS) } : rows;
+}
+
+/** SQL goes to the rotating db-queries FILE whenever DB_LOGGING=true. It is copied into the service_log TABLE only
+ *  when DB_LOGGING_TO_DB=true: that table is dumped with every backup and was the cause of the 18 GB backups. */
+const WRITE_TO_DB = String(process.env.DB_LOGGING_TO_DB || 'false').toLowerCase() === 'true';
+
 /**
  * ServiceLogService.record() persists a log entry by running
  * `INSERT INTO service_log ...` via dataSource.query() — which is itself a
@@ -75,17 +91,20 @@ export async function patchQueryResultLogging(
       const duration = Date.now() - start;
       const { rows, rowCount } = extractRows(result);
 
-      logger.debug(
-        safeStringify({ type: 'query_result', query, params: parameters, duration, rowCount, result: rows }),
-      );
-
+      // service_log's own INSERT/purge statements are skipped in the file too: they only echo the logger itself.
       if (!touchesServiceLog(query)) {
+        logger.debug(
+          safeStringify({ type: 'query_result', query, params: parameters, duration, rowCount, result: clipRows(rows) }),
+        );
+      }
+
+      if (WRITE_TO_DB && !touchesServiceLog(query)) {
         void serviceLog.record({
           service: 'db-queries',
           level: 'info',
           action: 'QUERY',
           message: query,
-          metadata: { params: parameters, duration, rowCount, result: rows },
+          metadata: { params: parameters, duration, rowCount, result: clipRows(rows) },
         });
       }
 
@@ -98,7 +117,7 @@ export async function patchQueryResultLogging(
         safeStringify({ type: 'query_result_error', query, params: parameters, duration, error: message }),
       );
 
-      if (!touchesServiceLog(query)) {
+      if (WRITE_TO_DB && !touchesServiceLog(query)) {
         void serviceLog.record({
           service: 'db-queries',
           level: 'error',

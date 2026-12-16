@@ -14,6 +14,7 @@ const build = (opts: { heads?: string[]; deleteRows?: any[]; pendingRows?: any[]
       if (/SELECT TRIM\(code\) AS code FROM headmaster/.test(sql)) {
         return (params?.[0] || []).filter((c: string) => (opts.heads ?? ['A001', 'A1001']).includes(c)).map((c: string) => ({ code: c }));
       }
+      if (/FROM headmaster\s+WHERE TRIM\(code\) = \$1\s+AND \(UPPER/.test(sql)) return /^B/.test(String(params?.[0])) ? [{ '?column?': 1 }] : []; // bank head check (ES-814)
       if (/SELECT COALESCE\(MAX\(/.test(sql)) return [{ next_id: '50' }];
       if (/FROM member_master/.test(sql)) return [{ mbno: params?.[0] }];
       if (/SELECT \* FROM vouchers WHERE "voucherNumber"/.test(sql)) return opts.deleteRows ?? [];
@@ -210,5 +211,12 @@ describe('VoucherService pending list', () => {
       srNo: '1', code: 'A1002', name: 'principal', rp: 'P', amount: 500,
       headName: '', trNo: '', transType: '', accNo: '', accType: '', mbno: '', // ES-512 detail fields + per-line member
     }]);
+  });
+});
+
+describe('VoucherService createVoucher bank counter leg (ES-814)', () => {
+  it('refuses a bank receipt whose bank code is not a bank head', async () => {
+    const { service } = build({ heads: ['A001', 'E1001'] });
+    await expect(service.createVoucher({ voucherType: 'RECEIPT', paymentMethod: 'BANK', bankCode: 'E1001', transactions: [entry()] } as any)).rejects.toThrow(/not a bank account head/);
   });
 });

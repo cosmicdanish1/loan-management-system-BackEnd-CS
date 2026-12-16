@@ -11,6 +11,7 @@ import { RdBalanceEventsService } from '../services/rd-balance-events.service';
 export class RdBalanceEventsController {
     constructor(private readonly service: RdBalanceEventsService) { }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/current')
     @ApiOperation({ summary: "A member's current RD balance for a financial year" })
     async getCurrent(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
@@ -28,6 +29,7 @@ export class RdBalanceEventsController {
         return { balance, totalHoldings, maxWithdrawable, lockedAmount };
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/timeline')
     @ApiOperation({ summary: "A member's full RD balance-event timeline for a financial year" })
     async getTimeline(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {

@@ -148,6 +148,10 @@ export class MemberLookupService {
           TO_CHAR(m.memb_date::date, 'YYYY-MM-DD') as memb_date,
           TO_CHAR(m.date_of_retirement::date, 'YYYY-MM-DD') as date_of_retirement,
           TO_CHAR(m.declare_date::date, 'YYYY-MM-DD') as declare_date,
+          -- ES-882: joining date and e-mail were missing here, so Member Master loaded them empty and the next save wiped them
+          TO_CHAR(m.date_of_appt::date, 'YYYY-MM-DD') as date_of_appt,
+          TO_CHAR(m.date_of_appt::date, 'YYYY-MM-DD') as "joiningDate",
+          to_jsonb(m)->>'email' as email,
           TO_CHAR(m.supanuationdate::date, 'YYYY-MM-DD') as supanuationdate,
           m.gross_salary,
           m.basic_pay,

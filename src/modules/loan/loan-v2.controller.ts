@@ -31,6 +31,9 @@ import {
 import { LoanEarlyClosureHoldService } from './services-v2/early-closure/loan-early-closure-hold.service';
 import { LoanRepaymentHoldService } from './services-v2/repayment-hold/loan-repayment-hold.service';
 
+/** ES-927: windows whose users may read a member's loan figures (a Calculator-only user may not). */
+const LOAN_READ_RIGHTS = ['LOAN_APP', 'CHANGE_LOAN_SURETY', 'LOAN_REPAYMENT', 'LOAN_PAYMENT', 'LOAN_EARLY_CLOSURE', 'EMI_CHART', 'LOAN_ENTRY', 'MEMBER_LOAN_DETAIL', 'MEMBER_LOAN_LEDGER', 'LOAN_ACCOUNT_STATEMENT', 'NEW_LOAN_DISBURSED', 'MEMBER_BALANCE', 'PASS_TRANSACTIONS', 'RECEIPT_PAYMENT', 'RECEIPT_PAYMENT_VOUCHER_CREATION', 'VOUCHER_PAYMENT', 'JOURNAL_TRANSFER_ENTRY', 'MEMBER_COMPLETE_DETAIL', 'DAY_END', 'SAAKH_SCORE', 'FIND'];
+
 /**
  * Loan V2 Controller - Restructured endpoints using separated services.
  * 
@@ -186,6 +189,7 @@ export class LoanV2Controller {
 
     // ==================== Query Operations ====================
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('search/member-loans')
     @ApiOperation({ summary: 'Search loans across loan_master and loan_pending' })
     async searchLoans(
@@ -279,26 +283,16 @@ export class LoanV2Controller {
     // no route reaching it at all -- these expose it through the real API surface,
     // matching this controller's existing style.
 
+    // ES-828: retired. A repayment posted straight from this route moved only the loan sub-ledger and the loan balance (no voucher,
+    // no GL, no cash book), let the client choose the principal / interest / penal split, needed no Pass approval and ignored a
+    // pending hold on the loan. Since ES-558 every repayment is raised as a voucher (POST repayment/hold) and posted at Pass.
     @RequireMenuAction('LOAN_REPAYMENT', 'LOAN_PAYMENT') // ES-464
     @Post('repayment')
-    @ApiOperation({ summary: 'Record a repayment against a loan, oldest-unpaid installment first' })
-    async recordLoanRepayment(
-        @Body() body: { mbno: string; loancaseno: string; paymentAmount: number; receiptNo?: string; narration?: string; username?: string; asOfDate?: string },
-        @Req() req: any,
-    ) {
-        // asOfDate lets non-production testing simulate a future payment date
-        // for penal/tier verification. Refused in production so a real client
-        // can never backdate/forward-date an actual money-moving write.
-        if (body.asOfDate && process.env.NODE_ENV === 'production') {
-            throw new BadRequestException('asOfDate is not permitted in production');
-        }
-        return this.loanRepaymentService.recordLoanRepayment({
-            ...body,
-            username: req?.user?.username || 'system', // ES-464: the signed-in user, not a name from the body
-            asOfDate: process.env.NODE_ENV === 'production' ? undefined : parseSafeDate(body.asOfDate),
-            // ES-451: a receipt number that is already on this loan is a repeat (double click / retry), not a new payment
-            rejectDuplicateReceipt: true,
-        });
+    @ApiOperation({ summary: 'Retired (ES-828): use POST repayment/hold, which raises the repayment in Past Transaction' })
+    async recordLoanRepayment() {
+        throw new BadRequestException(
+            'A repayment is no longer posted directly. Raise it from the Loan Repayment window: it goes to Past Transaction and is posted when it is passed.',
+        );
     }
 
     // ES-558: the Loan Repayment window raises a voucher in Past Transaction instead of posting at once.
@@ -312,7 +306,7 @@ export class LoanV2Controller {
         return this.repaymentHold.preview({
             mbno: String(body?.mbno || ''), loancaseno: String(body?.loancaseno || ''), loantype: body?.loantype,
             amount: Number(body?.amount),
-            asOfDate: process.env.NODE_ENV === 'production' ? undefined : parseSafeDate(body?.asOfDate),
+            asOfDate: process.env.NODE_ENV === 'production' ? undefined : optionalDate(body?.asOfDate),
         });
     }
 
@@ -330,16 +324,18 @@ export class LoanV2Controller {
             mbno: String(body?.mbno || ''), loancaseno: String(body?.loancaseno || ''), loantype: body?.loantype,
             amount: Number(body?.amount), receiptNo: body?.receiptNo, narration: body?.narration,
             paymentMode: body?.paymentMode, bankCode: body?.bankCode,
-            asOfDate: process.env.NODE_ENV === 'production' ? undefined : parseSafeDate(body?.asOfDate),
+            asOfDate: process.env.NODE_ENV === 'production' ? undefined : optionalDate(body?.asOfDate),
         }, req?.user?.username || 'system');
     }
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('repayment/pending/:mbno/:caseNo')
     @ApiOperation({ summary: 'The repayment waiting in Past Transaction for a loan, if any (ES-558)' })
     async pendingRepayment(@Param('mbno') mbno: string, @Param('caseNo') caseNo: string) {
         return { pending: await this.repaymentHold.getPendingForLoan(mbno, caseNo) };
     }
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('position/:mbno/:caseNo')
     @ApiOperation({ summary: 'Loan Position: ledger vs loan record, schedule position, closure and notices — worked out now, nothing stored' })
     async getLoanPosition(
@@ -350,10 +346,11 @@ export class LoanV2Controller {
     ) {
         return this.loanPositionService.getPosition(
             mbno, caseNo, loantype,
-            process.env.NODE_ENV === 'production' ? undefined : parseSafeDate(asOfDate),
+            process.env.NODE_ENV === 'production' ? undefined : optionalDate(asOfDate),
         );
     }
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('excess-payments/:mbno/:caseNo')
     @ApiOperation({ summary: 'Excess (above-EMI / advance) payments received on one loan — ES-551' })
     async getExcessPayments(
@@ -364,6 +361,7 @@ export class LoanV2Controller {
         return this.loanRepaymentService.getExcessPayments(mbno, caseNo, loantype);
     }
 
+    @RequireMenuAction('LOAN_REPAYMENT', 'LOAN_PAYMENT', 'LOAN_EARLY_CLOSURE', 'EMI_CHART') // ES-927
     @Post('position/acknowledge')
     @ApiOperation({ summary: 'Save a "checked" confirmation for a Loan Position notice' })
     async acknowledgePositionNotice(
@@ -376,6 +374,7 @@ export class LoanV2Controller {
         return this.loanPositionService.acknowledge({ ...body, username: req?.user?.username || 'system', amount: Number(body.amount) }); // ES-464
     }
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('due-status/:caseNo')
     @ApiOperation({ summary: 'What a loan currently owes, oldest-unpaid-first, including tiered penal' })
     async getDueStatus(
@@ -385,9 +384,10 @@ export class LoanV2Controller {
         @Query('loantype') loantype?: string,
     ) {
         // ES-935: mbno + loantype are optional; they pick one loan when several members share the case number
-        return this.loanRepaymentService.getDueStatus(caseNo, parseSafeDate(asOfDate), { mbno, loantype });
+        return this.loanRepaymentService.getDueStatus(caseNo, process.env.NODE_ENV === 'production' ? undefined : optionalDate(asOfDate), { mbno, loantype });
     }
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('member/:mbno/repayment-history')
     @ApiOperation({ summary: 'Full repayment ledger history for a member, across all their loans' })
     async getMemberRepaymentHistory(@Param('mbno') mbno: string) {
@@ -504,6 +504,7 @@ export class LoanV2Controller {
         return this.loanMonthEndService.captureMonthEndSnapshot(Number(body.month), Number(body.year), req?.user?.username || 'system'); // ES-943: audit row
     }
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('month-end/report')
     @ApiOperation({ summary: 'The captured month-end loan balance snapshot for a given month/year' })
     async getMonthEndReport(@Query('month') month: string, @Query('year') year: string) {
@@ -513,6 +514,7 @@ export class LoanV2Controller {
         return this.loanMonthEndService.getMonthlyBalanceReport(Number(month), Number(year));
     }
 
+    @RequireMenuAction(...LOAN_READ_RIGHTS) // ES-927
     @Get('month-end/history/:mbno')
     @ApiOperation({ summary: "A member's full month-end loan balance history" })
     async getMemberMonthEndHistory(@Param('mbno') mbno: string) {

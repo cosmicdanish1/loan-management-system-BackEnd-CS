@@ -4,6 +4,7 @@ import { CreateJournalVoucherDto } from '../dto/journal-transfer.dto';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { lockNextId } from '../../shared/utils/ledger-lock';
 import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
+import { memberBalanceColumn } from '../../shared/utils/member-balance-columns';
 
 /** Account type stamped on a journal line, by head code (same tags the legacy / migrated ledger uses). */
 const JOURNAL_ACC_TYPE: Record<string, string> = {
@@ -151,6 +152,30 @@ export class JournalTransferService {
                 const inactiveMbnos = validMembers.filter((m: any) => String(m.isactive ?? '').trim().toUpperCase() === 'N').map((m: any) => Number(m.mbno));
                 if (inactiveMbnos.length > 0) {
                     throw new BadRequestException(`Inactive member number(s): ${inactiveMbnos.join(', ')}. A journal cannot be posted to an inactive member.`);
+                }
+            }
+
+            // ES-867: a debit that takes a member's CD / share / MD / MD1 below zero is refused when the voucher is raised
+            // (the user sees it at once) and again at Pass. The rows of this journal are added up per member and head first.
+            const net = new Map<string, { mbno: number; head: string; col: string; label: string; move: number }>();
+            for (const r of postingRows) {
+                if (!r.mbno) continue;
+                const head = (r.code || '').toString().trim().toUpperCase();
+                const column = memberBalanceColumn(head, JOURNAL_ACC_TYPE[head]);
+                if (!column || column.type !== 'LIABILITY') continue;
+                const key = `${r.mbno}|${column.col}`;
+                const e = net.get(key) ?? { mbno: Number(r.mbno), head, col: column.col, label: head, move: 0 };
+                e.move += Number(r.credit || 0) - Number(r.debit || 0);
+                net.set(key, e);
+            }
+            for (const e of net.values()) {
+                if (e.move >= 0) continue;
+                const bal = await queryRunner.query(`SELECT ${e.col}::numeric AS bal FROM member_balances WHERE mbno = $1`, [e.mbno]);
+                const have = Number(bal?.[0]?.bal ?? 0);
+                if (have + e.move < -0.005) {
+                    const what = ({ compulsory_deposit: 'CD / RD balance', shares: 'share capital', frsbalance: 'MD / MD1 balance' } as Record<string, string>)[e.col] || e.col;
+                    throw new BadRequestException(
+                        `Member ${e.mbno} holds only ₹${have.toFixed(2)} of ${what}, so ₹${Math.abs(e.move).toFixed(2)} cannot be debited in this journal.`);
                 }
             }
 

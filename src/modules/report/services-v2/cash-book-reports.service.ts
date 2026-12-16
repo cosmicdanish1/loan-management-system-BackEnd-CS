@@ -522,8 +522,14 @@ export class CashBookReportsService {
     /**
      * Get list of bank account heads
      */
-    async getBankList() {
-        const banks = await this.dataSource.query(`
+    async getBankList(forPayment = false) {
+        // ES-814: a window that RECEIVES or PAYS money offers only the heads a payment may really post to (type BANK or the
+        // "current account with bank" group A1007), the same rule the server enforces; the reports keep the wider list
+        const banks = forPayment ? await this.dataSource.query(`
+      SELECT code, head_name FROM headmaster
+      WHERE UPPER(COALESCE(headtype, '')) = 'BANK' OR TRIM(COALESCE(parent_code, '')) = 'A1007'
+      ORDER BY head_name ASC
+    `) : await this.dataSource.query(`
       SELECT code, head_name FROM headmaster 
       WHERE UPPER(COALESCE(headtype, '')) = 'BANK'
          OR (code LIKE 'A%' AND (UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%'))

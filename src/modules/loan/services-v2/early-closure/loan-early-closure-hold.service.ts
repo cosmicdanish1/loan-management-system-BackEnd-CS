@@ -363,6 +363,7 @@ export class LoanEarlyClosureHoldService {
         const rdHead = await this.getRuleString('RULE_LOAN_R_RD_HEAD_CODE', 'L1004');
         const shareHead = await this.getRuleString('RULE_LOAN_R_SHARE_HEAD_CODE', 'L1001');
         const interestTotal = round2(plan.postedInterest + plan.postedPenal);
+        if (hold.pay_mode === 'BANK') await assertBankHead(qr, hold.bank_code); // ES-814: checked again at Pass, a voucher raised earlier cannot post to a wrong head
         const cashHead = hold.pay_mode === 'BANK' ? String(hold.bank_code) : 'A1001';
         const mode = hold.pay_mode === 'BANK' ? 'T' : 'C';
         const narr = `Loan early closure - case ${hold.loancaseno}`;

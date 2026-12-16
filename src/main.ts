@@ -14,6 +14,7 @@ import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { DataSource } from 'typeorm';
 import { HttpAccessLogInterceptor } from './common/interceptors/http-access-log.interceptor';
 import { ServiceLogService } from './common/logging/service-log.service';
+import { earlyRequestId } from './common/logging/early-request-id';
 import { patchQueryResultLogging } from './common/logging/query-result-logger';
 
 async function bootstrap() {
@@ -24,6 +25,8 @@ async function bootstrap() {
   // Winston is the application logger: every Nest Logger.* call goes through the rotating, redacting, request-id
   // stamped file transports from createWinstonConfig. Without this the files stay empty (logs stopped 2026-09-05).
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
+  // Before the body parsers, so a malformed or oversize body still gets its own request id (ES-1086).
+  app.use(earlyRequestId);
   app.use(json({ limit: '5mb' }));
   app.use(urlencoded({ extended: true, limit: '5mb' }));
   app.use(compression());
@@ -121,6 +124,9 @@ async function bootstrap() {
   // (and its full result set) is inserted into service_log, which ballooned to 20GB+.
   if (String(configService.get('DB_LOGGING', 'false')).toLowerCase() === 'true') {
     await patchQueryResultLogging(app.get(DataSource), app.get(ServiceLogService));
+    logger.log(`SQL logging is ON (DB_LOGGING=true): statements go to the db-queries log file; copy into service_log table: ${String(configService.get('DB_LOGGING_TO_DB', 'false')).toLowerCase() === 'true' ? 'ON' : 'off'}`);
+  } else {
+    logger.warn('SQL logging is OFF (DB_LOGGING is not true): the db-queries log will stay empty and requests will show no SQL.');
   }
 
   // Swagger documentation

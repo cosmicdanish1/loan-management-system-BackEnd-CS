@@ -161,11 +161,30 @@ describe('admin/MemberBalanceService + MemberAdminService', () => {
     const r = repo(); r.manager = { query: jest.fn().mockResolvedValue([]) };
     await expect(new MemberBalanceService(r).update(987654321, { shareBalance: 5 } as any)).rejects.toThrow(NotFoundException);
   });
+  // ES-900: the transfer writes member_master inside one transaction
+  const officeRepo = (member: any[], wings: any[]) => {
+    const writes: any[] = [];
+    const em = { query: jest.fn(async (sql: string, p: any[]) => {
+      if (/FROM member_master/.test(sql)) return member;
+      if (/FROM division_master/.test(sql)) return wings;
+      if (/UPDATE member_master/.test(sql)) { writes.push(p); return []; }
+      return [];
+    }) };
+    const r = repo(); r.manager = { transaction: (fn: any) => fn(em) };
+    return { r, writes };
+  };
   it('updateOffice 404 for an unknown member', async () => {
-    await expect(new MemberAdminService(repo()).updateOffice(5, '2')).rejects.toThrow(NotFoundException);
+    await expect(new MemberAdminService(officeRepo([], [{ wingno: 1 }]).r).updateOffice(5, '2')).rejects.toThrow(NotFoundException);
   });
-  it('updateOffice changes the office id', async () => {
-    const r = repo({ findOne: jest.fn().mockResolvedValue({ memberNo: 5, officeId: '1' }) });
-    expect(await new MemberAdminService(r).updateOffice(5, '2')).toMatchObject({ officeId: '2' });
+  it('updateOffice refuses an office that does not exist', async () => {
+    await expect(new MemberAdminService(officeRepo([{ mbno: 5, officeno: 1, wingno: 1 }], []).r).updateOffice(5, '9')).rejects.toThrow(/does not exist/);
+  });
+  it('updateOffice changes the office and keeps the wing the new office has', async () => {
+    const { r, writes } = officeRepo([{ mbno: 5, officeno: 1, wingno: 1 }], [{ wingno: 1 }, { wingno: 2 }]);
+    expect(await new MemberAdminService(r).updateOffice(5, '2')).toMatchObject({ officeId: '2', wingNo: 1, previousOfficeId: '1' });
+    expect(writes).toEqual([[5, 2, 1]]);
+  });
+  it('updateOffice refuses when the member is held by two rows', async () => {
+    await expect(new MemberAdminService(officeRepo([{ mbno: 5 }, { mbno: 5 }], [{ wingno: 1 }]).r).updateOffice(5, '2')).rejects.toThrow(/more than one row/);
   });
 });

@@ -95,12 +95,18 @@ describe('MemberBalanceTransferService generate', () => {
     expect(r.entries.map(e => e.mbno)).toEqual(['1']);
   });
 
-  it('a debit-normal head reads as dr - cr and a credit-normal head as cr - dr', async () => {
+  it('a credit-normal head reads as cr - dr', async () => {
     const { service } = build({
-      ledger: { A1008: { '1001': { dr: 100, cr: 40 } }, L1004: { '1001': { dr: 10, cr: 30 } } },
+      ledger: { L1003: { '1001': { dr: 40, cr: 100 } }, L1004: { '1001': { dr: 10, cr: 30 } } },
     });
-    const r = await service.generate('A1008', 'L1004', 999999999, '', '2026-08-25');
+    const r = await service.generate('L1003', 'L1004', 999999999, '', '2026-08-25');
     expect(r.entries[0]).toMatchObject({ dbHeadBal: 60, crHeadBal: 20 });
+  });
+
+  it('ES-871: a debit-normal head (bank, cash, loan) is refused, as a transfer needs credit-balance heads on both sides', async () => {
+    const { service } = build();
+    await expect(service.generate('A1008', 'L1004', 100, '', '2026-08-25')).rejects.toThrow(/cannot be used in a Member Balance Transfer/);
+    await expect(service.generate('L1003', 'A1008', 100, '', '2026-08-25')).rejects.toThrow(/cannot be used in a Member Balance Transfer/);
   });
 
   it('inactive members, members without a funds row and member number 0 are not listed', async () => {

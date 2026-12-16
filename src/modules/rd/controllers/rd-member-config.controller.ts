@@ -38,6 +38,7 @@ export class RdMemberConfigController {
         return { message: 'Monthly RD amount saved.' };
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/current')
     @ApiOperation({ summary: "The member's currently-effective monthly RD amount for a financial year" })
     async getCurrentAmount(
@@ -51,6 +52,7 @@ export class RdMemberConfigController {
         return { monthlyRdAmount: amount };
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/history')
     @ApiOperation({ summary: "A member's monthly RD amount change history for a financial year" })
     async getHistory(

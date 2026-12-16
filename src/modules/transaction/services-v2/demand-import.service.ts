@@ -171,6 +171,9 @@ class ImportRefusedError extends Error {
     }
 }
 
+// ES-832: no single amount of a demand row can be more than this (one crore)
+const MAX_DEMAND_AMOUNT = 10000000;
+
 @Injectable()
 export class DemandImportService implements OnModuleInit {
     private readonly logger = new Logger(DemandImportService.name);
@@ -422,6 +425,10 @@ export class DemandImportService implements OnModuleInit {
             }
             // ES-1029: the file is rejected, not rounded. Rounding each part alone made the parts add up to more
             // than the total (12000.005 + 780.005 -> 12000.01 + 780.01 against a total of 12780.01).
+            if (n > MAX_DEMAND_AMOUNT) {
+                remarks.push(`${label} is more than the allowed maximum of ${MAX_DEMAND_AMOUNT}`);
+                return 0;
+            }
             if (!hasAtMostTwoDecimals(n)) {
                 remarks.push(`${label} has more than 2 decimal places`);
                 return 0;
@@ -453,6 +460,9 @@ export class DemandImportService implements OnModuleInit {
             const interest = sumCols(r, colIdx.intt, 'INTT', remarks);
             const fileTotal = colIdx.total !== -1 ? num(r[colIdx.total], 'TOTAL', remarks) : 0;
             const computedTotal = Math.round((rlnAmount + alnAmount + cdAmount + mdAmount + md1Amount + interest) * 100) / 100;
+            // ES-832: a bad amount (negative, text, too many decimals, absurdly large) was only a remark and the row stayed Valid,
+            // read as 0, and the save then wiped the member's earlier demand. Any such remark makes the row an Error.
+            const amountProblem = remarks.length > 0;
 
             const yymm = parseYymm(cell(r, colIdx.yymm));
             if (yymm) fileMonths.add(`${yymm.y}-${String(yymm.m).padStart(2, '0')}`);
@@ -482,7 +492,7 @@ export class DemandImportService implements OnModuleInit {
                 notFoundReason = 'Missing member number';
             }
 
-            let status: 'Valid' | 'Error' = 'Valid';
+            let status: 'Valid' | 'Error' = amountProblem ? 'Error' : 'Valid';
             let memberId = '';
             let suggestions: MemberSuggestion[] | undefined;
             if (!member) {
@@ -675,6 +685,10 @@ export class DemandImportService implements OnModuleInit {
         requestedBranch?: string,
         options: DemandImportSaveOptions = {},
     ): Promise<DemandImportSaveResult> {
+        // ES-832: posting only accepts years 2000-2100, so the import must not save any other period
+        if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000 || year > 2100) {
+            throw new BadRequestException('Choose a month (1-12) and a year between 2000 and 2100 for the demand.');
+        }
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
         await queryRunner.startTransaction();

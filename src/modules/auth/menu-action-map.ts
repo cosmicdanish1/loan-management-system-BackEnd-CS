@@ -177,3 +177,11 @@ export const RENAMED_MENUS: { menuid: number; from: string; to: string }[] = [
  * the 'administrator'/'admin'/'sample_1' roles. SYSTEM is included here too
  * since it is the super-user tier one level above ADMINISTRATOR. */
 export const BYPASS_USER_LEVEL_IDS = new Set<number>([0, 1]);
+
+/**
+ * ES-941 / ES-955: windows nobody needs member data for. A user whose only right is one of these (e.g. the
+ * Calculator) must not read member contact data, balances or the user list; every other window right is enough
+ * for the shared member look-ups.
+ */
+const NO_MEMBER_DATA_WINDOWS = new Set(['CALCULATOR', 'SOCIETY_CALCULATOR', 'ABOUT', 'CONTENTS']);
+export const ANY_WINDOW_RIGHT: string[] = MENU_ACTION_MAP.map((e) => e.action).filter((a) => !NO_MEMBER_DATA_WINDOWS.has(a));

@@ -25,7 +25,6 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   PermissionsGuard: 'auth',
   RoleGuard: 'auth',
   HashPasswordService: 'auth',
-  UserMasterEntity: 'auth',
 
   // Transaction domain
   VoucherService: 'transactions',
@@ -33,7 +32,7 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   JournalTransferService: 'transactions',
   CompulsoryDepositService: 'transactions',
   LedgerPostingService: 'transactions',
-  DividendPaymentService: 'transactions',
+  DividendPaymentService: 'transactions', // dividend is on hold; key kept so it routes when the service gets a Logger
   MemberBalanceTransferService: 'transactions',
   ShortRecoveryService: 'transactions',
   DemandGenerationService: 'transactions',
@@ -78,10 +77,10 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   ProfitDistributionService: 'reports',
   GeneralLedgerService: 'reports',
   ConsolidationService: 'reports',
-  DaybookService: 'reports',
+  DayBookService: 'reports',
   PrintVoucherService: 'reports',
   JottingReportService: 'reports',
-  CashbookService: 'reports',
+  CashBookService: 'reports',
 
   // Admin domain
   UserManagementService: 'admin',

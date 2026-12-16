@@ -5,6 +5,7 @@ import {
   CallHandler,
   Logger,
   StreamableFile,
+  HttpException,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -17,6 +18,15 @@ import { safeStringify } from '../logging/safe-stringify';
  *  their size, which is enough to tell what was returned; the data itself is in the database. */
 const BODY_MAX_CHARS = Math.max(500, Number(process.env.LOG_BODY_MAX_CHARS) || 4000);
 const PREVIEW_CHARS = 1000;
+
+/** HTTP status of a thrown error: HttpException carries it; Express/body-parser errors use .status/.statusCode;
+ *  anything else is a 500. Falls back to the response status only when it already is an error status. */
+function statusOf(error: unknown, resStatus: number): number {
+  if (error instanceof HttpException) return error.getStatus();
+  const own = Number((error as any)?.status ?? (error as any)?.statusCode);
+  if (Number.isInteger(own) && own >= 400 && own < 600) return own;
+  return resStatus >= 400 ? resStatus : 500;
+}
 
 export function clipBody(value: unknown): unknown {
   if (value === undefined || value === null) return value;
@@ -53,6 +63,9 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     const duration = Date.now() - start;
     const user = (req as any).user?.username || 'anonymous';
     const isFile = responseBody instanceof StreamableFile;
+    // On a failed call GlobalExceptionFilter has not set res.statusCode yet when this runs, so res.statusCode is
+    // still 200/201 here. Take the status from the exception itself (ES-1087).
+    const status = error ? statusOf(error, res.statusCode) : res.statusCode;
     // Tell GlobalExceptionFilter this request already has an access-log line, so it only adds one for calls that
     // were rejected before reaching an interceptor (guard 401/403, unknown route) and never writes a duplicate.
     (req as any).accessLogged = true;
@@ -63,7 +76,7 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
       requestId: req.requestId,
       method: req.method,
       url: req.originalUrl,
-      status: res.statusCode,
+      status,
       duration,
       user,
       clientIP: req.ip || req.socket?.remoteAddress,
@@ -75,8 +88,11 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     };
 
     // File — full detail, JSON.stringify so redactFormat scrubs password/token/etc.
-    if (error) {
-      this.logger.error(safeStringify(entry));
+    // A handled client error (validation, duplicate, not found) is normal traffic: warn, no stack. Only 5xx is an error.
+    if (error && status >= 500) {
+      this.logger.error(safeStringify(entry), error instanceof Error ? error.stack : undefined);
+    } else if (error || status >= 400) {
+      this.logger.warn(safeStringify(entry));
     } else {
       this.logger.log(safeStringify(entry));
     }
@@ -84,12 +100,13 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     // service_log DB row — one per API call.
     void this.serviceLog.record({
       service: 'api',
-      level: error || res.statusCode >= 400 ? (res.statusCode >= 500 || error ? 'error' : 'warn') : 'info',
+      requestId: req.requestId, // this request's own id, never the CLS one (stale after parser errors)
+      level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
       action: `${req.method} ${req.route?.path || req.originalUrl}`,
       message: req.originalUrl,
       userId: (req as any).user?.id,
       metadata: {
-        status: res.statusCode,
+        status,
         duration,
         user,
         clientIP: req.ip || req.socket?.remoteAddress,

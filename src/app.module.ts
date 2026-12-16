@@ -6,6 +6,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { AppThrottlerGuard } from './common/guards/app-throttler.guard';
 import { WinstonModule } from 'nest-winston';
 import { createWinstonConfig } from './common/logging/logging.config';
+import { requestIdFor } from './common/logging/early-request-id';
 import * as Joi from 'joi';
 import * as crypto from 'crypto';
 import { ClsModule } from 'nestjs-cls';
@@ -67,10 +68,8 @@ import { LoggingModule } from './common/logging/logging.module';
         generateId: true,
         useEnterWith: true,
         // Honour an inbound X-Request-Id only when it is a short, plain token (it ends up in log files); else mint one.
-        idGenerator: (req: any) => {
-          const inbound = String(req.headers['x-request-id'] ?? '');
-          return /^[A-Za-z0-9_.-]{6,64}$/.test(inbound) ? inbound : `req-${crypto.randomBytes(6).toString('hex')}`;
-        },
+        // main.ts mounts earlyRequestId before the body parsers; reuse its id so the two never disagree.
+        idGenerator: (req: any) => requestIdFor(req),
         setup: (cls: any, req: any, res: any) => {
           const id = cls.getId();
           req.requestId = id; // read by the access-log interceptor and the exception filter

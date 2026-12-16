@@ -50,6 +50,7 @@ const build = (opts: RunnerOptions = {}) => {
       if (sql.includes('is_payroll_lag_credit')) return [{ lag: opts.lag ?? '0' }];
       if (sql.includes("acc_type = 'SHR'")) return opts.shareRows ?? [];
       if (sql.includes('FROM transactions WHERE receipt_vchr_no = $1')) return opts.stagedRows ?? [];
+      if (sql.includes('INSERT INTO member_balances (mbno) VALUES')) { (opts.balances ??= {})[String(params?.[0])] = 0; return []; } // ES-836
       if (sql.includes('FROM member_balances WHERE mbno')) {
         const key = String(params?.[0]);
         return key in (opts.balances ?? {}) ? [{ bal: String(opts.balances![key]) }] : [];
@@ -515,5 +516,58 @@ describe('RdLienService.reinstateConsolidated - ES-819', () => {
     expect(sql).toContain("SET status = 'ACTIVE', released_at = NULL, released_by = NULL, release_reason = NULL");
     expect(sql).toContain("status = 'RELEASED' AND release_reason = $2");
     expect(params).toEqual(['900000003', 'CONSOLIDATED INTO LC1']);
+  });
+});
+
+describe('PassTransactionService member balance rules at Pass (ES-835 / 836 / 837 / 838)', () => {
+  const payment = (details: any[], balances: Record<string, number>) => build({
+    header: { ...journalHeader(), voucherType: 'PAYMENT', memberId: 1001 },
+    details, balances,
+  });
+  const receipt = (details: any[], balances: Record<string, number>) => build({
+    header: { ...journalHeader(), voucherType: 'RECEIPT', memberId: 1001 },
+    details, balances,
+  });
+
+  it('ES-835: a receipt of MD (L1002) and MD1 (L1045) raises the stored FRS balance', async () => {
+    const { service, calls } = receipt([
+      { trans_no: 1, trans_type: 'CR', trans_amt: '500', code: 'L1002', mbno: 1001, acc_type: 'MD' },
+      { trans_no: 2, trans_type: 'CR', trans_amt: '300', code: 'L1045', mbno: 1001, acc_type: 'MD1' },
+      { trans_no: 3, trans_type: 'DR', trans_amt: '800', code: 'A1001', acc_type: 'CINH' },
+    ], { '1001': 0 });
+    await service.passTransaction('J1');
+    const ups = calls.filter(({ sql }) => sql.includes('UPDATE member_balances SET frsbalance'));
+    expect(ups.map((c) => c.params)).toEqual([[500, 1001], [300, 1001]]) // the mock does not carry the first update over to the second read;
+  });
+
+  it('ES-836: a member with no balance row gets one and the deposit is stored', async () => {
+    const { service, calls } = receipt([
+      { trans_no: 1, trans_type: 'CR', trans_amt: '1000', code: 'L1004', mbno: 1001, acc_type: 'CD' },
+      { trans_no: 2, trans_type: 'DR', trans_amt: '1000', code: 'A1001', acc_type: 'CINH' },
+    ], {});
+    await service.passTransaction('J1');
+    expect(calls.some(({ sql }) => sql.includes('INSERT INTO member_balances (mbno)'))).toBe(true);
+    expect(calls.find(({ sql }) => sql.includes('UPDATE member_balances SET compulsory_deposit'))?.params).toEqual([1000, 1001]);
+  });
+
+  it('ES-837: a payment of more CD than the member holds is refused and nothing is posted as passed', async () => {
+    const { service, calls, qr } = payment([
+      { trans_no: 1, trans_type: 'DR', trans_amt: '5000', code: 'L1004', mbno: 1001, acc_type: 'CD' },
+      { trans_no: 2, trans_type: 'CR', trans_amt: '5000', code: 'A1001', acc_type: 'CINH' },
+    ], { '1001': 1500 });
+    await expect(service.passTransaction('J1')).rejects.toThrow(/holds only ₹1500.00/);
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+    expect(calls.some(({ sql }) => sql.includes('UPDATE member_balances SET compulsory_deposit'))).toBe(false);
+  });
+
+  it('ES-837: reversing a deposit the member has since paid out is refused', async () => {
+    const { service, qr } = build({
+      header: { ...journalHeader(), voucherType: 'RECEIPT', status: 'POSTED', memberId: 1001 },
+      stagedRows: [{ mbno: 1001, code: 'L1004', trans_type: 'CR', trans_amt: '1000', acc_type: 'CD' }],
+      balances: { '1001': 200 },
+    });
+    await expect(service.reverseTransaction('J1')).rejects.toThrow(/cannot be reversed: member 1001 holds only/);
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
   });
 });

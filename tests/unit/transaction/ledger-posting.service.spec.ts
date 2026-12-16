@@ -102,11 +102,13 @@ describe('LedgerPostingService posting', () => {
 
   // ES-414: the summary is read on the posting's own transaction (under the month lock), and every head of the
   // demand is posted with its own amount, not the whole total under the one head named in the request.
-  const postingRunner = (rows: any[]) => runner({ query: (sql: string) => (/FROM demand_master dm/.test(sql) ? rows : []) });
+  const zeroRec = { rln_p: '0', rln_i: '0', eln_p: '0', eln_i: '0', aln_p: '0', aln_i: '0', mln_p: '0', mln_i: '0', savings: '0', total: '0' };
+  // rows of the loan / deposit recovery queries (FROM demand_master WHERE ...) go next to the summary rows (FROM demand_master dm)
+  const postingRunner = (rows: any[], recovery: any[] = []) => runner({ query: (sql: string) => (/FROM demand_master dm/.test(sql) ? rows : /FROM demand_master\s+WHERE/.test(sql) ? recovery : []) });
 
   it('posts one DR/CR pair per demand head, advances ids and marks the demand as posted', async () => {
     const { service, dataSource } = build();
-    const qr = postingRunner([summaryRow()]);
+    const qr = postingRunner([summaryRow()], [{ mbno: 1001, ...zeroRec, rln_p: '700', rln_i: '200', total: '1000' }]);
     dataSource.createQueryRunner.mockReturnValue(qr);
 
     const result = await service.postUpdate({
@@ -118,12 +120,14 @@ describe('LedgerPostingService posting', () => {
     expect(dataSource.query).not.toHaveBeenCalled(); // nothing read outside the transaction
 
     const insertParams = qr.query.mock.calls.filter(([sql]: any) => String(sql).startsWith('INSERT INTO ledger'));
-    // loan principal and interest are lump postings; the savings part is credited per member (see the deposits test below)
+    // ES-830: loan principal and interest are credited per member to the loan type's head and interest income head, the cash
+    // is debited once per kind on Cash In Hand (CINH); the savings part is credited per member (see the deposits test below)
     expect(insertParams).toHaveLength(4);
-    expect(insertParams.map(([sql]: any) => (String(sql).includes("'DR'") ? 'DR' : 'CR'))).toEqual(['DR', 'CR', 'DR', 'CR']);
-    expect(insertParams.map(([, p]: any) => [p[2], p[4]])).toEqual([['A1001', 700], ['A1003', 700], ['A1001', 200], ['L1028', 200]]);
+    expect(insertParams.map(([, p]: any) => [p[2], p[3], p[4], p[5], p[6]])).toEqual([
+      ['CR', 'A1002', 1001, 'RLN', 700], ['CR', 'I1013', 1001, 'OTH', 200], ['DR', 'A1001', 0, 'CINH', 700], ['DR', 'A1001', 0, 'CINH', 200],
+    ]);
     expect(insertParams.map(([, p]: any) => p[0])).toEqual([41, 42, 43, 44]);
-    expect(insertParams.every(([, p]: any) => p[5] === 'G00001')).toBe(true);
+    expect(insertParams.every(([, p]: any) => p[7] === 'G00001')).toBe(true);
 
     const update = qr.query.mock.calls.find(([sql]: any) => String(sql).startsWith('UPDATE demand_master'));
     expect(update[0]).toContain("demand_posted = 'Y'");
@@ -150,9 +154,9 @@ describe('LedgerPostingService posting', () => {
     const ledger = qr.query.mock.calls.filter(([sql]: any) => String(sql).startsWith('INSERT INTO ledger')).map(([, p]: any) => [p[2], p[3], p[4], p[5], p[6]]);
     // per member lines carry the member number; each head's DR is one line with member 0
     expect(ledger).toEqual(expect.arrayContaining([
-      ['CR', 'L1004', 1001, 'CD', 600], ['CR', 'L1004', 1002, 'CD', 400], ['DR', 'A1001', 0, 'CD', 1000],
-      ['CR', 'L1002', 1001, 'MD', 25], ['DR', 'A1001', 0, 'MD', 25],
-      ['CR', 'L1001', 1001, 'SHR', 15], ['DR', 'A1001', 0, 'SHR', 15],
+      ['CR', 'L1004', 1001, 'CD', 600], ['CR', 'L1004', 1002, 'CD', 400], ['DR', 'A1001', 0, 'CINH', 1000],
+      ['CR', 'L1002', 1001, 'MD', 25], ['DR', 'A1001', 0, 'CINH', 25],
+      ['CR', 'L1001', 1001, 'SHR', 15], ['DR', 'A1001', 0, 'CINH', 15],
     ]));
     expect(ledger.some((l) => l[1] === 'L1001' && l[2] === 0)).toBe(false); // no lump on L1001 / member 0
     const bal = qr.query.mock.calls.filter(([sql]: any) => String(sql).startsWith('UPDATE member_balances SET compulsory_deposit'));
@@ -189,7 +193,7 @@ describe('LedgerPostingService posting', () => {
 
     const ledger = qr.query.mock.calls.filter(([sql]: any) => String(sql).startsWith('INSERT INTO ledger')).map(([, p]: any) => [p[2], p[3], p[4], p[5], p[6]]);
     expect(ledger).toEqual(expect.arrayContaining([
-      ['CR', 'L1045', 130023132, 'MD1', 17], ['DR', 'A1001', 0, 'MD1', 17],
+      ['CR', 'L1045', 130023132, 'MD1', 17], ['DR', 'A1001', 0, 'CINH', 17],
       ['CR', 'L1002', 130023132, 'MD', 8], ['CR', 'L1002', 130033277, 'MD', 2],
     ]));
     expect(ledger.filter((l) => l[1] === 'L1045')).toHaveLength(1);
@@ -217,7 +221,7 @@ describe('LedgerPostingService posting', () => {
 
   it('uses totalOfficeAmount when supplied and posts only the heads that have an amount', async () => {
     const { service, dataSource } = build();
-    const qr = postingRunner([summaryRow({ totaldemand: '500', balance_for_month: '500', principal: '500', interest: '0', savings: '0' })]);
+    const qr = postingRunner([summaryRow({ totaldemand: '500', balance_for_month: '500', principal: '500', interest: '0', savings: '0' })], [{ mbno: 1001, ...zeroRec, rln_p: '500', total: '500' }]);
     dataSource.createQueryRunner.mockReturnValue(qr);
 
     await service.postUpdate({
@@ -226,8 +230,8 @@ describe('LedgerPostingService posting', () => {
 
     const insertParams = qr.query.mock.calls.filter(([sql]: any) => String(sql).startsWith('INSERT INTO ledger'));
     expect(insertParams).toHaveLength(2);
-    expect(insertParams[0][1]).toEqual(expect.arrayContaining(['A1001', 500, 'LN']));
-    expect(insertParams[1][1]).toEqual(expect.arrayContaining(['A1003', 500, 'LN']));
+    expect(insertParams[0][1]).toEqual(expect.arrayContaining(['CR', 'A1002', 1001, 'RLN', 500])); // ES-830
+    expect(insertParams[1][1]).toEqual(expect.arrayContaining(['DR', 'A1001', 0, 'CINH', 500]));
   });
 });
 
@@ -427,5 +431,68 @@ describe('LedgerPostingService postUpdate empty body (ES-763)', () => {
     expect(err.message).toMatch(/year must be a 4-digit year/);
     expect(err.message).toMatch(/must be greater than 0/);
     expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
+  });
+});
+
+// ES-830: the recovered loan money is posted to the loan head of each member's loan type and its interest income head
+describe('LedgerPostingService loan heads (ES-830)', () => {
+  const zero = { rln_p: '0', rln_i: '0', eln_p: '0', eln_i: '0', aln_p: '0', aln_i: '0', mln_p: '0', mln_i: '0', savings: '0', total: '0' };
+  const run = async (recovery: any[], total: number) => {
+    const dataSource: any = { query: jest.fn().mockResolvedValue([]), createQueryRunner: jest.fn() };
+    const service = new LedgerPostingService({ count: jest.fn() } as any, dataSource);
+    const qr = runner({ query: (sql: string) => (/FROM demand_master dm/.test(sql) ? [summaryRow({ totaldemand: String(total), principal: String(total), interest: '0', savings: '0' })] : /FROM demand_master\s+WHERE/.test(sql) ? recovery : []) });
+    dataSource.createQueryRunner.mockReturnValue(qr);
+    await service.postUpdate({ month: 'JAN', year: '2026', head: 'x', totalAmount: total, recordCount: 1 });
+    return qr.query.mock.calls.filter(([sql]: any) => String(sql).startsWith('INSERT INTO ledger')).map(([, p]: any) => [p[2], p[3], p[4], p[5], p[6]]);
+  };
+  it('regular loan: A1002 / I1013; emergency loan: A1047 / I1014; never the bond (A1003) or G.S.L.I (L1028) heads', async () => {
+    const led = await run([{ mbno: 7, ...zero, rln_p: '300', rln_i: '20', aln_p: '40', aln_i: '2' }], 362);
+    expect(led).toEqual(expect.arrayContaining([
+      ['CR', 'A1002', 7, 'RLN', 300], ['CR', 'I1013', 7, 'OTH', 20], ['CR', 'A1047', 7, 'ALN', 40], ['CR', 'I1014', 7, 'OTH', 2],
+    ]));
+    expect(led.some((l) => l[1] === 'A1003' || l[1] === 'L1028')).toBe(false);
+  });
+  it('the cash debit is on Cash In Hand with acc type CINH and equals the credits', async () => {
+    const led = await run([{ mbno: 7, ...zero, rln_p: '300', rln_i: '20', aln_p: '40', aln_i: '2' }], 362);
+    const sum = (t: string) => led.filter((l) => l[0] === t).reduce((s, l) => s + (l[4] as number), 0);
+    expect(led.filter((l) => l[0] === 'DR').every((l) => l[1] === 'A1001' && l[3] === 'CINH')).toBe(true);
+    expect(sum('DR')).toBe(362); expect(sum('CR')).toBe(362);
+  });
+  it('a row with only a total and no split is posted as regular-loan principal', async () => {
+    const led = await run([{ mbno: 7, ...zero, total: '500' }], 500);
+    expect(led).toEqual([['CR', 'A1002', 7, 'RLN', 500], ['DR', 'A1001', 0, 'CINH', 500]]);
+  });
+});
+
+// ES-831: the posting leaves a voucher header, a cash book line and the G number on the demand rows
+describe('LedgerPostingService voucher trail (ES-831)', () => {
+  const zero = { rln_p: '0', rln_i: '0', eln_p: '0', eln_i: '0', aln_p: '0', aln_i: '0', mln_p: '0', mln_i: '0', savings: '0', total: '0' };
+  const run = async () => {
+    const dataSource: any = { query: jest.fn().mockResolvedValue([]), createQueryRunner: jest.fn() };
+    const service = new LedgerPostingService({ count: jest.fn() } as any, dataSource);
+    const qr = runner({ query: (sql: string) => (/FROM demand_master dm/.test(sql) ? [summaryRow({ totaldemand: '500', principal: '500', interest: '0', savings: '0' })] : /FROM demand_master\s+WHERE/.test(sql) ? [{ mbno: 7, ...zero, rln_p: '500', total: '500' }] : /MAX\(id\)/.test(sql) ? [{ n: '12' }] : []) });
+    dataSource.createQueryRunner.mockReturnValue(qr);
+    const res = await service.postUpdate({ month: 'JAN', year: '2026', head: 'x', totalAmount: 500, recordCount: 1 });
+    return { res, calls: qr.query.mock.calls as any[][] };
+  };
+  it('writes a POSTED vouchers header for the G number with the posted total', async () => {
+    const { res, calls } = await run();
+    const v = calls.find(([sql]) => /INSERT INTO vouchers/.test(sql))!;
+    expect(v).toBeTruthy();
+    expect(v[1][0]).toBe(12); expect(v[1][1]).toBe(res.voucherNo); expect(v[1][3]).toBe(500);
+    expect(String(v[0])).toContain("'POSTED'");
+    expect(v[1][5]).toMatch(/^PAYROLL_POSTING:1\/2026$/);
+  });
+  it('writes the cash received to the cash book on Cash In Hand under the same voucher number', async () => {
+    const { res, calls } = await run();
+    const c = calls.find(([sql]) => /INSERT INTO tblcashbook/.test(sql))!;
+    expect(c).toBeTruthy();
+    expect(c[1][0]).toBe('A1001'); expect(c[1][2]).toBe(500); expect(c[1][4]).toBe(res.voucherNo);
+  });
+  it('writes the G number on the demand rows it marks posted', async () => {
+    const { res, calls } = await run();
+    const u = calls.find(([sql]) => /UPDATE demand_master SET demand_posted/.test(sql))!;
+    expect(String(u[0])).toContain('receipt_vchr_no =');
+    expect(u[1]).toContain(res.voucherNo);
   });
 });

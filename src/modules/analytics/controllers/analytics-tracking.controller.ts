@@ -7,6 +7,7 @@ import { TrackErrorDto, ResolveErrorDto } from '../dto/track-error.dto';
 import { UpdateAnalyticsConfigDto, AnalyticsSettingsDto } from '../dto/analytics-config.dto';
 import { UserAnalyticsQueryDto, BulkUserAnalyticsDto } from '../dto/user-analytics.dto';
 import { RoleGuard } from '../../auth/guards/role.guard';
+import { Public } from '../../auth/decorators/public.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { UserRole } from '../../auth/entities/user.entity';
 
@@ -50,6 +51,8 @@ export class AnalyticsTrackingController {
     return this.startSession(dto, req);
   }
 
+  // ES-878: the browser sends this with navigator.sendBeacon when the page closes, and a beacon cannot carry the token
+  @Public()
   @Post('session/end')
   async endSession(@Body() dto: EndSessionDto, @Request() req?: any) {
     await this.analyticsService.assertOwnsSession(dto.session_id, req?.user?.username);
@@ -90,6 +93,7 @@ export class AnalyticsTrackingController {
     }
   }
 
+  @Public() // ES-878 (sendBeacon, no token)
   @Post('page/end')
   async endPageVisit(@Body() dto: EndPageVisitDto, @Request() req?: any) {
     await this.analyticsService.assertOwnsSession(dto.session_id, req?.user?.username);

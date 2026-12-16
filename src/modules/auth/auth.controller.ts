@@ -1,3 +1,5 @@
+import { RequireMenuAction } from './guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from './menu-action-map';
 import {
   Controller,
   Post,
@@ -202,6 +204,7 @@ export class AuthController {
 
   // BUG FIX 6: Removed @Public() — username enumeration must require authentication.
   // The LogoutUser frontend calls this with a token from localStorage.
+  @RequireMenuAction('LOGOUT_USER', 'USER_MANAGEMENT', 'ROLE_MANAGEMENT') // ES-941
   @Get('users-list')
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard('jwt'))
@@ -212,6 +215,7 @@ export class AuthController {
   }
 
   // Authenticated (the original was @Public(), which let anyone enumerate usernames).
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
   @Get('usernames')
   @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard('jwt'))

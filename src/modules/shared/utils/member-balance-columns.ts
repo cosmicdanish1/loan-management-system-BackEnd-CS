@@ -4,13 +4,15 @@
  * Every other head moves the ledger only. A CD / share line only moves the column when its account type says so
  * (CD / SHR), exactly as Pass does, so older untagged rows never change a member balance.
  */
-export interface MemberBalanceColumn { col: 'emergency_loan_balance' | 'regularloan' | 'compulsory_deposit' | 'shares'; type: 'LIABILITY' | 'ASSET' }
+export interface MemberBalanceColumn { col: 'emergency_loan_balance' | 'regularloan' | 'compulsory_deposit' | 'shares' | 'frsbalance'; type: 'LIABILITY' | 'ASSET' }
 
 const MAP: Record<string, MemberBalanceColumn> = {
     A1047: { col: 'emergency_loan_balance', type: 'ASSET' },
     A1002: { col: 'regularloan', type: 'ASSET' },
     L1004: { col: 'compulsory_deposit', type: 'LIABILITY' },
     L1001: { col: 'shares', type: 'LIABILITY' },
+    L1002: { col: 'frsbalance', type: 'LIABILITY' }, // ES-835: MD (FRS-1)
+    L1045: { col: 'frsbalance', type: 'LIABILITY' }, // ES-835: MD1 (FRS-2)
 };
 
 export function memberBalanceColumn(headCode: string, accType?: string | null): MemberBalanceColumn | null {
@@ -19,6 +21,8 @@ export function memberBalanceColumn(headCode: string, accType?: string | null): 
     if (!hit) return null;
     if (code === 'L1004' && String(accType || '').toUpperCase() !== 'CD') return null;
     if (code === 'L1001' && String(accType || '').toUpperCase() !== 'SHR') return null;
+    if (code === 'L1002' && String(accType || '').toUpperCase() !== 'MD') return null;
+    if (code === 'L1045' && String(accType || '').toUpperCase() !== 'MD1') return null;
     return hit;
 }
 

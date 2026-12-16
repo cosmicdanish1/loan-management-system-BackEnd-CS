@@ -80,22 +80,7 @@ export class DayBookController {
     };
   }
 
-  @Post('pay-interest')
-  async payInterest(@Body() dto: InterestPaymentDto): Promise<{
-    success: boolean;
-    data: any;
-    message: string;
-  }> {
-    this.logger.log(`Processing interest payment for member: ${dto.memberCode}`);
-    
-    const result = await this.dayBookService.payInterestToMember(dto);
-    
-    return {
-      success: true,
-      data: result,
-      message: 'Interest payment processed successfully'
-    };
-  }
+  // ES-947: POST /daybook/pay-interest was removed (one-sided ledger rows, no voucher / Pass / window, no screen used it).
 
   @Get('interest-rate')
   async getCurrentInterestRate(): Promise<{

@@ -1,6 +1,6 @@
 import { RD_COUNTER_REMARKS, RD_WITHDRAWAL_REMARKS, undoRdVoucherEffects } from '../../rd/rd-voucher-effects';
 import { AuditLogService } from '../../../common/logging/audit.service';
-import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
 import { assertPostingDateOpen, getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
 import { DataSource, QueryRunner } from 'typeorm';
@@ -10,6 +10,8 @@ import { LOAN_INTEREST_METHOD } from '../../loan/services-v2/loan-payment-model'
 import { LoanEligibilityService } from '../../loan/services-v2/loan-eligibility.service';
 import { LoanRepaymentService } from '../../loan/services-v2/loan-repayment.service';
 import { LoanReagreementService } from '../../loan/services-v2/reagreement/loan-reagreement.service';
+import { applyMemberBalanceLine } from './member-balance-line';
+import { assertVoucherBalanced } from './voucher-balance-check';
 import { EARLY_CLOSURE_SOURCE_MODULE, LoanEarlyClosureHoldService } from '../../loan/services-v2/early-closure/loan-early-closure-hold.service';
 import { LOAN_REPAYMENT_SOURCE_MODULE, LoanRepaymentHoldService } from '../../loan/services-v2/repayment-hold/loan-repayment-hold.service';
 import { RdBalanceEventsService } from '../../rd/services/rd-balance-events.service';
@@ -21,6 +23,7 @@ import { formatDateForDB } from '../../shared/utils/date-utils';
 import { MEMBER_BALANCE_TRANSFER_SOURCE_MODULE } from './member-balance-transfer.service';
 import { interestHeadForLoanType, principalHeadForLoanType, wrongLoanLineHead } from '../../loan/loan-interest-heads';
 import { assertCaseMembersUsable, activateBorrowerIfInactive } from '../../loan/loan-member-status';
+import { assertBankHead } from '../../loan/services-v2/loan-pending-voucher.util';
 
 /**
  * Pass Transaction Service - Handles final posting of transactions.
@@ -29,6 +32,8 @@ import { assertCaseMembersUsable, activateBorrowerIfInactive } from '../../loan/
  */
 @Injectable()
 export class PassTransactionService {
+    private readonly logger = new Logger('PassTransactionService');
+
     constructor(
         private readonly dataSource: DataSource,
         private readonly systemConfigService: SystemConfigService,
@@ -253,7 +258,7 @@ export class PassTransactionService {
                     const rateKey = (loan.loantype === 'R' || loan.loantype === 'REG') ? 'RULE_LOAN_LT_INTEREST_RATE' : 'RULE_LOAN_EL_INTEREST_RATE';
                     rate = await this.systemConfigService.getConfigValue(rateKey);
                 } catch (e) {
-                    console.warn(`[PassTransaction] Could not fetch interest rate for ${loan.loantype}, using default 12%`);
+                    this.logger.warn(`Could not fetch interest rate for ${loan.loantype}, using default ${rate}%: ${(e as Error)?.message}`);
                 }
 
                 // The interest rate comes from the loan type's own card on "Modify Business
@@ -272,7 +277,7 @@ export class PassTransactionService {
                         const cardRate = parseFloat(rateRows[0]?.card_rate);
                         if (!isNaN(cardRate) && cardRate > 0) rate = cardRate;
                     } catch (e) {
-                        console.warn(`[PassTransaction] Could not read the ${loan.loantype} rate from Business Rules, keeping ${rate}%`);
+                        this.logger.warn(`Could not read the ${loan.loantype} rate from Business Rules, keeping ${rate}%: ${(e as Error)?.message}`);
                     }
                 }
 
@@ -315,7 +320,7 @@ export class PassTransactionService {
                     const configuredSmDiv = parseFloat(row[`${prefix}smdiv`]);
                     if (!isNaN(configuredSmDiv) && configuredSmDiv > 0) smpenaldiv = configuredSmDiv;
                 } catch (e) {
-                    console.warn(`[PassTransaction] Could not fetch penal/grace rules from busrules for ${loan.loantype}, using defaults`);
+                    this.logger.warn(`Could not fetch penal/grace rules from busrules for ${loan.loantype}, using defaults (grace ${gracedays} days): ${(e as Error)?.message}`);
                 }
 
                 // ES-506: a rate the sanctioning officer set for THIS customer at sanction (loan_pending.rate / penalrate,
@@ -346,6 +351,11 @@ export class PassTransactionService {
                 // active case(s) of this type for this member for the rest of this
                 // transaction, so two simultaneous disbursements can never both
                 // consolidate against the same now-stale balance.
+                // ES-851: one disbursement of a member at a time. The row lock below only locks loans that already exist, so two
+                // vouchers of one member passed together (or two first loans) never saw each other's new loan and stayed separate.
+                // The per-member lock is taken BEFORE the existing loans are read, so the second pass waits, then finds and
+                // consolidates the loan the first one just created.
+                await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`loan_disbursement_${loan.mbno}`]);
                 const existingActiveLoans = await queryRunner.query(
                     `SELECT loancaseno, balance, loan_amt, no_of_instal, instal_amt, intt_amount FROM loan_master
                      WHERE mbno = $1 AND loantype = $2 AND balance > 0
@@ -559,10 +569,10 @@ export class PassTransactionService {
                 let slot1DelayMonths = 1, slot2DelayMonths = 2;
                 try {
                     slot1DelayMonths = await this.systemConfigService.getConfigValue('RULE_LOAN_SLOT1_DELAY_MONTHS');
-                } catch (e) { /* use default */ }
+                } catch (e) { this.logger.warn('Could not read RULE_LOAN_SLOT1_DELAY_MONTHS, using the built-in default: ' + (e as Error)?.message); }
                 try {
                     slot2DelayMonths = await this.systemConfigService.getConfigValue('RULE_LOAN_SLOT2_DELAY_MONTHS');
-                } catch (e) { /* use default */ }
+                } catch (e) { this.logger.warn('Could not read RULE_LOAN_SLOT2_DELAY_MONTHS, using the built-in default: ' + (e as Error)?.message); }
 
                 // Which application days fall in Slot 1 (RULE_LOAN_SLOT1_START_DAY /
                 // _END_DAY) — Slot 2 is every other day by definition, so the two
@@ -572,10 +582,10 @@ export class PassTransactionService {
                 let slot1StartDay = DEFAULT_SLOT1_START_DAY, slot1EndDay = DEFAULT_SLOT1_END_DAY;
                 try {
                     slot1StartDay = await this.systemConfigService.getConfigValue('RULE_LOAN_SLOT1_START_DAY');
-                } catch (e) { /* use default */ }
+                } catch (e) { this.logger.warn('Could not read RULE_LOAN_SLOT1_START_DAY, using the built-in default: ' + (e as Error)?.message); }
                 try {
                     slot1EndDay = await this.systemConfigService.getConfigValue('RULE_LOAN_SLOT1_END_DAY');
-                } catch (e) { /* use default */ }
+                } catch (e) { this.logger.warn('Could not read RULE_LOAN_SLOT1_END_DAY, using the built-in default: ' + (e as Error)?.message); }
 
                 // Constant-monthly-interest rounding (RULE_LOAN_ROUNDING_MODE).
                 // Defaults to NEAREST — the society's manual/legacy worksheets work in
@@ -587,7 +597,7 @@ export class PassTransactionService {
                 try {
                     const configured = await this.systemConfigService.getConfigValue('RULE_LOAN_ROUNDING_MODE');
                     if (['NONE', 'NEAREST', 'UP', 'DOWN'].includes(configured)) roundingMode = configured;
-                } catch (e) { /* use default */ }
+                } catch (e) { this.logger.warn('Could not read RULE_LOAN_ROUNDING_MODE, using NEAREST: ' + (e as Error)?.message); }
 
                 const appDate = loan.app_date ? new Date(loan.app_date) : new Date();
                 const emiCalc = calculateConstantEmi(combinedPrincipal, rate, noOfInstal, appDate, slot1DelayMonths, slot2DelayMonths, roundingMode, slot1StartDay, slot1EndDay);
@@ -1029,6 +1039,7 @@ export class PassTransactionService {
                     if (paidByBank && !bankHead) {
                         throw new BadRequestException(`Voucher ${voucherNo} is paid by bank but does not say which bank account. Reject (delete) it and create it again with the bank chosen.`);
                     }
+                    if (paidByBank) await assertBankHead(queryRunner, bankHead); // ES-814: checked again at Pass
                     const cashHead = paidByBank ? bankHead! : 'A1001';
                     await queryRunner.query(`
                         INSERT INTO ledger (
@@ -1205,6 +1216,37 @@ export class PassTransactionService {
                                 `Voucher ${voucherNo} is dated ${formatDateForDB(journalPostDate)} and that day is closed. Reject (delete) it and enter it again on an open date.`);
                         }
                     }
+                    // ES-870: a Member Balance Transfer staged amounts from the balances of that day. Another voucher may have taken
+                    // the money since, so the balance of the debit head is read again here, per member, and the pass is refused when it
+                    // is no longer enough (it used to post the staged amount and take the head below zero).
+                    if (header.sourceModule === MEMBER_BALANCE_TRANSFER_SOURCE_MODULE) {
+                        const debitHeadCode = ((header.remarks || '').match(/MBT_DEBIT:([^|]+)/) || [])[1]?.trim();
+                        if (debitHeadCode) {
+                            const staged = new Map<string, number>();
+                            for (const d of details) {
+                                if (String(d.code).trim() === debitHeadCode && d.mbno && (d.trans_type === 'DR' || d.trans_type === 'D')) {
+                                    staged.set(String(d.mbno), (staged.get(String(d.mbno)) || 0) + parseMoney(d.trans_amt));
+                                }
+                            }
+                            if (staged.size > 0) {
+                                const heldRows = await queryRunner.query(
+                                    `SELECT mbno::text AS mbno,
+                                            COALESCE(SUM(CASE WHEN trans_type = 'CR' THEN trans_amt::numeric ELSE 0 END), 0)
+                                          - COALESCE(SUM(CASE WHEN trans_type = 'DR' THEN trans_amt::numeric ELSE 0 END), 0) AS bal
+                                       FROM ledger WHERE code = $1 AND mbno::text = ANY($2) GROUP BY mbno`,
+                                    [debitHeadCode, [...staged.keys()]],
+                                );
+                                const held = new Map<string, number>(heldRows.map((r: any) => [String(r.mbno), Number(r.bal) || 0]));
+                                for (const [m, amt] of staged) {
+                                    const have = held.get(m) ?? 0;
+                                    if (amt > have + 0.005) {
+                                        throw new BadRequestException(
+                                            `Voucher ${voucherNo} cannot be passed: member ${m} now holds only ₹${have.toFixed(2)} on ${debitHeadCode} but the transfer takes ₹${amt.toFixed(2)}. The balance changed after the transfer was raised. Reject this voucher and generate the transfer again.`);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     await takeLedgerIds(); // ES-497
                     for (const detail of details) {
                         const amt = parseMoney(detail.trans_amt);
@@ -1239,22 +1281,10 @@ export class PassTransactionService {
                         if (lineMbno) {
                             const balCol = this.getBalanceColumn(headCode);
                             if (balCol && this.movesMemberBalance(headCode, detail.acc_type)) {
-                                const balRes = await queryRunner.query(
-                                    // ES-454: FOR UPDATE, so two journals touching the same member balance run one after the
-                                    // other (before, both read the same balance and the second write overwrote the first)
-                                    `SELECT COALESCE(${balCol.col}, 0) as bal FROM member_balances WHERE mbno = $1 FOR UPDATE`, [lineMbno]
-                                );
-                                if (balRes.length > 0) {
-                                    const curBal = parseFloat(balRes[0].bal) || 0;
-                                    const newBal = balCol.type === 'LIABILITY'
-                                        ? (drcr === 'CR' ? curBal + amt : curBal - amt)
-                                        : (drcr === 'CR' ? curBal - amt : curBal + amt);
-                                    await queryRunner.query(
-                                        `UPDATE member_balances SET ${balCol.col} = $1 WHERE mbno = $2`,
-                                        [newBal, lineMbno]
-                                    );
-                                    console.log(`[PassTransaction] Journal balance ${balCol.col}: ${curBal} → ${newBal} for mbno ${lineMbno}`);
-                                }
+                                const moved = await applyMemberBalanceLine(queryRunner, {
+                                    mbno: lineMbno, voucherNo, headCode, balCol, side: drcr, amount: amt, enforceCover: false,
+                                });
+                                console.log(`[PassTransaction] Journal balance ${balCol.col}: ${moved.before} → ${moved.after} for mbno ${lineMbno}`);
                             }
                         }
                     }
@@ -1315,22 +1345,10 @@ export class PassTransactionService {
                         const balCol = this.getBalanceColumn(headCode);
                         if (balCol && this.movesMemberBalance(headCode, detail.acc_type)) {
                             const drcr = (entryTransType === 'CR' || entryTransType === 'R') ? 'CR' : 'DR';
-                            const balRes = await queryRunner.query(
-                                `SELECT COALESCE(${balCol.col}, 0) as bal FROM member_balances WHERE mbno = $1 FOR UPDATE`, [detail.mbno]);
-                            if (balRes.length > 0) {
-                                const curBal = parseFloat(balRes[0].bal) || 0;
-                                const newBal = balCol.type === 'LIABILITY'
-                                    ? (drcr === 'CR' ? curBal + amt : curBal - amt)
-                                    : (drcr === 'CR' ? curBal - amt : curBal + amt);
-                                // ES-825: a repayment (CR on a loan head) larger than what the member owes, e.g. on a member with
-                                // no loan at all, is refused instead of driving the loan balance below zero
-                                if (balCol.type === 'ASSET' && newBal < -0.005) {
-                                    throw new BadRequestException(
-                                        `Voucher ${voucherNo}: member ${detail.mbno} owes only ₹${curBal.toFixed(2)} on ${headCode}, so a repayment of ₹${amt.toFixed(2)} cannot be passed. Reject the voucher or correct the amount.`);
-                                }
-                                await queryRunner.query(`UPDATE member_balances SET ${balCol.col} = $1 WHERE mbno = $2`, [newBal, detail.mbno]);
-                                console.log(`[PassTransaction] ${voucherKindForPosting} balance ${balCol.col}: ${curBal} → ${newBal} for mbno ${detail.mbno}`);
-                            }
+                            const moved = await applyMemberBalanceLine(queryRunner, {
+                                mbno: detail.mbno, voucherNo, headCode, balCol, side: drcr, amount: amt, enforceCover: true,
+                            });
+                            console.log(`[PassTransaction] ${voucherKindForPosting} balance ${balCol.col}: ${moved.before} → ${moved.after} for mbno ${detail.mbno}`);
                         }
                     }
 
@@ -1368,6 +1386,9 @@ export class PassTransactionService {
             console.log(`[PassTransaction] Finalizing voucher status: ${voucherNo}`);
             await queryRunner.query(`UPDATE vouchers SET status = 'POSTED', "authorizedAt" = NOW() WHERE "voucherNumber" = $1`, [voucherNo]);
             await queryRunner.query(`UPDATE transactions SET pass_flag = 'Y' WHERE receipt_vchr_no = $1`, [voucherNo]);
+
+            // ES-850: refuse (and roll back) any pass that leaves this voucher's ledger one-sided.
+            await assertVoucherBalanced(queryRunner, voucherNo);
 
             await queryRunner.commitTransaction();
             console.log(`[PassTransaction] ✅ Transaction passed successfully: ${voucherNo}`);
@@ -1503,6 +1524,13 @@ export class PassTransactionService {
             if (header.sourceModule === EARLY_CLOSURE_SOURCE_MODULE) {
                 throw new BadRequestException(
                     `Voucher ${voucherNo} is a posted loan early closure and cannot be reversed here. Please contact support to reopen the loan.`);
+            }
+
+            // ES-831: a payroll posting (Updation Ledger Posting) also moved loan balances, repayments and member balances,
+            // which the generic reversal does not undo, so it is refused with a clear message instead of half undoing it.
+            if (String(header.remarks ?? '').startsWith('PAYROLL_POSTING:')) {
+                throw new BadRequestException(
+                    `Voucher ${voucherNo} is a payroll posting (Updation Ledger Posting) that also updated loans and member balances, so it cannot be reversed here. Please contact support.`);
             }
 
             // ES-558: reversing a passed repayment (loan balance, ledger rows, cash book) is not defined yet.
@@ -1731,6 +1759,11 @@ export class PassTransactionService {
                     const newBal = balCol.type === 'LIABILITY'
                         ? (drcr === 'CR' ? curBal - amt : curBal + amt)
                         : (drcr === 'CR' ? curBal + amt : curBal - amt);
+                    // ES-837: reversing a deposit that the member has since paid out would leave the balance below zero
+                    if (balCol.type === 'LIABILITY' && newBal < -0.005) {
+                        throw new BadRequestException(
+                            `Voucher ${voucherNo} cannot be reversed: member ${detail.mbno} holds only ₹${curBal.toFixed(2)} of ${balCol.col}, less than the ₹${amt.toFixed(2)} this voucher added (it has been paid out since).`);
+                    }
                     await queryRunner.query(
                         `UPDATE member_balances SET ${balCol.col} = $1 WHERE mbno = $2`,
                         [newBal, detail.mbno]
@@ -1850,6 +1883,8 @@ export class PassTransactionService {
             'A1002': { col: 'regularloan', type: 'ASSET' },
             'L1004': { col: 'compulsory_deposit', type: 'LIABILITY' }, // settling a loan from CD debits it
             'L1001': { col: 'shares', type: 'LIABILITY' },            // ... and from share capital
+            'L1002': { col: 'frsbalance', type: 'LIABILITY' },        // ES-835: MD (FRS-1)
+            'L1045': { col: 'frsbalance', type: 'LIABILITY' },        // ES-835: MD1 (FRS-2)
         };
         return map[String(headCode || '').trim().toUpperCase()] || null;
     }
@@ -1862,6 +1897,8 @@ export class PassTransactionService {
         const code = String(headCode || '').trim().toUpperCase();
         if (code === 'L1004') return String(accType || '').toUpperCase() === 'CD';
         if (code === 'L1001') return String(accType || '').toUpperCase() === 'SHR';
+        if (code === 'L1002') return String(accType || '').toUpperCase() === 'MD'; // ES-835
+        if (code === 'L1045') return String(accType || '').toUpperCase() === 'MD1';
         return true;
     }
 }

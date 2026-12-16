@@ -1,4 +1,6 @@
 import { ParseIntPipe, Controller, Get, Post, Body, Patch, Param, Query, Logger } from '@nestjs/common';
+import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../../auth/menu-action-map';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { MemberFundsService } from '../services/member-funds.service';
 import { UpdateMemberFundsDto } from '../dto/member-funds.dto';
@@ -10,6 +12,7 @@ export class MemberFundsController {
 
     constructor(private readonly memberFundsService: MemberFundsService) { }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('list')
     @ApiOperation({ summary: 'Get ordered list of all member numbers in fundsmaster for navigation' })
     async getMemberList(@Query('wing') wing?: string) {
@@ -19,12 +22,14 @@ export class MemberFundsController {
     }
 
     // ES-491: must be declared before ':memberNo', otherwise "wings" is parsed as a member number (400).
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('wings')
     @ApiOperation({ summary: 'Get wings that have members in fundsmaster' })
     async getWings() {
         return this.memberFundsService.getWings();
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get(':memberNo')
     @ApiOperation({ summary: 'Get member detailed balances' })
     @ApiResponse({ status: 200, description: 'Return member fund balances.' })
@@ -35,6 +40,7 @@ export class MemberFundsController {
         return data;
     }
 
+    @RequireMenuAction('MODIFY_MEMBER_BAL') // ES-941
     @Patch(':memberNo')
     @ApiOperation({ summary: 'Update member detailed balances' })
     @ApiResponse({ status: 200, description: 'Balances updated successfully.' })

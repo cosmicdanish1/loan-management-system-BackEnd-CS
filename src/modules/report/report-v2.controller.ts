@@ -98,8 +98,8 @@ export class ReportV2Controller {
 
     @Get('banks')
     @ApiOperation({ summary: 'Get list of bank accounts' })
-    async getBankList() {
-        return this.cashBookReports.getBankList();
+    async getBankList(@Query('for') forWhat?: string) {
+        return this.cashBookReports.getBankList(String(forWhat ?? '').toLowerCase() === 'payment'); // ES-814
     }
 
     // ==================== Member Reports ====================

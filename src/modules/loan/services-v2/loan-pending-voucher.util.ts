@@ -100,8 +100,12 @@ export async function assertNoPendingVoucher(
 }
 
 /**
- * ES-818: a closure or repayment taken by BANK must name a real bank head (the same heads the bank list of the
- * windows offers), so the bank line is never posted to an unrelated account.
+ * ES-818 / ES-814 / ES-826: a closure, repayment or loan payment taken by BANK must name a real bank head, so the bank
+ * line is never posted to an unrelated account. A bank head is a head of type BANK or any head under the
+ * "Current Account with Bank" group (A1007), the same rule Journal Transfer uses to keep bank heads out (ES-868).
+ * The old test also accepted any A-head with "BANK" or "ACCOUNT" in its name, which let in the fixed-deposit heads
+ * (FFD ... BANK), "Share with Central Co-op Bank" and a building-repair head. Also called again at Pass, so a voucher
+ * raised before the check existed cannot post to a wrong head.
  */
 export async function assertBankHead(runner: Runner, bankCode: string | undefined | null): Promise<void> {
     const code = String(bankCode ?? '').trim();
@@ -109,8 +113,7 @@ export async function assertBankHead(runner: Runner, bankCode: string | undefine
     const r = await runner.query(
         `SELECT 1 FROM headmaster
           WHERE TRIM(code) = $1
-            AND (UPPER(COALESCE(headtype, '')) = 'BANK'
-                 OR (code LIKE 'A%' AND (UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%')))
+            AND (UPPER(COALESCE(headtype, '')) = 'BANK' OR TRIM(COALESCE(parent_code, '')) = 'A1007')
           LIMIT 1`,
         [code],
     );

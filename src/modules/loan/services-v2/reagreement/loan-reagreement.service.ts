@@ -10,6 +10,7 @@ import { RdRulesService } from '../../../rd/rd-rules.service';
 import { LOAN_INTEREST_METHOD } from '../loan-payment-model';
 import { MAX_OVERRIDE_PERCENT, resolveLoanRateDefaults } from '../loan-rate-defaults.util';
 import { interestHeadForLoanType } from '../../loan-interest-heads';
+import { assertBankHead } from '../loan-pending-voucher.util';
 import {
     calculateConstantEmi,
     ConstantEmiResult,
@@ -767,6 +768,8 @@ export class LoanReagreementService {
             // ES-615: the voucher and its rows are dated on the quote's day (the Day-End working date); a closed day or year refuses it
             const postingDay = quote.asOf;
             await assertPostingDateOpen(qr, postingDay);
+            // ES-850 / ES-814: a bank receipt names a real bank account head (bankName carries the head code chosen in Loan Payment)
+            if (mode === 'BANK') await assertBankHead(qr, dto.bankName);
             const voucherNumber = await this.sequenceGenerator.getNextVoucherNumber();
             const vid = await this.nextId(qr, 'vouchers', 'id');
             await qr.query(
@@ -877,7 +880,9 @@ export class LoanReagreementService {
 
         const today = voucherDay;
         const todayStr = toYmd(today);
-        const mode = (header.bankName || header.chequeNumber) ? 'T' : 'C';
+        // ES-850: the mode the voucher was raised with (PAY_MODE in its remarks), not a guess from the bank / cheque fields
+        const payBank = /PAY_MODE:BANK/.test(header.remarks || '');
+        const mode = payBank ? 'T' : 'C';
         const newCase = String(ra.new_loancaseno);
         const oldCase = String(ra.old_loancaseno);
         const mbno = String(ra.mbno);
@@ -886,9 +891,11 @@ export class LoanReagreementService {
         await lockLedgerIds(qr); // ES-445: the one shared ledger id lock
         let nextLedgerId = await this.nextId(qr, 'ledger', 'ledgerid');
         let nextTransNo = await this.nextId(qr, 'ledger', 'trans_no');
+        let receivedTotal = 0;
         for (const d of details) {
             const amt = round2(num(d.trans_amt));
             if (amt <= 0) continue;
+            receivedTotal = round2(receivedTotal + amt);
             const code = d.code || interestHeadForLoanType(ra.loantype);
             const dir = await this.increaseDirection(qr, code);
             await qr.query(
@@ -900,6 +907,20 @@ export class LoanReagreementService {
                 `INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date, voucher_no, username)
                  VALUES ($1,$2,$3,$4,0,0,$5,$6,$7)`,
                 [code, (d.narration || 'Loan re-agreement receipt').slice(0, 100), mode === 'C' ? amt : 0, mode === 'C' ? 0 : amt, today, voucherNo, postedBy]);
+        }
+        // ES-850: the money received is debited to Cash In Hand (A1001, CINH) or to the bank account the voucher was raised with, so
+        // the voucher balances and the cash / bank head really rises (it used to post only the interest credit). The Cash Book already
+        // has the receipt on the interest head; the balancing leg is not a second Cash Book line (as in every other receipt).
+        if (receivedTotal > 0) {
+            const cashCode = payBank ? String(header.bankName || '').trim() : 'A1001';
+            if (payBank) await assertBankHead(qr, cashCode); // checked again at Pass (ES-814)
+            const cashDir = await this.increaseDirection(qr, cashCode);
+            await qr.query(
+                `INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type,
+                                     modeofpay, pl_balance, narration, username, ledgerid)
+                 VALUES ($1,$2,$3,$4,0,0,$5,$6,$7,$8,$9,0,$10,$11,$12)`,
+                [nextTransNo++, today, cashDir, cashCode, payBank ? 'BANK' : 'CINH', receivedTotal, voucherNo, VOUCHER_TYPE_CODE, mode,
+                    `Loan re-agreement receipt - case ${oldCase}`.slice(0, 250), postedBy, nextLedgerId++]);
         }
 
         // ---------- 2. the NEW loan (active) ----------

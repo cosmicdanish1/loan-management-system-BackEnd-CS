@@ -315,6 +315,7 @@ export class LoanRepaymentHoldService {
         let transNo = parseInt(maxTrans[0].m, 10) + 1;
         const interestHead = interestHeadForLoanType(hold.loantype);
         const principalHead = this.principalHead(hold.loantype);
+        if (hold.pay_mode === 'BANK') await assertBankHead(qr, hold.bank_code); // ES-826: checked again at Pass
         const cashHead = hold.pay_mode === 'BANK' ? String(hold.bank_code) : 'A1001';
         const mode = hold.pay_mode === 'BANK' ? 'T' : 'C';
         const narr = `Loan repayment - case ${hold.loancaseno}`;

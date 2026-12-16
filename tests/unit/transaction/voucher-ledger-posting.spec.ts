@@ -200,8 +200,11 @@ describe('transaction/VoucherService.generateLoanVoucher and deleteVoucher', () 
 });
 
 describe('transaction/LedgerPostingService (demand posting)', () => {
-  const rowsOf = (rows: any[]) => runner((sql) => (/FROM demand_master dm/.test(sql) ? rows : /MAX\(trans_no\)/.test(sql) ? [{ next_no: 10, next_ledger_id: 20 }] : undefined));
-  const mk = (rows: any[] = []) => { const r = rowsOf(rows); return { svc: new LedgerPostingService({} as any, r.ds), ...r }; };
+  // the loan / deposit recovery rows (FROM demand_master WHERE ...) are given separately from the summary rows (FROM demand_master dm)
+  const rowsOf = (rows: any[], recovery: any[] = []) => runner((sql) => (/FROM demand_master dm/.test(sql) ? rows : /FROM demand_master\s+WHERE/.test(sql) ? recovery : /MAX\(trans_no\)/.test(sql) ? [{ next_no: 10, next_ledger_id: 20 }] : undefined));
+  const mk = (rows: any[] = [], recovery: any[] = []) => { const r = rowsOf(rows, recovery); return { svc: new LedgerPostingService({} as any, r.ds), ...r }; };
+  const zeroRec = { rln_p: 0, rln_i: 0, eln_p: 0, eln_i: 0, aln_p: 0, aln_i: 0, mln_p: 0, mln_i: 0, savings: 0, total: 0 };
+  const rec = (o: any = {}) => ({ mbno: 5, ...zeroRec, rln_p: 600, rln_i: 300, total: 1000, ...o });
   const row = (o: any = {}) => ({ mbno: 5, totaldemand: '1000', balance_for_month: '0', principal: '600', interest: '300', savings: '100', member_name: 'A B', ...o });
   it('an unknown month name or year gives an empty summary', async () => { const t = mk(); expect(await t.svc.getSummary({ month: 'XXX', year: '2026', branch: '' })).toEqual([]); expect(await t.svc.getSummary({ month: 'JAN', year: 'abc', branch: '' })).toEqual([]); });
   it('splits a member demand into principal, interest and savings with totals', async () => {
@@ -231,10 +234,15 @@ describe('transaction/LedgerPostingService (demand posting)', () => {
     const t = mk([row()]); await expect(t.svc.postUpdate({ month: 'MAR', year: '2026', head: 'Loan Principal', totalAmount: 999, recordCount: 1 } as any)).rejects.toThrow(/does not match pending demand/); expect(t.qr.rollbackTransaction).toHaveBeenCalled();
   });
   it('posts a balanced DR/CR pair per demand head and marks the demands posted, in one transaction', async () => {
-    const t = mk([row()]); const r = await t.svc.postUpdate({ month: 'MAR', year: '2026', head: 'Loan Principal', totalAmount: 1000, recordCount: 1 } as any);
-    const led = t.calls.filter((c) => /INSERT INTO ledger/.test(c[0])); expect(r).toMatchObject({ success: true, totalPosted: 1000 }); expect(led).toHaveLength(4); // loan principal and interest as lumps (ES-414); the savings part is credited per member (own test in ledger-posting.service.spec.ts)
-    for (let i = 0; i < led.length; i += 2) { expect(led[i][0]).toContain("'DR'"); expect(led[i + 1][0]).toContain("'CR'"); expect(led[i][1][4]).toBe(led[i + 1][1][4]); }
-    expect(led.filter((_, i) => i % 2 === 0).map((c) => c[1][4])).toEqual([600, 300]);
+    const t = mk([row()], [rec()]); const r = await t.svc.postUpdate({ month: 'MAR', year: '2026', head: 'Loan Principal', totalAmount: 1000, recordCount: 1 } as any);
+    // ES-830: per member CR on the loan type's head (A1002) and its interest income head (I1013); cash DR on A1001 / CINH, one per kind.
+    // The savings part is credited per member (own test in ledger-posting.service.spec.ts)
+    const led = t.calls.filter((c) => /INSERT INTO ledger/.test(c[0])).map((c) => ({ type: c[1][2], code: c[1][3], mbno: c[1][4], acc: c[1][5], amount: c[1][6] }));
+    expect(r).toMatchObject({ success: true, totalPosted: 1000 }); expect(led).toHaveLength(4);
+    expect(led).toEqual([
+      { type: 'CR', code: 'A1002', mbno: 5, acc: 'RLN', amount: 600 }, { type: 'CR', code: 'I1013', mbno: 5, acc: 'OTH', amount: 300 },
+      { type: 'DR', code: 'A1001', mbno: 0, acc: 'CINH', amount: 600 }, { type: 'DR', code: 'A1001', mbno: 0, acc: 'CINH', amount: 300 },
+    ]);
     expect(t.calls.some((c) => /UPDATE demand_master SET demand_posted = 'Y'/.test(c[0]))).toBe(true); expect(t.qr.commitTransaction).toHaveBeenCalledTimes(1);
   });
   it('two simultaneous postings of the same month cannot both be posted (lock before the check)', async () => {
@@ -242,7 +250,7 @@ describe('transaction/LedgerPostingService (demand posting)', () => {
     expect(t.calls.some((c) => /pg_advisory_xact_lock|FOR UPDATE/.test(c[0]))).toBe(true);
   });
   it('the posting posts all the heads of the demand, not just the one in the request', async () => {
-    const t = mk([row()]); await t.svc.postUpdate({ month: 'MAR', year: '2026', head: 'Loan Principal', totalAmount: 1000, recordCount: 1 } as any);
-    const led = t.calls.filter((c) => /INSERT INTO ledger/.test(c[0])); const codes = led.map((c) => c[1][2]); expect(new Set(codes).size).toBeGreaterThan(2);
+    const t = mk([row()], [rec()]); await t.svc.postUpdate({ month: 'MAR', year: '2026', head: 'Loan Principal', totalAmount: 1000, recordCount: 1 } as any);
+    const led = t.calls.filter((c) => /INSERT INTO ledger/.test(c[0])); const codes = led.map((c) => c[1][3]); expect(new Set(codes).size).toBeGreaterThan(2);
   });
 });

@@ -1,4 +1,5 @@
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import {
     Controller,
     Get,
@@ -59,6 +60,7 @@ export class MemberV2Controller {
 
     // Retired (ES-307): this wrote to the old `members` table, which the society does not use, so a member created here
     // never appeared in Member Master. Members are created with POST /members/save-member (Member Master screen).
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Post()
     @ApiOperation({ summary: 'Retired - use POST /members/save-member (Member Master)', deprecated: true })
     @ApiResponse({ status: 410, description: 'Retired' })
@@ -66,6 +68,7 @@ export class MemberV2Controller {
         throw new GoneException('Creating a member from this route is switched off. Add members from the Member Master screen.');
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get()
     @ApiOperation({ summary: 'Get all members with pagination' })
     async findAll(@Query() searchDto: SearchMemberDto) {
@@ -74,12 +77,14 @@ export class MemberV2Controller {
 
     // ==================== Specific Routes (Must come before :id) ====================
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('statistics')
     @ApiOperation({ summary: 'Get member statistics' })
     async getStatistics() {
         return this.memberCrudService.getStatistics();
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('lookup')
     @ApiOperation({ summary: 'Lookup members for forms and dropdowns' })
     async lookupMembers(
@@ -94,12 +99,14 @@ export class MemberV2Controller {
 
     // ES-738: Quick Search (Ctrl+Space). Logged-in users only, a few rows, never the bulk list.
     /** Quick Search: loan cases, savings and RD accounts by number (read-only, login required). */
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('quick-accounts')
     @UseGuards(JwtAuthGuard)
     async quickAccounts(@Query('q') q?: string) {
         return this.memberLookupService.quickAccounts(String(q ?? ''));
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('quick-search')
     @UseGuards(JwtAuthGuard)
     @ApiOperation({ summary: 'Quick Search: a few members by number or name (login required)' })
@@ -109,6 +116,7 @@ export class MemberV2Controller {
         return this.memberLookupService.lookupMembers(term, 8, 0);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('details/:memberNo')
     @ApiOperation({ summary: 'Get member details by member number' })
     async getMemberDetails(@Param('memberNo', MemberNoPipe) memberNo: string) {
@@ -116,6 +124,7 @@ export class MemberV2Controller {
     }
 
     // ES-550: read-only 360 degree view of one member (personal, service, nominee, balances, share, CD/MD, FRS, loans, RD, FD, SB, dividend, ledger)
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('complete-detail/:memberNo')
     @ApiOperation({ summary: 'Get every detail held for one member (read-only)' })
     async getCompleteDetail(
@@ -126,12 +135,14 @@ export class MemberV2Controller {
         return this.completeDetailService.getCompleteDetail(memberNo, fromDate, toDate);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('find/:memberNo')
     @ApiOperation({ summary: 'Find member by member number' })
     async findByMemberNumber(@Param('memberNo', MemberNoPipe) memberNo: string) {
         return this.memberLookupService.findByMemberNumber(memberNo);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('generate/member-number')
     @ApiOperation({ summary: 'Preview the next member number (read-only, does not consume the number)' })
     async generateMemberNumber() {
@@ -142,6 +153,7 @@ export class MemberV2Controller {
 
     // ==================== Parameterized Routes ====================
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get(':id')
     @ApiOperation({ summary: 'Get member by ID' })
     async findOne(@Param('id', ParseIntPipe) id: number): Promise<MemberResponseDto> {
@@ -149,6 +161,7 @@ export class MemberV2Controller {
     }
 
     // Retired (ES-307): it updated the old `members` table, so it failed for every real member number.
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Patch(':id')
     @ApiOperation({ summary: 'Retired - change a member in Member Master', deprecated: true })
     @ApiResponse({ status: 410, description: 'Retired' })
@@ -156,6 +169,7 @@ export class MemberV2Controller {
         throw new GoneException('Changing a member from this route is switched off. Change members in the Member Master screen.');
     }
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Delete(':id')
     @ApiOperation({ summary: 'Delete member' })
     async remove(@Param('id', ParseIntPipe) id: number): Promise<void> {
@@ -164,12 +178,14 @@ export class MemberV2Controller {
 
     // ==================== Balance Operations ====================
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('balance/:memberNo')
     @ApiOperation({ summary: 'Get comprehensive member balance' })
     async getMemberBalance(@Param('memberNo', MemberNoPipe) memberNo: string) {
         return this.memberBalanceService.getMemberBalance(memberNo);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('balance/:memberNo/quick')
     @ApiOperation({ summary: 'Get quick balance summary' })
     async getQuickBalance(@Param('memberNo', MemberNoPipe) memberNo: string) {
@@ -178,6 +194,7 @@ export class MemberV2Controller {
 
     // ==================== Signature Operations ====================
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Post(':id/signature')
     @ApiOperation({ summary: 'Upload member signature' })
     @ApiConsumes('multipart/form-data')
@@ -214,6 +231,7 @@ export class MemberV2Controller {
 
     // The id is the member number, as in GET /members/{id}: real members live in member_master, so this answers exactly
     // like GET /members/master/{mbno}/signature. (It used to read the near-empty old `members` table and said "not found".)
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get(':id/signature')
     @ApiOperation({ summary: 'Get member signature image (id = member number)' })
     async getSignature(
@@ -223,6 +241,7 @@ export class MemberV2Controller {
         return this.getSignatureMaster(String(id), res);
     }
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Delete(':id/signature')
     @ApiOperation({ summary: 'Delete member signature' })
     async deleteSignature(@Param('id', ParseIntPipe) id: number) {
@@ -254,6 +273,7 @@ export class MemberV2Controller {
         return { message: 'Signature uploaded successfully', mbno };
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('master/:mbno/signature')
     @ApiOperation({ summary: 'Get signature image for legacy member_master member' })
     async getSignatureMaster(
@@ -285,6 +305,7 @@ export class MemberV2Controller {
     // ==================== Photo Routes (profile / doc_front / doc_back) ====================
     // Restored from 2cfd3e7^ (the commit dropped them while the Member Master screen still calls them).
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Post('master/:mbno/photo/:type')
     @ApiOperation({ summary: 'Upload photo for member_master member (type: profile | doc_front | doc_back)' })
     @ApiConsumes('multipart/form-data')
@@ -304,6 +325,7 @@ export class MemberV2Controller {
         return { message: `Photo (${type}) uploaded successfully`, mbno, type };
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('master/:mbno/photo/:type')
     @ApiOperation({ summary: 'Get photo for member_master member' })
     async getPhotoMaster(
@@ -321,6 +343,7 @@ export class MemberV2Controller {
         return new StreamableFile(createReadStream(fullPath));
     }
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Delete('master/:mbno/photo/:type')
     @ApiOperation({ summary: 'Delete photo for member_master member' })
     async deletePhotoMaster(@Param('mbno', MemberNoPipe) mbno: string, @Param('type') type: string) {
@@ -330,6 +353,7 @@ export class MemberV2Controller {
 
     // ==================== KYC Documents (multi-document per member) ====================
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Post('master/:mbno/document')
     @ApiOperation({ summary: 'Upload a KYC document (body: docType) for a member' })
     @ApiConsumes('multipart/form-data')
@@ -347,12 +371,14 @@ export class MemberV2Controller {
         return { message: 'Document uploaded', mbno, document: doc };
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('master/:mbno/documents')
     @ApiOperation({ summary: 'List KYC documents for a member' })
     async listDocuments(@Param('mbno', MemberNoPipe) mbno: string) {
         return this.signatureService.listDocuments(mbno);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get('master/:mbno/document/:id')
     @ApiOperation({ summary: 'Stream/download a KYC document file' })
     async getDocument(
@@ -370,6 +396,7 @@ export class MemberV2Controller {
         return new StreamableFile(createReadStream(fullPath));
     }
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Delete('master/:mbno/document/:id')
     @ApiOperation({ summary: 'Delete a KYC document' })
     async deleteDocument(@Param('mbno', MemberNoPipe) mbno: string, @Param('id') id: string) {
@@ -379,6 +406,7 @@ export class MemberV2Controller {
 
     // ==================== Legacy Support ====================
 
+    @RequireMenuAction('MEMBER_MASTER', 'SIGNATURE_SCANNING') // ES-955
     @Post('save-member')
     @ApiOperation({ summary: 'Save member to legacy member_master table' })
     async saveMemberMaster(@Body() memberData: any, @Req() req: any) {

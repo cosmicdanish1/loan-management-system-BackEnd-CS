@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, ConflictException, HttpException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ForbiddenException, ConflictException, HttpException, NotFoundException } from '@nestjs/common';
 import { assertPostingDateOpen, getWorkingDateText, resolvePostingDate, postingDateAsDate } from '../shared/utils/posting-date';
 import { DataSource, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -7,6 +7,7 @@ import { SystemSetting } from './entities/system-setting.entity';
 import { UpdateUserPreferenceDto } from './dto/update-user-preference.dto';
 import { RD_RULE_DEFAULTS, RD_RULE_KEYS, RD_BOOLEAN_RULE_KEYS } from '../rd/rd-business-rules';
 import { HEAD_BALANCES_SELECT } from './head-balances.sql';
+import { assertBankHead } from '../loan/services-v2/loan-pending-voucher.util';
 import { generateVoucherNo } from '../shared/utils/voucher-utils';
 import { parseBusinessDate, assertSaneClientDate } from '../shared/utils/date-utils';
 import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
@@ -425,6 +426,14 @@ export class UtilitiesService {
   }
 
   async updateSystemSetting(key: string, value: string): Promise<SystemSetting> {
+    // ES-877: this generic writer must not touch protected settings. Two-factor policy and guards are changed only
+    // through /auth/2fa/* (Manage Two-Factor right, and password + approver code to switch a protection off).
+    if (!/^[A-Za-z0-9_.\-]{1,100}$/.test(String(key ?? ''))) throw new BadRequestException('Setting key is not valid.');
+    if (/^(twofa|auth|license|security)\./i.test(key)) {
+      throw new ForbiddenException('This setting is protected and cannot be changed here. Use its own window.');
+    }
+    if (typeof value !== 'string') throw new BadRequestException('Setting value is required and must be text.');
+    if (value.length > 10000) throw new BadRequestException('Setting value is too long.');
     let setting = await this.systemRepo.findOne({ where: { key } });
     if (!setting) {
       setting = this.systemRepo.create({ key, value });
@@ -1139,9 +1148,7 @@ export class UtilitiesService {
     // ES-860: a bank receipt / payment must name the bank account (else Cash in Hand is moved but booked as a transfer)
     if (data.modeOfPay === 'B' && !bankHead) throw new BadRequestException('Select the bank account for a bank / cheque voucher.');
     if (isBankMode && bankHead) {
-      const banks = await this.dataSource.query(
-        `SELECT 1 FROM headmaster WHERE TRIM(code) = $1 AND (UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%') LIMIT 1`, [bankHead]);
-      if (banks.length === 0) throw new BadRequestException(`${bankHead} is not a bank account head.`);
+      await assertBankHead(this.dataSource, bankHead); // ES-858: head type BANK or under A1007, not a name match
     }
 
     // ES-610: a manual voucher number that already exists is refused clearly
@@ -1197,18 +1204,67 @@ export class UtilitiesService {
     if (unknown.length > 0) throw new BadRequestException(`Unknown head code(s): ${unknown.join(', ')}`);
   }
 
-  /** Input check for the legacy Loan Entry screen. (ES-359) */
+  /**
+   * Input check for the Loan Entry screen (ES-359, ES-873, ES-879). The server applies the same rules as Loan Application:
+   * the screen's own checks are not enough, anybody can call the API directly. Throws a 400 with a clear message, never a 500.
+   */
   async assertLoanEntryInput(data: any): Promise<void> {
     if (!data || typeof data !== 'object') throw new BadRequestException('Request body is required.');
     const memberNo = Number(data.memberNo);
     if (!Number.isInteger(memberNo) || memberNo <= 0) throw new BadRequestException('memberNo must be a valid member number.');
-    const member = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno = $1`, [memberNo]);
+    const member = await this.dataSource.query(`SELECT isactive FROM member_master WHERE mbno = $1 LIMIT 1`, [memberNo]);
     if (member.length === 0) throw new BadRequestException(`Member ${memberNo} does not exist.`);
-    const amount = Number(data.loanAmount), rate = Number(data.rate), n = Number(data.noOfInstal);
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) throw new BadRequestException('loanAmount must be a number greater than 0.');
-    if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new BadRequestException('rate must be a number from 0 to 100.');
-    if (!Number.isInteger(n) || n < 1 || n > 600) throw new BadRequestException('noOfInstal must be a whole number from 1 to 600.');
-    if (data.paymentDate && Number.isNaN(new Date(data.paymentDate).getTime())) throw new BadRequestException('paymentDate is not a valid date.');
+    if (String(member[0].isactive ?? 'Y').trim().toUpperCase() === 'N') throw new BadRequestException(`Member ${memberNo} is inactive; a loan cannot be entered for an inactive member.`);
+
+    const loanType = String(data.loanType ?? '').trim().toUpperCase();
+    if (loanType === 'ELN') {
+      throw new BadRequestException('Loan Against RD cannot be entered here, because this screen cannot lock the member\'s RD. Enter it through Loan Application, then sanction and pay it out.');
+    }
+    if (!['RLN', 'ALN'].includes(loanType)) throw new BadRequestException('Loan type must be RLN (regular loan) or ALN (emergency loan).');
+    data.loanType = loanType;
+
+    const num = (v: any, label: string) => {
+      if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) throw new BadRequestException(`${label} is required.`);
+      const n = Number(v);
+      if (!Number.isFinite(n)) throw new BadRequestException(`${label} must be a number.`);
+      return n;
+    };
+    const amount = num(data.loanAmount, 'Loan amount'), rate = num(data.rate, 'Interest rate'), n = num(data.noOfInstal, 'Number of instalments');
+    const instal = num(data.instalAmt, 'Instalment amount');
+    const penal = data.penalRate === undefined || data.penalRate === null || data.penalRate === '' ? 0 : num(data.penalRate, 'Penal rate');
+    if (Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6 || Math.abs(Math.round(instal * 100) - instal * 100) > 1e-6) {
+      throw new BadRequestException('Amounts can have at most 2 decimal places.');
+    }
+    // the Business Rules card: regular loan up to RULE_LOAN_R_MAX_LIMIT (the per-member exposure limit), emergency loan up to RULE_LOAN_EL_MAX_AMT
+    const ruleKey = loanType === 'RLN' ? 'RULE_LOAN_R_MAX_LIMIT' : 'RULE_LOAN_EL_MAX_AMT';
+    const rule = await this.dataSource.query(`SELECT value FROM system_configs WHERE key = $1 AND "isActive" = true LIMIT 1`, [ruleKey]);
+    const limit = Number(rule?.[0]?.value);
+    const maxAmount = Number.isFinite(limit) && limit > 0 ? limit : 1_000_000;
+    if (amount < 1 || amount > maxAmount) throw new BadRequestException(`Loan amount must be between ₹1 and ₹${maxAmount.toLocaleString('en-IN')} (Business Rules limit for ${loanType}).`);
+    if (rate <= 0 || rate > 100) throw new BadRequestException('Interest rate must be greater than 0 and not more than 100.');
+    if (!Number.isInteger(n) || n < 1 || n > 600) throw new BadRequestException('Number of instalments must be a whole number from 1 to 600.');
+    if (instal <= 0 || instal > amount) throw new BadRequestException('Instalment amount must be greater than 0 and not more than the loan amount.');
+    if (penal < 0 || penal > 100) throw new BadRequestException('Penal rate must be from 0 to 100.');
+    const purpose = String(data.purpose ?? '').trim();
+    if (purpose.length > 50) throw new BadRequestException('Purpose can have at most 50 characters.');
+    data.purpose = purpose;
+
+    if (!data.paymentDate) throw new BadRequestException('Payment date is required.');
+    const pay = new Date(data.paymentDate);
+    if (Number.isNaN(pay.getTime())) throw new BadRequestException('paymentDate is not a valid date.');
+    const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+    if (pay.getFullYear() < 2000 || pay > tomorrow) throw new BadRequestException('Payment date must be between 01-01-2000 and today.');
+
+    // sureties: same rules as Loan Application (ES-405)
+    const g1 = Number(data.g1MbNo || 0), g2 = Number(data.g2MbNo || 0);
+    if (!Number.isInteger(g1) || !Number.isInteger(g2) || g1 < 0 || g2 < 0) throw new BadRequestException('Surety member numbers must be whole numbers.');
+    if (g1 && g1 === memberNo || g2 && g2 === memberNo) throw new BadRequestException('A member cannot be his own surety.');
+    if (g1 && g2 && g1 === g2) throw new BadRequestException('The two sureties must be different members.');
+    for (const g of [g1, g2].filter(Boolean)) {
+      const r = await this.dataSource.query(`SELECT isactive FROM member_master WHERE mbno = $1 LIMIT 1`, [g]);
+      if (r.length === 0) throw new BadRequestException(`Surety member ${g} does not exist.`);
+      if (String(r[0].isactive ?? 'Y').trim().toUpperCase() === 'N') throw new BadRequestException(`Surety member ${g} is inactive.`);
+    }
   }
 
   /**
@@ -1558,9 +1614,7 @@ export class UtilitiesService {
     if (!isCash) {
       if (!bankCode) throw new BadRequestException('Choose the bank account the payment is made from.');
       if (!String(data.cheqNo || '').trim()) throw new BadRequestException('Enter the cheque number for a bank / cheque payment.');
-      const banks = await this.dataSource.query(
-        `SELECT 1 FROM headmaster WHERE TRIM(code) = $1 AND (UPPER(head_name) LIKE '%BANK%' OR UPPER(head_name) LIKE '%ACCOUNT%') LIMIT 1`, [bankCode]);
-      if (banks.length === 0) throw new BadRequestException(`${bankCode} is not a bank account head.`);
+      await assertBankHead(this.dataSource, bankCode); // ES-858
     }
     if (data.cheqDate && Number.isNaN(new Date(data.cheqDate).getTime())) throw new BadRequestException('The cheque date is not a valid date.');
 
@@ -1650,6 +1704,14 @@ export class UtilitiesService {
     try {
       this.logger.log(`[LoanEntry] Saving ${data.loanType} loan for member ${data.memberNo}`);
 
+      // ES-879: five identical saves at once used to make five loans. One entry per member at a time, and the same loan is refused.
+      await queryRunner.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['loan_entry_' + data.memberNo]);
+      const dup = await queryRunner.query(
+        `SELECT loancaseno FROM loan_master WHERE mbno = $1 AND UPPER(loantype) = $2 AND loan_amt = $3 AND payment_date::date = $4::date
+            AND no_of_instal = $5 AND instal_amt = $6 AND balance > 0 LIMIT 1`,
+        [data.memberNo, data.loanType, data.loanAmount, data.paymentDate, data.noOfInstal, data.instalAmt]);
+      if (dup.length > 0) throw new BadRequestException(`This loan has already been entered (case ${dup[0].loancaseno}).`);
+
       // Get next loancaseno.
       // ES-752: taken under a lock, and above BOTH loan_master and loan_pending. Unlocked, two entries saved together
       // read the same MAX and both got the same case number (the unique key is case + member + type, so both
@@ -1679,6 +1741,13 @@ export class UtilitiesService {
         ]
       );
 
+      // ES-880: the loan must be counted in the member's stored balance (balances screen, exposure limit, eligibility),
+      // otherwise the member can be sanctioned a further full-limit loan on top of it.
+      const balCol = data.loanType === 'RLN' ? 'regularloan' : 'emergency_loan_balance';
+      const hasBal = await queryRunner.query(`SELECT 1 FROM member_balances WHERE mbno = $1 FOR UPDATE`, [data.memberNo]);
+      if (hasBal.length === 0) await queryRunner.query(`INSERT INTO member_balances (mbno) VALUES ($1)`, [data.memberNo]);
+      await queryRunner.query(`UPDATE member_balances SET ${balCol} = COALESCE(${balCol}, 0) + $2 WHERE mbno = $1`, [data.memberNo, data.loanAmount]);
+
       // Insert/update suretymaster if guarantors provided
       if (data.g1MbNo || data.g2MbNo) {
         // Check if surety record exists for this member
@@ -1707,6 +1776,7 @@ export class UtilitiesService {
     } catch (error) {
       await queryRunner.rollbackTransaction();
       this.logger.error(`[LoanEntry] Failed:`, error);
+      if (error instanceof HttpException) throw error; // ES-879: a rule refusal is a 400, not a 500
       throw new Error(`Failed to save loan: ${error instanceof Error ? error.message : 'Unknown error'}`);
     } finally {
       await queryRunner.release();

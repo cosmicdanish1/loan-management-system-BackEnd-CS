@@ -1,10 +1,11 @@
 import { BadRequestException, HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
-import { lockLedgerIds } from '../../shared/utils/ledger-lock';
+import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { DemandMaster } from '../entities/demand-master.entity';
+import { interestHeadForLoanType, principalHeadForLoanType } from '../../loan/loan-interest-heads';
 
 export interface LedgerSummaryDto {
     month: string;
@@ -147,39 +148,17 @@ export class LedgerPostingService implements OnModuleInit {
             // number already used. Old G vouchers are not renumbered.
             const voucherNo = await generateVoucherNo(queryRunner, 'G');
 
-            // ES-414: post every head of the demand with its own amount. Before, the whole demand total was posted
-            // under the one head named in the request while ALL demands were then marked posted, so the other heads
-            // never reached the ledger. Credit heads are the ones this service already used; the right GL head for
-            // each part is still a business decision (see Jira).
-            const headPlan: Array<{ key: string; label: string; crCode: string; accType: string }> = [
-                { key: 'PRINCIPAL', label: 'Loan Principal', crCode: 'A1003', accType: 'LN' },
-                { key: 'INTEREST', label: 'Loan Interest', crCode: 'L1028', accType: 'LN' },
-                // SAVINGS (RD, MD, CD, share) is NOT posted as one lump here any more: like the legacy payroll voucher it is
-                // credited to each MEMBER's own deposit head and balance, see postMemberDeposits below.
-            ];
+            // ES-830: the recovered loan money is posted like every other loan repayment: PRINCIPAL credits the loan head of
+            // the member's loan type (A1002 regular, A1047 emergency / other) and INTEREST credits that type's interest income
+            // head (I1013 regular, I1014 emergency, I1002 otherwise), each line with the member number; the cash received is
+            // debited to Cash In Hand (A1001, acc type CINH). It used to credit A1003 (Government Development Bond) and L1028
+            // (G.S.L.I Payable) with member 0, so no loan or income head ever moved. SAVINGS (RD, MD, CD, share) is posted per
+            // member by postMemberDeposits below.
             const drCode = 'A1001';
-            const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
             const postedHeads: Array<{ head: string; amount: number }> = [];
-            for (const plan of headPlan) {
-                const amount = round2(groups.reduce((sum: number, g: any) =>
-                    sum + (g.heads || []).filter((h: any) => h.code === plan.key).reduce((t: number, h: any) => t + Number(h.demandSend || 0), 0), 0));
-                if (amount <= 0) continue;
-                const narration = `GL Posting - ${plan.label} for ${dto.month} ${dto.year}`;
-
-                // BUG FIX: both ledger INSERTs were missing the 'ledgerid' column — every other ledger
-                // INSERT in the codebase includes it. Without it this throws a NOT NULL constraint error.
-                await queryRunner.query(
-                    `INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
-                     VALUES ($1, $2, 'DR', $3, 0, 0, $4, $5, $6, 'GL', 'C', 0, $7, 'SYSTEM', $8)`,
-                    [transNo++, transDate, drCode, plan.accType, amount, voucherNo, narration, ledgerId++]
-                );
-                await queryRunner.query(
-                    `INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
-                     VALUES ($1, $2, 'CR', $3, 0, 0, $4, $5, $6, 'GL', 'C', 0, $7, 'SYSTEM', $8)`,
-                    [transNo++, transDate, plan.crCode, plan.accType, amount, voucherNo, narration, ledgerId++]
-                );
-                postedHeads.push({ head: plan.label, amount });
-            }
+            const loanLines = await this.postMemberLoanRecoveries(queryRunner, monthNum, yearNum, dto.branch, voucherNo, transDate, transNo, ledgerId, drCode);
+            transNo = loanLines.transNo; ledgerId = loanLines.ledgerId;
+            postedHeads.push(...loanLines.postedHeads);
 
             // The deposit parts of the payroll (RD/CD, MD, share) are credited to each member's own head and balance, one
             // line per member and head, exactly as the legacy payroll voucher did (CR L1004 / L1002 / L1001 with the member
@@ -194,13 +173,30 @@ export class LedgerPostingService implements OnModuleInit {
             // commit 2cfd3e7 and is restored here.) Must run BEFORE the demand rows are marked posted.
             const recovery = await this.applyDemandRecoveryToLoans(queryRunner, monthNum, yearNum, dto.branch, voucherNo, posting.date);
 
+            // ES-831: the posting leaves the same trail as every other posted voucher: a vouchers header (POSTED), the cash
+            // received in the cash book (Cash In Hand, so the Day Book / Day-End cash agree with the ledger's A1001), and the
+            // G number written on the demand rows so a posted month can be tied to its voucher.
+            await lockNextId(queryRunner, 'vouchers', 'id');
+            const vid = Number((await queryRunner.query(`SELECT COALESCE(MAX(id), 0) + 1 AS n FROM vouchers`))?.[0]?.n) || 1;
+            const vText = `GL Posting - payroll recovery for ${String(monthNum).padStart(2, '0')}/${yearNum}`;
+            await queryRunner.query(
+                `INSERT INTO vouchers (id, "voucherNumber", "voucherDate", "voucherType", "totalAmount", description, "payeeName", status, remarks, "createdAt")
+                 VALUES ($1, $2, $3::date, 'RECEIPT', $4, $5, '', 'POSTED', $6, NOW())`,
+                [vid, voucherNo, posting.date, requestedAmount, vText, `PAYROLL_POSTING:${monthNum}/${yearNum}`],
+            );
+            await queryRunner.query(
+                `INSERT INTO tblcashbook (headcode, headname, rcash, rtransfer, pcash, ptransfer, trans_date, voucher_no, username)
+                 VALUES ($1, $2, $3, 0, 0, 0, $4::date, $5, 'SYSTEM')`,
+                [drCode, vText, requestedAmount, posting.date, voucherNo],
+            );
+
             await queryRunner.query(
                 // ES-624: the month's demand has been recovered and posted, so nothing of it is unpaid any more
-                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = ${dto.branch ? '$4' : '$3'}::date, balance_for_month = 0
+                `UPDATE demand_master SET demand_posted = 'Y', passflag = 'Y', dmnd_post_date = ${dto.branch ? '$4' : '$3'}::date, balance_for_month = 0, receipt_vchr_no = ${dto.branch ? '$5' : '$4'}
                  WHERE demand_for_month = $1 AND demand_for_year = $2
                    AND COALESCE(demand_posted,'N') <> 'Y'
                    ${dto.branch ? 'AND officeno::text = $3' : ''}`,
-                dto.branch ? [monthNum, yearNum, dto.branch, posting.date] : [monthNum, yearNum, posting.date],
+                dto.branch ? [monthNum, yearNum, dto.branch, posting.date, voucherNo] : [monthNum, yearNum, posting.date, voucherNo],
             );
 
             await queryRunner.commitTransaction();
@@ -227,6 +223,74 @@ export class LedgerPostingService implements OnModuleInit {
         } finally {
             await queryRunner.release();
         }
+    }
+
+    /**
+     * ES-830: credits one month's recovered loan principal and interest to the loan and interest-income heads of each member's
+     * loan type (one CR line per member, type and kind, with the member number) and debits the cash received, one DR line per
+     * kind on Cash In Hand with acc type CINH. A demand row carrying only a total (no split) is taken as regular-loan principal,
+     * as the posting window shows it.
+     */
+    private async postMemberLoanRecoveries(
+        queryRunner: { query: (sql: string, params?: any[]) => Promise<any> },
+        monthNum: number, yearNum: number, branch: string | undefined, voucherNo: string, transDate: Date,
+        transNo: number, ledgerId: number, drCode: string,
+    ): Promise<{ transNo: number; ledgerId: number; postedHeads: Array<{ head: string; amount: number }> }> {
+        const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+        const rows = await queryRunner.query(
+            `SELECT mbno, COALESCE(totaldemand,0) AS total,
+                    COALESCE(rln_installment_amount,0) AS rln_p, COALESCE(rln_interest,0) AS rln_i,
+                    COALESCE(eln_installment_amount,0) AS eln_p, COALESCE(eln_interest,0) AS eln_i,
+                    COALESCE(aln_installment_amount,0) AS aln_p, COALESCE(aln_interest,0) AS aln_i,
+                    COALESCE(mln_installment_amount,0) AS mln_p, COALESCE(mln_interest,0) AS mln_i,
+                    COALESCE(rd_amount,0)+COALESCE(md_amount,0)+COALESCE(md1_amount,0)+COALESCE(cd_amount,0)+COALESCE(shr_amount,0) AS savings
+               FROM demand_master
+              WHERE demand_for_month = $1 AND demand_for_year = $2
+                AND COALESCE(demand_posted,'N') <> 'Y'
+                ${branch ? 'AND officeno::text = $3' : ''}
+              ORDER BY mbno
+              FOR UPDATE`,
+            branch ? [monthNum, yearNum, branch] : [monthNum, yearNum],
+        );
+        const types: Array<{ key: 'rln' | 'eln' | 'aln' | 'mln'; type: string }> = [
+            { key: 'rln', type: 'RLN' }, { key: 'eln', type: 'ELN' }, { key: 'aln', type: 'ALN' }, { key: 'mln', type: 'MLN' },
+        ];
+        const narration = `GL Posting - Loan recovery for ${String(monthNum).padStart(2, '0')}/${yearNum}`;
+        const insertLedger = async (type: 'DR' | 'CR', code: string, mbno: any, accType: string, amount: number) => {
+            await queryRunner.query(
+                `INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid)
+                 VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'GL', 'C', 0, $9, 'SYSTEM', $10)`,
+                [transNo++, transDate, type, code, mbno, accType, amount, voucherNo, narration, ledgerId++],
+            );
+        };
+        let principalTotal = 0;
+        let interestTotal = 0;
+        for (const row of rows) {
+            const lines: Array<{ kind: 'P' | 'I'; type: string; amount: number }> = [];
+            let any = 0;
+            for (const { key, type } of types) {
+                const p = round2(Number(row[`${key}_p`]) || 0);
+                const i = round2(Number(row[`${key}_i`]) || 0);
+                if (p > 0) lines.push({ kind: 'P', type, amount: p });
+                if (i > 0) lines.push({ kind: 'I', type, amount: i });
+                any += p + i;
+            }
+            // only a total on the row (no loan / savings split): regular-loan principal, the same fallback the window shows
+            if (any + Number(row.savings || 0) === 0 && Number(row.total) > 0) lines.push({ kind: 'P', type: 'RLN', amount: round2(Number(row.total)) });
+            for (const l of lines) {
+                if (l.kind === 'P') {
+                    await insertLedger('CR', principalHeadForLoanType(l.type), row.mbno, l.type, l.amount);
+                    principalTotal = round2(principalTotal + l.amount);
+                } else {
+                    await insertLedger('CR', interestHeadForLoanType(l.type), row.mbno, 'OTH', l.amount);
+                    interestTotal = round2(interestTotal + l.amount);
+                }
+            }
+        }
+        const postedHeads: Array<{ head: string; amount: number }> = [];
+        if (principalTotal > 0) { await insertLedger('DR', drCode, 0, 'CINH', principalTotal); postedHeads.push({ head: 'Loan Principal', amount: principalTotal }); }
+        if (interestTotal > 0) { await insertLedger('DR', drCode, 0, 'CINH', interestTotal); postedHeads.push({ head: 'Loan Interest', amount: interestTotal }); }
+        return { transNo, ledgerId, postedHeads };
     }
 
     /**
@@ -290,7 +354,7 @@ export class LedgerPostingService implements OnModuleInit {
                 total = round2(total + amount);
             }
             if (total > 0) {
-                await insertLedger('DR', drCode, 0, part.accType, total, narration);
+                await insertLedger('DR', drCode, 0, 'CINH', total, narration); // ES-830: the cash leg is Cash In Hand, acc type CINH
                 postedHeads.push({ head: part.label, amount: total });
             }
         }

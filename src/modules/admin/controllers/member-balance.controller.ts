@@ -1,4 +1,6 @@
 import { ParseIntPipe, Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../../auth/menu-action-map';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { MemberBalanceService } from '../services/member-balance.service';
 import { UpdateMemberBalanceDto } from '../dto/member-balance.dto';
@@ -8,6 +10,7 @@ import { UpdateMemberBalanceDto } from '../dto/member-balance.dto';
 export class MemberBalanceController {
     constructor(private readonly memberBalanceService: MemberBalanceService) { }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-941
     @Get(':memberNo')
     @ApiOperation({ summary: 'Get member balance by Member No' })
     @ApiResponse({ status: 200, description: 'Return the member balance.' })
@@ -16,6 +19,7 @@ export class MemberBalanceController {
         return this.memberBalanceService.findOne(memberNo);
     }
 
+    @RequireMenuAction('MODIFY_MEMBER_BAL') // ES-941
     @Patch(':memberNo')
     @ApiOperation({ summary: 'Update member balance' })
     @ApiResponse({ status: 200, description: 'Member balance updated successfully.' })

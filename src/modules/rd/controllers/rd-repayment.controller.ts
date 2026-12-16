@@ -20,6 +20,7 @@ interface RecordRdPaymentBody {
 export class RdRepaymentController {
     constructor(private readonly service: RdRepaymentService) { }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/pending')
     @ApiOperation({ summary: "A member's 12 RD months for the financial year, with each one's current payment status" })
     async getPending(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
@@ -27,6 +28,7 @@ export class RdRepaymentController {
         return this.service.getPendingInstallments(mbno, yearcode);
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/summary')
     @ApiOperation({ summary: "RD/CD balance, monthly amount, paid this year, locked amount and latest credits for the repayment screen" })
     async getSummary(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {

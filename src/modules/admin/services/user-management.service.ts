@@ -213,6 +213,70 @@ export class UserManagementService implements OnModuleInit {
     }
   }
 
+  /** ES-785: how senior a level is. A person can hand out only levels at or below their own. */
+  private static readonly LEVEL_RANK: Record<string, number> = {
+    system: 100, administrator: 90, manager: 70, branch_manager: 60, officer: 50, passing_officer: 50,
+    accountant: 40, loan_officer: 40, cashier: 30, clerk: 30, auditor: 30, data_operator: 20, user: 10,
+  };
+  private static rankOf(role: unknown): number {
+    const r = String(role ?? '').toLowerCase().replace(/ /g, '_');
+    return UserManagementService.LEVEL_RANK[r] ?? 20; // an unknown (custom) level ranks like a data operator
+  }
+
+  /**
+   * ES-785: nobody can hand out more than they hold. Administrators and SYSTEM users are unrestricted; everyone else
+   * with the window may give another person only (a) a level at or below their own, (b) permissions they hold
+   * themselves, (c) window rights they hold themselves and (d) Transaction Auth only if they have it. On an edit only
+   * what is NEWLY added is compared, so saving a person with the rights they already have never fails, and a person
+   * above the editor's own level cannot be edited at all. `current` describes the person being edited (none on create).
+   */
+  private async assertWithinGrantorRights(
+    actorId: number | undefined,
+    ask: { role?: unknown; permissions?: unknown; menuIds?: number[] | null; allowPass?: boolean },
+    current?: UserMaster | null,
+  ): Promise<void> {
+    if (actorId === undefined || !Number.isFinite(actorId)) return; // an internal call, not a person on the screen
+    const actorRole = await this.actorRoleById(actorId);
+    if (!actorRole || actorRole === 'administrator' || actorRole === 'admin' || actorRole === 'system') return;
+    const actor = await this.userMasterRepository.findOne({ where: { userid: actorId }, relations: ['userLevel'] });
+    if (!actor) return;
+    const actorRank = UserManagementService.rankOf(actorRole);
+    const who = 'You can give another person only what you hold yourself.';
+
+    if (current) {
+      const curRole = roleFromLegacyLevel(current.userLevel?.userlevel || '');
+      if (current.userid !== actor.userid && UserManagementService.rankOf(curRole) > actorRank) {
+        throw new ForbiddenException(`You cannot change a person whose level (${curRole.replace(/_/g, ' ')}) is above your own.`);
+      }
+    }
+    if (ask.role !== undefined && ask.role !== null && UserManagementService.rankOf(ask.role) > actorRank) {
+      throw new ForbiddenException(`You cannot give the ${String(ask.role).replace(/_/g, ' ')} level: it is above your own level (${actorRole.replace(/_/g, ' ')}).`);
+    }
+
+    if (Array.isArray(ask.permissions)) {
+      const mine = new Set<string>(actor.hasExplicitPermissions ? actor.permissions : this.getDefaultPermissions(actorRole as UserRole));
+      const had = new Set<string>(current ? (current.hasExplicitPermissions ? current.permissions : this.getDefaultPermissions(roleFromLegacyLevel(current.userLevel?.userlevel || '') as UserRole)) : []);
+      const over = (ask.permissions as string[]).filter((p) => !mine.has(p) && !had.has(p));
+      if (over.length > 0) throw new ForbiddenException(`You do not hold the permission${over.length > 1 ? 's' : ''} ${over.slice(0, 5).join(', ')}. ${who}`);
+    }
+
+    if (ask.allowPass === true && actor.passTransactionFlag !== 'Y' && !(current && current.passTransactionFlag === 'Y')) {
+      throw new ForbiddenException(`You do not have Transaction Auth, so you cannot give it to someone else. ${who}`);
+    }
+
+    if (Array.isArray(ask.menuIds)) {
+      const own: number[] = (await this.dataSource.query(`SELECT menuid FROM userrights WHERE userid = $1`, [actor.userid])).map((r: any) => Number(r.menuid));
+      const mine = new Set<number>(own.length > 0 ? own : await this.levelDefaultMenuIds(actor.userlevelid));
+      let had = new Set<number>();
+      if (current) {
+        const curOwn: number[] = (await this.dataSource.query(`SELECT menuid FROM userrights WHERE userid = $1`, [current.userid])).map((r: any) => Number(r.menuid));
+        had = new Set<number>(curOwn.length > 0 ? curOwn : await this.levelDefaultMenuIds(current.userlevelid));
+      }
+      const over = ask.menuIds.filter((m) => !mine.has(m) && !had.has(m));
+      if (over.length > 0) throw new ForbiddenException(`You do not have access to window${over.length > 1 ? 's' : ''} ${over.slice(0, 8).join(', ')}, so you cannot give ${over.length > 1 ? 'them' : 'it'} to someone else. ${who}`);
+    }
+  }
+
   /** The role of whoever is acting, read from the account itself (the token only carries an id). */
   private async actorRoleById(actorId?: number): Promise<string> {
     if (actorId === undefined || !Number.isFinite(actorId)) return '';
@@ -292,10 +356,11 @@ export class UserManagementService implements OnModuleInit {
   }
 
   /** Sets one person's own window rights. Takes effect on the very next request (the server reads them every time). */
-  async setUserMenuRights(id: number, menuIds: unknown): Promise<{ userid: number; count: number }> {
+  async setUserMenuRights(id: number, menuIds: unknown, actorId?: number): Promise<{ userid: number; count: number }> {
     const ids = await this.cleanMenuIds(menuIds);
     const um = await this.userMasterRepository.findOne({ where: { userid: id }, relations: ['userLevel'] });
     if (!um) throw new NotFoundException('User not found');
+    await this.assertWithinGrantorRights(actorId, { menuIds: ids }, um); // ES-785
     if (UserManagementService.isUnrestrictedLevel(um.userLevel?.userlevel ?? '')) {
       throw new BadRequestException('Administrators and SYSTEM users always have every right, so their window rights cannot be set.');
     }
@@ -326,6 +391,9 @@ export class UserManagementService implements OnModuleInit {
   async createUser(createUserDto: CreateUserDto, actor?: any): Promise<UserResponseDto> {
     createUserDto.username = this.cleanUsername(createUserDto.username);
     this.assertCanAssignRole(actor?.role, createUserDto.role);
+    await this.assertWithinGrantorRights(Number(actor?.id ?? actor?.userid), { // ES-785
+      role: createUserDto.role, permissions: createUserDto.permissions, menuIds: (createUserDto as any).menuIds ?? null, allowPass: createUserDto.allowPassTransactions,
+    });
     if (await this.usernameTaken(createUserDto.username)) {
       throw new ConflictException('Username already exists');
     }
@@ -476,6 +544,9 @@ export class UserManagementService implements OnModuleInit {
     if (updateUserDto.password) this.assertCanResetPassword(userMaster, actorId);
     if (updateUserDto.username !== undefined) updateUserDto.username = this.cleanUsername(updateUserDto.username);
     if (updateUserDto.role !== undefined) this.assertCanAssignRole(await this.actorRoleById(actorId), updateUserDto.role);
+    await this.assertWithinGrantorRights(actorId, { // ES-785: the same limits on an edit
+      role: updateUserDto.role, permissions: updateUserDto.permissions, menuIds: (updateUserDto as any).menuIds ?? null, allowPass: updateUserDto.allowPassTransactions,
+    }, userMaster);
     const ownMenuIds = (updateUserDto as any).menuIds !== undefined ? await this.cleanMenuIds((updateUserDto as any).menuIds) : null;
     const levelBefore = userMaster.userlevelid;
     // ES-788: refuse an empty rights list BEFORE anything is saved (it used to be refused after the other fields were stored).
@@ -653,6 +724,7 @@ export class UserManagementService implements OnModuleInit {
 
     const currentRole = roleFromLegacyLevel(userMaster.userLevel?.userlevel || '');
     this.assertCanAssignRole(await this.actorRoleById(actorId), updateUserRoleDto.role);
+    await this.assertWithinGrantorRights(actorId, { role: updateUserRoleDto.role, permissions: updateUserRoleDto.permissions }, userMaster); // ES-785
     if (currentRole === UserRole.ADMIN && updateUserRoleDto.role !== UserRole.ADMIN) {
       const adminCount = await this.countUsersByRole(UserRole.ADMIN, true);
       if (adminCount <= 1) {

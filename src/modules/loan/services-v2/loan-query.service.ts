@@ -327,13 +327,32 @@ export class LoanQueryService {
         loanType?: string;
         status?: 'active' | 'pending' | 'all';
     }) {
-        try {
-            const results: any[] = [];
+        // ES-903: every value is a bound parameter (it used to be pasted into the SQL text), bad input is a 400,
+        // and a database failure is no longer shown as "no loans".
+        const status = query.status ?? 'all';
+        if (!['active', 'pending', 'all'].includes(status)) throw new BadRequestException('status must be active, pending or all');
+        const memberNumber = String(query.memberNumber ?? '').trim();
+        if (memberNumber && !/^\d{1,18}$/.test(memberNumber)) throw new BadRequestException('Member number must be digits only');
+        const loanCaseNo = String(query.loanCaseNo ?? '').trim();
+        if (loanCaseNo && !/^\d{1,18}$/.test(loanCaseNo)) throw new BadRequestException('Loan case number must be digits only');
+        const loanType = String(query.loanType ?? '').trim().toUpperCase();
+        if (loanType && !/^[A-Z0-9]{1,10}$/.test(loanType)) throw new BadRequestException('Loan type is not valid');
 
-            // Search in loan_master (active loans)
-            if (!query.status || query.status === 'active' || query.status === 'all') {
-                const masterQuery = `
-          SELECT 
+        const build = (alias: string) => {
+            const params: any[] = [];
+            const where: string[] = [];
+            if (memberNumber) { params.push(memberNumber); where.push(`${alias}.mbno = $${params.length}::numeric`); }
+            if (loanCaseNo) { params.push(loanCaseNo); where.push(`${alias}.loancaseno::text LIKE '%' || $${params.length} || '%'`); }
+            if (loanType) { params.push(loanType); where.push(`${alias}.loantype = $${params.length}`); }
+            return { clause: where.length ? 'AND ' + where.join(' AND ') : '', params };
+        };
+
+        const results: any[] = [];
+
+        if (status === 'active' || status === 'all') {
+            const m = build('lm');
+            const masterResults = await this.dataSource.query(`
+          SELECT
             lm.loancaseno,
             lm.mbno,
             lm.loantype,
@@ -343,31 +362,23 @@ export class LoanQueryService {
             TRIM(COALESCE(mm.f_name, '') || ' ' || COALESCE(mm.l_name, '')) as member_name
           FROM loan_master lm
           JOIN member_master mm ON lm.mbno = mm.mbno
-          WHERE 1=1
-          ${query.memberNumber ? `AND lm.mbno = '${query.memberNumber}'` : ''}
-          ${query.loanCaseNo ? `AND lm.loancaseno::text LIKE '%${query.loanCaseNo}%'` : ''}
-          ${query.loanType ? `AND lm.loantype = '${query.loanType}'` : ''}
+          WHERE 1=1 ${m.clause}
           ORDER BY lm.loancaseno DESC
           LIMIT 100
-        `;
+        `, m.params);
+            results.push(...masterResults.map((r: any) => ({ ...r, source: 'loan_master' })));
+        }
 
-                const masterResults = await this.dataSource.query(masterQuery);
-                results.push(...masterResults.map((r: any) => ({
-                    ...r,
-                    source: 'loan_master'
-                })));
-            }
-
-            // Search in loan_pending (pending loans)
-            if (!query.status || query.status === 'pending' || query.status === 'all') {
-                const pendingQuery = `
-          SELECT 
+        if (status === 'pending' || status === 'all') {
+            const p = build('lp');
+            const pendingResults = await this.dataSource.query(`
+          SELECT
             lp.loancaseno,
             lp.mbno,
             lp.loantype,
             lp.applied_amt as loan_amt,
             lp.sanctioned_amt as balance,
-            CASE 
+            CASE
               WHEN lp.flg_paid = 'Y' THEN 'DISBURSED'
               WHEN lp.flg_sanctioned = 'Y' THEN 'SANCTIONED'
               ELSE 'PENDING'
@@ -375,26 +386,14 @@ export class LoanQueryService {
             TRIM(COALESCE(mm.f_name, '') || ' ' || COALESCE(mm.l_name, '')) as member_name
           FROM loan_pending lp
           JOIN member_master mm ON lp.mbno = mm.mbno
-          WHERE 1=1
-          ${query.memberNumber ? `AND lp.mbno = '${query.memberNumber}'` : ''}
-          ${query.loanCaseNo ? `AND lp.loancaseno::text LIKE '%${query.loanCaseNo}%'` : ''}
-          ${query.loanType ? `AND lp.loantype = '${query.loanType}'` : ''}
+          WHERE 1=1 ${p.clause}
           ORDER BY lp.loancaseno DESC
           LIMIT 100
-        `;
-
-                const pendingResults = await this.dataSource.query(pendingQuery);
-                results.push(...pendingResults.map((r: any) => ({
-                    ...r,
-                    source: 'loan_pending'
-                })));
-            }
-
-            return results;
-        } catch (error) {
-            console.error('[LoanQuery] Error searching loans:', error);
-            return [];
+        `, p.params);
+            results.push(...pendingResults.map((r: any) => ({ ...r, source: 'loan_pending' })));
         }
+
+        return results;
     }
 
     /**

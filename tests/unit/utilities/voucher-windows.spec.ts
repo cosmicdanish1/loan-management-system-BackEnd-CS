@@ -25,7 +25,7 @@ const build = (o: Opts = {}) => {
     calls.push({ sql, params });
     if (sql.includes('FROM member_master WHERE mbno')) return (o.members ?? [610031566]).includes(Number(params?.[0])) ? [{ 1: 1 }] : [];
     if (sql.includes('FROM headmaster WHERE TRIM(code) = ANY')) return (params?.[0] as string[]).filter(c => (o.heads ?? ['A1023', 'A1045', 'L1004', 'A1047']).includes(c)).map(code => ({ code }));
-    if (sql.includes("LIKE '%BANK%'")) return (o.banks ?? ['A1008']).includes(String(params?.[0])) ? [{ 1: 1 }] : [];
+    if (sql.includes("LIKE '%BANK%'") || sql.includes("parent_code, '')) = 'A1007'")) return (o.banks ?? ['A1008']).includes(String(params?.[0])) ? [{ 1: 1 }] : [];
     if (sql.includes('FROM vouchers WHERE "voucherNumber" = $1 LIMIT 1')) return (o.existingVouchers ?? []).includes(String(params?.[0])) ? [{ 1: 1 }] : [];
     if (sql.includes('FROM vouchers WHERE "voucherNumber" = $1 AND "voucherType" = \'PAYMENT\' AND status = \'PENDING\' FOR UPDATE')) return o.unsigned ? [o.unsigned] : [];
     if (sql.includes('LEFT JOIN member_master m') && sql.includes('WHERE v."voucherNumber"')) return o.unsigned ? [{ ...o.unsigned, voucherNo: o.unsigned.voucherNumber, total: o.unsigned.totalAmount, memberNo: o.unsigned.memberId, narration: o.unsigned.description, memberName: 'A ANAND', officeNo: 1 }] : [];

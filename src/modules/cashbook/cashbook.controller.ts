@@ -39,31 +39,8 @@ export class CashBookController {
     }
   }
 
-  @Post('transaction')
-  async createTransaction(@Body() dto: CreateTransactionDto): Promise<{
-    success: boolean;
-    data: any;
-    message: string;
-  }> {
-    try {
-      this.logger.log(`Creating transaction: ${dto.transType} - ${dto.headName}`);
-      
-      const transaction = await this.cashBookService.createTransaction(dto);
-      
-      return {
-        success: true,
-        data: transaction,
-        message: 'Transaction created successfully'
-      };
-    } catch (error) {
-      this.logger.error('Error creating transaction:', error);
-      return {
-        success: false,
-        data: null,
-        message: error.message || 'Failed to create transaction'
-      };
-    }
-  }
+  // ES-947: POST /cashbook/transaction was removed. It wrote one-sided ledger rows with no voucher, no Pass and no window.
+  // Money enters the books only through vouchers (Receipt / Payment / Journal) that are passed in Pass Transactions.
 
   @Get('members/active')
   async getActiveMembers(): Promise<{

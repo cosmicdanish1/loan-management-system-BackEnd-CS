@@ -78,6 +78,7 @@ export class ClientLogsService {
       timestamp: string;
       data?: any;
     }>,
+    uploadRequestId?: string,
   ): Promise<void> {
     const safeHostname = hostname.replace(/[^a-zA-Z0-9._-]/g, '_');
     const logFile = path.join(this.logDir, `${safeHostname}.log`);
@@ -87,7 +88,7 @@ export class ClientLogsService {
     const lines = redacted
       .map((e) => {
         const data = e.data ? ` ${JSON.stringify(e.data)}` : '';
-        return `[${e.timestamp}] [${e.level}] [${e.route}] ${redactText(e.message)}${data}`;
+        return `[${e.timestamp}] [${e.level}] [${redactText(String(e.route ?? ''))}] ${redactText(e.message)}${data}`;
       })
       .join('\n') + '\n';
 
@@ -100,12 +101,18 @@ export class ClientLogsService {
 
     // Mirror every entry into service_log so frontend activity is queryable
     // alongside backend events (same request_id tracing, same retention job).
+    // ES-1091: service_log is capped (1 GB) and client rows were 40% of it, most of them plain console info lines with
+    // no request id. The per-PC file keeps EVERY line; the table keeps what a technician searches by: warnings,
+    // errors and entries that describe an API call (they carry their own request id). Every row gets an id: the
+    // entry's own, else the id of the upload request itself, so no row is unreachable by id.
     for (const e of redacted) {
+      const ownId = ClientLogsService.requestIdOf(e.data);
+      if (!ownId && e.level !== 'error' && e.level !== 'warn') continue;
       void this.serviceLog.record({
         service: 'client',
         level: e.level === 'error' ? 'error' : e.level === 'warn' ? 'warn' : 'info',
         action: e.route,
-        requestId: ClientLogsService.requestIdOf(e.data),
+        requestId: ownId ?? uploadRequestId,
         message: redactText(e.message),
         metadata: { hostname, ...(e.data && typeof e.data === 'object' ? e.data : { data: e.data }) },
       });

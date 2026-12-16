@@ -26,6 +26,7 @@ interface CloseAllBody {
 export class RdFinancialYearClosingController {
     constructor(private readonly service: RdFinancialYearClosingService) { }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':yearcode/members')
     @ApiOperation({ summary: 'Every member with RD activity in a financial year (candidates for closing)' })
     async listMembers(@Param('yearcode', ParseIdPipe) yearcode: number) {
@@ -36,6 +37,7 @@ export class RdFinancialYearClosingController {
         return this.service.listMembersWithActivity(yearcode);
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':yearcode/preview')
     @ApiOperation({ summary: 'Bulk read-only preview of what closing this year would produce, for the review screen' })
     async previewAll(
@@ -54,12 +56,14 @@ export class RdFinancialYearClosingController {
         );
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':yearcode/summary')
     @ApiOperation({ summary: 'Counts of the whole year for the review screen: regular, need a decision, decided' })
     async summary(@Param('yearcode', ParseIdPipe) yearcode: number) {
         return this.service.closingSummary(yearcode);
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/preview')
     @ApiOperation({ summary: "One member's read-only closing preview" })
     async previewOne(
@@ -71,18 +75,21 @@ export class RdFinancialYearClosingController {
         return this.service.previewMemberClosing(mbno, yearcode, override);
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get('history/years')
     @ApiOperation({ summary: 'ES-629: past financial years that have RD/CD money in the ledger (read-only history)' })
     async historyYears() {
         return this.service.listHistoryYears();
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/history/:fyStartYear/explain')
     @ApiOperation({ summary: "ES-629: a PAST financial year's RD/CD interest of one member, worked out from the ledger, with what the legacy posted (read-only)" })
     async explainHistory(@Param('mbno', MemberNoPipe) mbno: string, @Param('fyStartYear', ParseIntPipe) fyStartYear: number) {
         return this.service.explainHistoryYear(mbno, fyStartYear);
     }
 
+    @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/explain')
     @ApiOperation({ summary: "ES-629: one member's month-by-month RD/CD interest calculation, pattern and decision (read-only)" })
     async explainOne(@Param('mbno', MemberNoPipe) mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {

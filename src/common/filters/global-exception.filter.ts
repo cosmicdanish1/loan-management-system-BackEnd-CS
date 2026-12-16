@@ -166,6 +166,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       this.accessLogger.warn(safeStringify(entry));
       void this.serviceLog?.record({
         service: 'api',
+        requestId: GlobalExceptionFilter.requestIdOf(request),
         level: status >= 500 ? 'error' : 'warn',
         action: `${request.method} ${request.originalUrl || request.url}`.substring(0, 80),
         message: entry.url,
@@ -187,7 +188,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
   /** The correlation id of this request: the one the screen sent in X-Request-Id, else the one the server made. */
   private static requestIdOf(request: Request): string | undefined {
     try {
-      const id = ClsServiceManager.getClsService().getId() || (request as any).requestId;
+      // req.requestId belongs to THIS request (set before the body parsers); the CLS id can be left over from the
+      // previous request when a parser failed before the CLS context was entered.
+      const id = (request as any).requestId || ClsServiceManager.getClsService().getId();
       return id ? String(id) : undefined;
     } catch {
       return (request as any).requestId ? String((request as any).requestId) : undefined;
