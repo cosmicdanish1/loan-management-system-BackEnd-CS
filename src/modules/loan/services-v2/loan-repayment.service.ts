@@ -10,6 +10,7 @@ import { RdBalanceEventsService } from '../../rd/services/rd-balance-events.serv
 import { RdLienService } from '../../rd/services/rd-lien.service';
 import { RdRulesService } from '../../rd/rd-rules.service';
 import { LoanPaymentFlagService, LoanPaymentFlag } from './loan-payment-flag.service';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { LoanRoundingMode, LOAN_ROUNDING_MODES, applyLoanRounding, installmentDueMonth, round2 } from './loan-rb-schedule.util';
 
 /**
@@ -1102,7 +1103,7 @@ export class LoanRepaymentService {
             return Array.isArray(r) && r[0]?.id !== undefined ? Number(r[0].id) : null;
         } catch (err: any) {
             try { await qr.query('ROLLBACK TO SAVEPOINT loan_excess_evt'); } catch { /* transaction already unusable; the caller's commit will surface it */ }
-            console.warn(`[loan-excess] could not record the excess-payment event: ${err?.message || err}`);
+            this.logger.warn(`could not record the excess-payment event: ${err?.message || err}`);
             return null;
         }
     }
@@ -1551,6 +1552,7 @@ export class LoanRepaymentService {
 
             const savedFlag = await saveFlag();
             await queryRunner.commitTransaction();
+            AuditLogService.record('LOAN_REPAID', String(dto.username || 'system'), `Repayment posted: case ${dto.loancaseno}, receipt ${dto.receiptNo ?? '-'}`, { memberNo: String(dto.mbno), amount: Number(dto.paymentAmount) || undefined });
 
             // ES-556: a payment has landed on this loan; a closure waiting in Past Transaction for it may now be passed.
             // Runs after the commit and can never fail the payment that triggered it.

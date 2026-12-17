@@ -159,6 +159,8 @@ export interface DemandImportSaveResult {
     skippedDetails: Array<{ rowNo?: number; memberId: string; reason: string }>;
     /** the strictness that was applied to this import */
     strictness: ImportStrictness;
+    /** ES-1070: demand rows of this month that are still unposted but are NOT in this file (for example generated ones). Posting would post them as they are. */
+    notInFile: { count: number; amount: number };
 }
 
 /** ES-591: thrown inside the import transaction when STRICT mode finds any problem; the transaction is rolled back. */
@@ -794,6 +796,7 @@ export class DemandImportService implements OnModuleInit {
                         rln_installment_amount = $3, rln_interest = $4,
                         aln_installment_amount = $5, aln_interest = $6,
                         cd_amount = $7, md_amount = $8, md1_amount = $9, rd_amount = 0,
+                        eln_installment_amount = 0, eln_interest = 0, mln_installment_amount = 0, mln_interest = 0, shr_amount = 0,
                         totaldemand = $10, balance_for_month = $10,
                         officeno = $11
                      WHERE demand_for_month = $1 AND demand_for_year = $2 AND mbno = $12
@@ -856,8 +859,19 @@ export class DemandImportService implements OnModuleInit {
             const flagMap = await this.flagService.checkDemandRows(queryRunner, savedRows.flatMap((r) => this.loanItems(r)), month, year);
             const flagged = savedRows.filter((r) => this.loanItems(r).some((it) => flagMap.has(`${it.mbno}|${it.loantype}`))).length;
             await this.writeLog(queryRunner, logEntries, strict);
+            // ES-1070: tell the operator about rows of this month that the file did not cover (a Generate run for the month leaves
+            // one for every member with a loan, and posting would post them at the generated amount)
+            const savedIds = savedRows.map((r) => String(r.memberId));
+            const leftOver = await queryRunner.query(
+                `SELECT COUNT(*) AS n, COALESCE(SUM(totaldemand),0) AS amt FROM demand_master
+                  WHERE demand_for_month = $1 AND demand_for_year = $2 AND COALESCE(demand_posted,'N') <> 'Y'
+                    AND NOT (CAST(mbno AS text) = ANY($3::text[]))
+                    ${requestedBranch ? 'AND officeno::text = $4' : ''}`,
+                requestedBranch ? [month, year, savedIds, String(requestedBranch)] : [month, year, savedIds],
+            );
+            const notInFile = { count: Number(leftOver?.[0]?.n) || 0, amount: Math.round((Number(leftOver?.[0]?.amt) || 0) * 100) / 100 };
             await queryRunner.commitTransaction();
-            return { saved, skipped, flagged, batchId, skippedDetails, strictness };
+            return { saved, skipped, flagged, batchId, skippedDetails, strictness, notInFile };
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
             if (error instanceof ImportRefusedError) {

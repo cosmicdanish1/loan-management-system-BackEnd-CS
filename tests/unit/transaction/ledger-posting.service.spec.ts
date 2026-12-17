@@ -100,6 +100,15 @@ describe('LedgerPostingService posting', () => {
     expect(qr.release).toHaveBeenCalled();
   });
 
+  it('ES-1070: refuses a month that has not started yet', async () => {
+    const { service, dataSource } = build();
+    const qr = runner();
+    dataSource.createQueryRunner.mockReturnValue(qr);
+    await expect(service.postUpdate({ month: 'JAN', year: '2099', head: 'x', totalAmount: 10, recordCount: 1 })).rejects.toThrow(/has not started yet/);
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+  });
+
   // ES-414: the summary is read on the posting's own transaction (under the month lock), and every head of the
   // demand is posted with its own amount, not the whole total under the one head named in the request.
   const zeroRec = { rln_p: '0', rln_i: '0', eln_p: '0', eln_i: '0', aln_p: '0', aln_i: '0', mln_p: '0', mln_i: '0', savings: '0', total: '0' };
@@ -271,6 +280,20 @@ describe('LedgerPostingService loan recovery (ES-447)', () => {
     expect(repayment[0]).toContain("'SYSTEM-BULK', 'DEMAND'");
     expect(repayment[1]).toEqual([1001, '10', 'RLN', 1, 2026, 900, 700, 200, 'G00001', 'Bulk Demand Recovery Posting', expect.any(String)]); // ES-615: dated on the posting day
     expect(result.loanRecovery).toEqual({ members: 1, loanCases: 1, principal: 700, interest: 200, unappliedPrincipal: 0, unappliedInterest: 0 });
+  });
+
+  it('ES-1034: after the commit every loan that received money is announced to the observers (early-closure hold), once each', async () => {
+    const { loanPaymentObservers } = require('../../../src/modules/shared/utils/loan-payment-hooks');
+    const seen: string[] = [];
+    const obs = async (m: string, c: string) => { seen.push(m + '|' + c); };
+    loanPaymentObservers.push(obs);
+    try {
+      const { service, qr } = make([recoveryRow()], [{ loancaseno: '10', loantype: 'RLN', balance: '5000' }]);
+      const result: any = await post(service);
+      expect(seen).toEqual(['1001|10']);
+      expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(result.loanRecovery.touched).toBeUndefined();
+    } finally { loanPaymentObservers.splice(loanPaymentObservers.indexOf(obs), 1); }
   });
 
   it('applies principal oldest loan first and splits the interest in proportion', async () => {
@@ -494,5 +517,73 @@ describe('LedgerPostingService voucher trail (ES-831)', () => {
     const u = calls.find(([sql]) => /UPDATE demand_master SET demand_posted/.test(sql))!;
     expect(String(u[0])).toContain('receipt_vchr_no =');
     expect(u[1]).toContain(res.voucherNo);
+  });
+});
+
+// ES-1011 / ES-1043: payroll repaying a Loan Against RD (ELN).
+describe('LedgerPostingService Loan Against RD by payroll (ES-1011, ES-1043)', () => {
+  const zero = { rln_p: '0', rln_i: '0', eln_p: '0', eln_i: '0', aln_p: '0', aln_i: '0', mln_p: '0', mln_i: '0' };
+  const make = (recoveryRows: any[], loans: any[]) => {
+    const state = loans.map((l) => ({ ...l }));
+    const dataSource: any = { query: jest.fn().mockResolvedValue([]), createQueryRunner: jest.fn() };
+    const service = new LedgerPostingService({ count: jest.fn() } as any, dataSource);
+    const qr = runner({
+      query: (sql: string, params?: any[]) => {
+        if (/FROM demand_master dm/.test(sql)) return [summaryRow()];
+        if (/FROM demand_master\s+WHERE/.test(sql)) return recoveryRows;
+        if (/^UPDATE loan_master SET balance/.test(sql.trim())) {
+          const l = state.find((x) => x.loancaseno === params![1]);
+          if (l) l.balance = String(Math.max(0, Number(l.balance) - Number(params![0])));
+          return [];
+        }
+        if (/SELECT CAST\(balance AS numeric\) AS balance FROM loan_master WHERE loancaseno/.test(sql)) {
+          const l = state.find((x) => x.loancaseno === params![0]);
+          return l ? [{ balance: l.balance }] : [];
+        }
+        if (/FROM loan_master/.test(sql)) return state.filter((l) => l.loantype === params![1] && Number(l.balance) > 0);
+        return [];
+      },
+    });
+    dataSource.createQueryRunner.mockReturnValue(qr);
+    return { service, qr };
+  };
+  const post = (service: LedgerPostingService) => service.postUpdate({ month: 'JAN', year: '2026', head: 'Loan Interest', totalAmount: 1000, recordCount: 1 });
+  const calls = (qr: any, re: RegExp) => qr.query.mock.calls.filter(([sql]: any) => re.test(String(sql)));
+
+  it('ES-1043: the E/LOAN money (stored under ALN) reduces the member\'s ELN loan when the member has no ALN loan', async () => {
+    const { service, qr } = make([{ mbno: 1001, ...zero, aln_p: '3333.33', aln_i: '188' }], [{ loancaseno: '889401', loantype: 'ELN', balance: '40000' }]);
+    const result: any = await post(service);
+    const [upd] = calls(qr, /^UPDATE loan_master SET balance/);
+    expect(upd[1]).toEqual([3333.33, '889401', '1001', 'ELN']);
+    expect(calls(qr, /^UPDATE member_balances SET emergency_loan_balance/)[0][1]).toEqual([3333.33, '1001']);
+    expect(result.loanRecovery.principal).toBe(3333.33);
+    expect(result.loanRecovery.unappliedPrincipal).toBe(0);
+  });
+
+  it('ES-1043: a member who HAS an ALN loan still pays that one, the ELN loan is not touched', async () => {
+    const { service, qr } = make([{ mbno: 1001, ...zero, aln_p: '1000', aln_i: '10' }], [
+      { loancaseno: '5', loantype: 'ALN', balance: '5000' }, { loancaseno: '6', loantype: 'ELN', balance: '40000' }]);
+    await post(service);
+    expect(calls(qr, /^UPDATE loan_master SET balance/).map(([, p]: any) => p[1])).toEqual(['5']);
+  });
+
+  it('ES-1011: an ELN loan repaid to zero releases its RD lien in the same transaction', async () => {
+    const { service, qr } = make([{ mbno: 1001, ...zero, eln_p: '500' }], [{ loancaseno: '77', loantype: 'ELN', balance: '500' }]);
+    await post(service);
+    const rel = calls(qr, /^UPDATE rd_lien SET status = 'RELEASED'/);
+    expect(rel).toHaveLength(1);
+    expect(rel[0][1]).toEqual(['77']);
+  });
+
+  it('ES-1011: an ELN loan that still owes money keeps its lien', async () => {
+    const { service, qr } = make([{ mbno: 1001, ...zero, eln_p: '500' }], [{ loancaseno: '77', loantype: 'ELN', balance: '900' }]);
+    await post(service);
+    expect(calls(qr, /^UPDATE rd_lien/)).toHaveLength(0);
+  });
+
+  it('ES-1011: a regular loan repaid to zero does not touch rd_lien', async () => {
+    const { service, qr } = make([{ mbno: 1001, ...zero, rln_p: '500' }], [{ loancaseno: '78', loantype: 'RLN', balance: '500' }]);
+    await post(service);
+    expect(calls(qr, /rd_lien/)).toHaveLength(0);
   });
 });

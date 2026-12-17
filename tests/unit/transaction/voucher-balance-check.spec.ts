@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { assertVoucherBalanced } from '../../../src/modules/transaction/services-v2/voucher-balance-check';
 
 const runner = (dr: number, cr: number, n: number) => ({
@@ -31,7 +31,7 @@ describe('assertVoucherBalanced (ES-850 systemic DR = CR check at Pass)', () => 
 
     it('WARN mode only logs, OFF mode does not even query', async () => {
         process.env.LEDGER_BALANCE_CHECK = 'WARN';
-        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
         await expect(assertVoucherBalanced(runner(10, 0, 1), 'VCH3')).resolves.toBeUndefined();
         expect(warn).toHaveBeenCalled();
         warn.mockRestore();

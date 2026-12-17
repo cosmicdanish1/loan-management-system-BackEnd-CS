@@ -1,11 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { rdMemo, rdMemoSet } from '../rd-memo';
+import { getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
 import { DataSource } from 'typeorm';
 import { RdRulesService } from '../rd-rules.service';
 import { RdPatternEligibilityService } from './rd-pattern-eligibility.service';
 import { PatternEvaluation, evaluateRdPaymentPattern, InstallmentRecord } from '../rd-pattern-engine';
 import { calculateRdInstallmentInterest, RdInstallmentInterestResult } from '../rd-installment-interest-calculator';
 import { calculateOpeningBalanceInterest, BalanceEventInput, OpeningBalanceInterestResult } from '../rd-opening-balance-interest';
-import { loadRdCdMovements, loadRdCdOpening, loadRdInstallmentRows, loadDemandPostedMonths, localDateFromYmd, RdLedgerInputs, RdInstallmentRow } from '../rd-ledger-inputs';
+import { loadRdCdMovements, loadRdCdOpening, loadRdInstallmentRows, loadDemandPostedMonths, loadRdCdOpeningBatch, loadRdCdMovementsBatch, loadRdInstallmentRowsBatch, loadDemandPostedMonthsBatch, mbnoKey, localDateFromYmd, RdLedgerInputs, RdInstallmentRow } from '../rd-ledger-inputs';
 
 export type RdDecision = 'ALLOW' | 'DENY';
 
@@ -101,6 +103,10 @@ export class RdInterestCalculationService {
 
     /** The year's first and last day as local YYYY-MM-DD strings. */
     async getFinancialYearBounds(yearcode: number): Promise<{ start: string; end: string }> {
+        return rdMemo(`fy:${yearcode}`, () => this.readFinancialYearBounds(yearcode)); // ES-1040
+    }
+
+    private async readFinancialYearBounds(yearcode: number): Promise<{ start: string; end: string }> {
         const rows = await this.dataSource.query(
             `SELECT to_char(start_date, 'YYYY-MM-DD') AS s, to_char(end_date, 'YYYY-MM-DD') AS e FROM yearend WHERE yearcode = $1 LIMIT 1`,
             [yearcode],
@@ -111,12 +117,53 @@ export class RdInterestCalculationService {
 
     /** Opening RD/CD balance of the year, deposits and withdrawals, all from the ledger. */
     async loadLedgerInputs(mbno: string, yearcode: number): Promise<RdLedgerInputs & { fyStart: string; fyEnd: string }> {
+        return rdMemo(`inp:${mbno}:${yearcode}`, () => this.readLedgerInputs(mbno, yearcode)); // ES-1040
+    }
+
+    private async readLedgerInputs(mbno: string, yearcode: number): Promise<RdLedgerInputs & { fyStart: string; fyEnd: string }> {
         const { start, end } = await this.getFinancialYearBounds(yearcode);
         const [opening, moves] = await Promise.all([
-            loadRdCdOpening(this.dataSource, mbno, start),
-            loadRdCdMovements(this.dataSource, mbno, start, end),
+            rdMemo(`open:${mbnoKey(mbno)}:${start}`, () => loadRdCdOpening(this.dataSource, mbno, start)),
+            rdMemo(`mov:${mbnoKey(mbno)}:${start}:${end}`, () => loadRdCdMovements(this.dataSource, mbno, start, end)),
         ]);
         return { opening, deposits: moves.deposits, withdrawals: moves.withdrawals, fyStart: start, fyEnd: end };
+    }
+
+    /**
+     * ES-1040: reads the opening balance, the movements, the instalment rows, the demand-posted months and the saved decisions of a
+     * whole page of members with one query each and puts them in the active memo (withRdMemo), so the per-member calculations that
+     * follow find them there. Call inside withRdMemo; outside it nothing is kept.
+     */
+    async prefetchPage(mbnos: string[], yearcode: number): Promise<void> {
+        if (mbnos.length === 0) return;
+        const { start, end } = await this.getFinancialYearBounds(yearcode);
+        const [opening, moves, rows, posted, decisions] = await Promise.all([
+            loadRdCdOpeningBatch(this.dataSource, mbnos, start),
+            loadRdCdMovementsBatch(this.dataSource, mbnos, start, end),
+            loadRdInstallmentRowsBatch(this.dataSource, mbnos, yearcode),
+            loadDemandPostedMonthsBatch(this.dataSource, mbnos, start, end),
+            this.loadDecisionRowsBatch(mbnos, yearcode),
+        ]);
+        for (const mbno of mbnos) {
+            const k = mbnoKey(mbno);
+            rdMemoSet(`open:${k}:${start}`, opening.get(k) ?? 0);
+            rdMemoSet(`mov:${k}:${start}:${end}`, moves.get(k) ?? { deposits: [], withdrawals: [] });
+            rdMemoSet(`rows:${k}:${yearcode}`, rows.get(k) ?? []);
+            rdMemoSet(`posted:${k}:${start}:${end}`, posted.get(k) ?? new Map<string, boolean>());
+            rdMemoSet(`dec:${mbno}:${yearcode}`, decisions.get(k) ?? null);
+        }
+    }
+
+    private async loadDecisionRowsBatch(mbnos: string[], yearcode: number): Promise<Map<string, { decision: RdDecision; reason: string | null; by: string; at: string }>> {
+        const out = new Map<string, { decision: RdDecision; reason: string | null; by: string; at: string }>();
+        try {
+            const rows = await this.dataSource.query(
+                `SELECT mbno::numeric::bigint::text AS m, decision, reason, decided_by, to_char(decided_at, 'YYYY-MM-DD HH24:MI') AS at FROM rd_interest_decision WHERE mbno::numeric = ANY($1::numeric[]) AND yearcode = $2`,
+                [[...new Set(mbnos.map(mbnoKey))], yearcode],
+            );
+            for (const r of rows || []) out.set(mbnoKey(r.m), { decision: r.decision as RdDecision, reason: r.reason ?? null, by: String(r.decided_by), at: String(r.at) });
+        } catch { /* the table does not exist yet: nobody decided anything */ }
+        return out;
     }
 
     /** The member's RD/CD balance at the start of the year (for the closing summary). */
@@ -128,6 +175,10 @@ export class RdInterestCalculationService {
     // ── the employee's decision ─────────────────────────────────────────────────
 
     async loadDecisionRow(mbno: string, yearcode: number): Promise<{ decision: RdDecision; reason: string | null; by: string; at: string } | null> {
+        return rdMemo(`dec:${mbno}:${yearcode}`, () => this.readDecisionRow(mbno, yearcode)); // ES-1040
+    }
+
+    private async readDecisionRow(mbno: string, yearcode: number): Promise<{ decision: RdDecision; reason: string | null; by: string; at: string } | null> {
         try {
             const rows = await this.dataSource.query(
                 `SELECT decision, reason, decided_by, to_char(decided_at, 'YYYY-MM-DD HH24:MI') AS at FROM rd_interest_decision WHERE mbno::numeric = $1::numeric AND yearcode = $2 LIMIT 1`,
@@ -167,10 +218,14 @@ export class RdInterestCalculationService {
      *    "imported, not posted" and earns nothing;
      *  - the same months feed the pattern engine.
      */
-    private async depositItems(mbno: string, yearcode: number, inputs: RdLedgerInputs & { fyStart: string; fyEnd: string }) {
+    private depositItems(mbno: string, yearcode: number, inputs: RdLedgerInputs & { fyStart: string; fyEnd: string }) {
+        return rdMemo(`dep:${mbno}:${yearcode}`, () => this.readDepositItems(mbno, yearcode, inputs)); // ES-1040
+    }
+
+    private async readDepositItems(mbno: string, yearcode: number, inputs: RdLedgerInputs & { fyStart: string; fyEnd: string }) {
         const [rows, posted] = await Promise.all([
-            loadRdInstallmentRows(this.dataSource, mbno, yearcode),
-            loadDemandPostedMonths(this.dataSource, mbno, inputs.fyStart, inputs.fyEnd),
+            rdMemo(`rows:${mbnoKey(mbno)}:${yearcode}`, () => loadRdInstallmentRows(this.dataSource, mbno, yearcode)),
+            rdMemo(`posted:${mbnoKey(mbno)}:${inputs.fyStart}:${inputs.fyEnd}`, () => loadDemandPostedMonths(this.dataSource, mbno, inputs.fyStart, inputs.fyEnd)),
         ]);
         const hasRows = rows.length > 0;
         const fyMonths: string[] = [];
@@ -208,8 +263,9 @@ export class RdInterestCalculationService {
         // ES-918 (switchable, Modify Business Rules > RD System): a month with neither an instalment row nor a deposit, from the
         // member's first deposit month up to this month, is a MISSED instalment. Without it, skipped months were never judged.
         if (records.length > 0 && (await this.rdRules.getRule('RULE_RD_COUNT_SKIPPED_MONTHS_AS_MISSED'))) {
-            const now = new Date();
-            const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            // ES-1100: 'this month' is the month of the Day-End working date, not the server clock; a month after it is not due yet
+            const workDay = (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText();
+            const thisMonth = String(workDay).slice(0, 7);
             const sorted = [...records].sort((x, y) => String(x.dueDate).localeCompare(String(y.dueDate)));
             const firstKey = String(sorted[0].dueDate).slice(0, 7);
             const have = new Set(records.map((r) => String(r.dueDate).slice(0, 7)));
@@ -226,6 +282,10 @@ export class RdInterestCalculationService {
 
     /** The payment pattern of the member's year, from the same months the interest uses (instalment rows and ledger deposits). */
     async evaluatePattern(mbno: string, yearcode: number): Promise<PatternEvaluation> {
+        return rdMemo(`pat:${mbno}:${yearcode}`, () => this.readPattern(mbno, yearcode)); // ES-1040
+    }
+
+    private async readPattern(mbno: string, yearcode: number): Promise<PatternEvaluation> {
         const inputs = await this.loadLedgerInputs(mbno, yearcode);
         const [{ records }, rules] = await Promise.all([this.depositItems(mbno, yearcode, inputs), this.rdRules.getAllRules()]);
         return evaluateRdPaymentPattern(records, rules);
@@ -310,11 +370,17 @@ export class RdInterestCalculationService {
 
     // ── past financial years (read-only) ─────────────────────────────────────────
 
+    /** ES-1100: the start year of the current financial year, by the Day-End working date. */
+    async currentFyStartYear(): Promise<number> {
+        const workDay = (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText();
+        const wy = Number(String(workDay).slice(0, 4)); const wm = Number(String(workDay).slice(5, 7));
+        return wm >= 4 ? wy : wy - 1;
+    }
+
     /** The financial years before the current one that the ledger has RD/CD money for, newest first. */
     async listHistoryYears(): Promise<Array<{ fyStartYear: number; label: string }>> {
         const [r] = await this.dataSource.query(`SELECT EXTRACT(YEAR FROM MIN(trans_date))::int AS y, EXTRACT(MONTH FROM MIN(trans_date))::int AS m FROM ledger WHERE TRIM(code) = 'L1004'`);
-        const now = new Date();
-        const currentStart = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+        const currentStart = await this.currentFyStartYear(); // ES-1100
         if (!r?.y) return [];
         const firstStart = r.m >= 4 ? r.y : r.y - 1;
         const out: Array<{ fyStartYear: number; label: string }> = [];

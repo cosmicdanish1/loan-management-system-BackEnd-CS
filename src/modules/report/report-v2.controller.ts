@@ -1,3 +1,5 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import {
     Controller,
     Get,
@@ -9,7 +11,6 @@ import {
     UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
-import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { RoleGuard } from '../auth/guards/role.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../auth/entities/user.entity';
@@ -55,24 +56,28 @@ export class ReportV2Controller {
     // ==================== Cash Book Reports ====================
 
     @Post('cashbook/daily')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get daily cash book report (voucher-wise)' })
     async getCashBookDaily(@Body() dto: { date: string }) {
         return this.cashBookReports.getCashBookDaily(dto.date);
     }
 
     @Post('cashbook2/daily')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get daily cash book report (head-wise from tblcashbook)' })
     async getCashBook2Daily(@Body() dto: { date: string }) {
         return this.cashBookReports.getCashBook2Daily(dto.date);
     }
 
     @Post('cashbook/monthly')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get monthly cash book summary' })
     async getCashBookMonthly(@Body() dto: { month: string; year: number; limit?: number; offset?: number }) {
         return this.cashBookReports.getCashBookMonthly(dto);
     }
 
     @Post('ledger/detail')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get detail ledger for a head code' })
     async getDetailLedger(@Body() dto: { head_code: string; from_date: string; to_date: string; limit?: number; offset?: number }) {
         // ES-1024: no limit used to mean the whole head (66 MB); the service now caps it, and limit/offset are checked here
@@ -81,6 +86,7 @@ export class ReportV2Controller {
     }
 
     @Post('bank/ledger')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get bank detail ledger' })
     async getBankDetailLedger(@Body() dto: { bank_head_code: string; from_date: string; to_date: string; limit?: number; offset?: number }) {
         if (typeof dto?.bank_head_code !== 'string' || dto.bank_head_code.trim() === '') throw new BadRequestException('bank_head_code is required');
@@ -91,12 +97,14 @@ export class ReportV2Controller {
     }
 
     @Get('heads')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get list of account heads' })
     async getHeadList() {
         return this.cashBookReports.getHeadList();
     }
 
     @Get('banks')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get list of bank accounts' })
     async getBankList(@Query('for') forWhat?: string) {
         return this.cashBookReports.getBankList(String(forWhat ?? '').toLowerCase() === 'payment'); // ES-814
@@ -105,12 +113,14 @@ export class ReportV2Controller {
     // ==================== Member Reports ====================
 
     @Get('member/profile/:memberNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get member profile' })
     async getMemberProfile(@Param('memberNo') memberNo: string) {
         return this.memberReports.getMemberProfile({ memberNo: wholeNumber(memberNo, 'memberNo')! });
     }
 
     @Post('member/statement')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get member statement' })
     async getMemberStatement(@Body() dto: { memberNo: string; fromDate?: string; toDate?: string; limit?: number; offset?: number }) {
         wholeNumber(dto?.memberNo, 'memberNo');
@@ -121,6 +131,7 @@ export class ReportV2Controller {
     }
 
     @Get('voters-list')
+    @RequireMenuAction('VOTERS_WITHDRAWL_LIST') // ES-957
     @ApiOperation({ summary: 'Get voters list' })
     async getVotersList(@Query() dto: {
         division?: string;
@@ -137,12 +148,14 @@ export class ReportV2Controller {
     }
 
     @Post('member/balance-range')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get members by balance range' })
     async getMemberBalanceRange(@Body() dto: { minBalance: number; maxBalance: number; limit?: number; offset?: number }) {
         return this.memberReports.getMemberBalanceRangeReport(dto);
     }
 
     @Get('member-balance-range')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiQuery({ name: 'fromAccountNo', required: true, description: 'First member account number of the range' })
     @ApiQuery({ name: 'toAccountNo', required: true, description: 'Last member account number of the range' })
     @ApiOperation({ summary: 'Get members by account number range' })
@@ -151,12 +164,14 @@ export class ReportV2Controller {
     }
 
     @Post('jotting')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get jotting report' })
     async getJottingReport(@Body() dto: { wingNo?: string; officeNo?: string; loanType?: string; limit?: number; offset?: number }) {
         return this.memberReports.getJottingReport(dto);
     }
 
     @Get('member-ledger')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get member ledger' })
     async getMemberLedger(@Query() dto: { memberNo: string; fromDate: string; toDate: string; headCode?: string }) {
         wholeNumber(dto.memberNo, 'memberNo');
@@ -166,12 +181,14 @@ export class ReportV2Controller {
     }
 
     @Get('annual-member-statement')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get annual member statement' })
     async getAnnualMemberStatement(@Query() dto: { wingNo?: string; officeNo?: string }) {
         return this.memberReports.getAnnualMemberStatement(dto);
     }
 
     @Get('yearly-member-statement')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get yearly member statement' })
     async getYearlyMemberStatement(@Query() dto: { fromDate: string; toDate: string; wingNo?: string; officeNo?: string; fromMemberNo: string; toMemberNo: string; sortBy?: string }) {
         isoDate(dto.fromDate, 'fromDate');
@@ -184,6 +201,7 @@ export class ReportV2Controller {
     // ==================== Loan Reports ====================
 
     @Post('defaulters')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get defaulter list' })
     async getDefaulterList(@Body() dto: { minBalance?: number; loanType?: string; limit?: number; offset?: number }) {
         // ES-954: a text minBalance was ignored and every row came back
@@ -192,24 +210,28 @@ export class ReportV2Controller {
     }
 
     @Post('loans/new-disbursed')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get newly disbursed loans' })
     async getNewLoanDisbursed(@Body() dto: { fromDate: string; toDate: string; loanType?: string; memberNo?: string; limit?: number; offset?: number }) {
         return this.loanReports.getNewLoanDisbursed(dto);
     }
 
     @Get('member/:memberNo/loan-cases')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get loan cases for a member' })
     async getMemberLoanCases(@Param('memberNo') memberNo: string) {
         return this.loanReports.getMemberLoanCases(wholeNumber(memberNo, 'memberNo')!);
     }
 
     @Post('member/loan-ledger')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get member loan ledger' })
     async getMemberLoanLedger(@Body() dto: { memberNo: string; loanCaseNo?: string; fromDate?: string; toDate?: string; limit?: number; offset?: number }) {
         return this.loanReports.getMemberLoanLedger(dto);
     }
 
     @Get('member-loan-detail')
+    @RequireMenuAction('MEMBER_LOAN_DETAIL') // ES-957
     @ApiOperation({ summary: 'Get member loan detail report' })
     async getMemberLoanDetail(@Query() dto: { memberFrom: string; memberTo: string; loanType?: string }) {
         wholeNumber(dto.memberFrom, 'memberFrom', true);
@@ -218,6 +240,7 @@ export class ReportV2Controller {
     }
 
     @Get('loan-contributions-register')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiQuery({ name: 'memberNo', required: true, description: 'Member number' })
     @ApiQuery({ name: 'fromDate', required: true, description: 'Start date, YYYY-MM-DD' })
     @ApiQuery({ name: 'toDate', required: true, description: 'End date, YYYY-MM-DD' })
@@ -227,6 +250,7 @@ export class ReportV2Controller {
     }
 
     @Get('adhoc-reports')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiQuery({ name: 'reportType', required: true, description: 'Which report to run', enum: ['member_wise', 'account_wise', 'transaction_wise', 'balance_summary', 'custom'] })
     @ApiQuery({ name: 'fromDate', required: false, description: 'Start date, YYYY-MM-DD' })
     @ApiQuery({ name: 'toDate', required: false, description: 'End date, YYYY-MM-DD' })
@@ -242,24 +266,28 @@ export class ReportV2Controller {
     }
 
     @Get('surety-register')
+    @RequireMenuAction('SURETY_REGISTER') // ES-957
     @ApiOperation({ summary: 'Get surety register' })
     async getSuretyRegister(@Query() dto: { memberFrom?: string; memberTo?: string; memberNo?: string; loanType?: string; limit?: number; offset?: number; includeClosed?: boolean | string }) {
         return this.loanReports.getSuretyRegister(dto);
     }
 
     @Get('loan-types')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get loan types' })
     async getLoanTypes() {
         return this.loanReports.getLoanTypes();
     }
 
     @Get('loan-nil-certificate/:memberNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get loan nil certificate' })
     async getLoanNilCertificate(@Param('memberNo') memberNo: string) {
         return this.loanReports.getLoanNilCertificate(wholeNumber(memberNo, 'memberNo')!);
     }
 
     @Post('loans/interest-statement')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get interest receivable/received statement' })
     async getInterestStatement(@Body() dto: { fromMonth?: number; fromYear?: number; toMonth?: number; toYear?: number; branch?: string; wingNo?: string; fromMember?: string; toMember?: string }) {
         return this.loanReports.getInterestStatement(dto);
@@ -270,6 +298,7 @@ export class ReportV2Controller {
     // ==================== Dividend Reports ====================
 
     @Get('dividend-report')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get dividend report' })
     async getDividendReport(@Query() dto: { year?: string; financialYear?: string; wingName?: string; officeName?: string; dividendRate?: number; limit?: number; offset?: number; sortBy?: string }) {
         // Frontend sends financialYear like "2024-2025" or year
@@ -287,6 +316,7 @@ export class ReportV2Controller {
     }
 
     @Get('dividend-paid')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get dividend paid report' })
     async getDividendPaid(@Query() dto: { wingName?: string; fromDate?: string; toDate?: string; limit?: number; offset?: number }) {
         return this.dividendReports.getDividendPaid({
@@ -300,6 +330,7 @@ export class ReportV2Controller {
     }
 
     @Get('dividend-warrant')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get dividend warrant' })
     async getDividendWarrant(@Query() dto: { wingName?: string; officeName?: string; fromDate?: string; uptoDate?: string; memberNo?: string; sortBy?: string }) {
         return this.dividendReports.getDividendWarrant({
@@ -313,6 +344,7 @@ export class ReportV2Controller {
     }
 
     @Get('interest-list')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get interest list' })
     async getInterestList(@Query() dto: { financialYear?: string; wingName?: string; accountType?: string; sortBy?: string; limit?: number; offset?: number }) {
         const year = dto.financialYear ? parseInt(dto.financialYear.split('-')[0]) : new Date().getFullYear();
@@ -326,6 +358,7 @@ export class ReportV2Controller {
     }
 
     @Get('share-warrant')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get share warrant' })
     async getShareWarrant(@Query() dto: { memberFrom: string; memberTo: string; warrantDate?: string }) {
         wholeNumber(dto.memberFrom, 'memberFrom', true);
@@ -334,6 +367,7 @@ export class ReportV2Controller {
     }
 
     @Post('interest-certificate')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get interest certificate' })
     async getInterestCertificate(@Body() dto: { memberNo: string; year?: number; fromDate?: string; toDate?: string }) {
         return this.dividendReports.getInterestCertificate(dto);
@@ -342,12 +376,14 @@ export class ReportV2Controller {
     // ==================== Deposit Reports ====================
 
     @Post('rd/statement')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get RD statement' })
     async getRDStatement(@Body() dto: { memberNo?: string; fromDate?: string; toDate?: string }) {
         return this.depositReports.getRDStatement(dto);
     }
 
     @Post('saving/statement')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get saving statement' })
     async getSavingStatement(@Body() dto: { memberNo: string; fromDate?: string; toDate?: string }) {
         assertSbEnabled();
@@ -355,12 +391,14 @@ export class ReportV2Controller {
     }
 
     @Post('deposit/maturity')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get deposit maturity report' })
     async getDepositMaturity(@Body() dto: { fromDate: string; toDate: string; depositType?: string }) {
         return this.depositReports.getDepositMaturity(dto);
     }
 
     @Get('share-certificate')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiQuery({ name: 'memberNo', required: true, description: 'Member number' })
     @ApiQuery({ name: 'certificateNo', required: false, description: 'Certificate number' })
     @ApiOperation({ summary: 'Get share certificate' })
@@ -369,18 +407,21 @@ export class ReportV2Controller {
     }
 
     @Get('recurring-details')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get recurring details' })
     async getRecurringDetails(@Query() dto: { memberNo: string }) {
         return this.depositReports.getRecurringDetails(dto);
     }
 
     @Get('lien-account-information')
+    @RequireMenuAction('LIEN_ACCOUNT_INFORMATION') // ES-957
     @ApiOperation({ summary: 'Get lien account information' })
     async getLienAccountInformation() {
         return this.depositReports.getLienAccountInformation();
     }
 
     @Get('passbook-printing')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get passbook printing data' })
     async getPassBookPrinting(@Query() dto: any) {
         return this.depositReports.getPassBookPrinting(dto);
@@ -415,12 +456,14 @@ export class ReportV2Controller {
     // ==================== Financial Statements (Trial/BS/PL) ====================
 
     @Get('schedule')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get all report schedules' })
     async getAllReportSchedules(@Query('type') type?: string) {
         return this.financialStatements.getAllReportSchedules(type);
     }
 
     @Get('schedule/:id')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get report schedule details' })
     async getReportScheduleDetails(@Param('id') id: string) {
         return this.financialStatements.getReportScheduleDetails(parseInt(wholeNumber(id, 'id')!, 10));
@@ -430,6 +473,7 @@ export class ReportV2Controller {
     @UseGuards(RoleGuard)
     @Roles(UserRole.ADMIN)
     @Post('schedule')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Create or update report schedule' })
     async createReportSchedule(@Body() dto: {
         schedule_name: string;
@@ -470,6 +514,7 @@ export class ReportV2Controller {
     @UseGuards(RoleGuard)
     @Roles(UserRole.ADMIN)
     @Post('schedule/execute')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Execute report schedule' })
     async executeReportSchedule(@Body() dto: {
         scheduleId: number;
@@ -483,24 +528,28 @@ export class ReportV2Controller {
     // ==================== Utility Reports ====================
 
     @Get('wings')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get wing list' })
     async getWingList() {
         return this.utilityReports.getWingList();
     }
 
     @Get('offices')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get office list' })
     async getOfficeList(@Query('wingNo') wingNo?: string) {
         return this.utilityReports.getOfficeList(wingNo);
     }
 
     @Get('divisions')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get division list' })
     async getDivisionList(@Query('wingNo') wingNo?: string) {
         return this.utilityReports.getDivisionList(wingNo);
     }
 
     @Get('account-closing')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiQuery({ name: 'month', required: true, description: 'Month, 1 to 12', type: Number })
     @ApiQuery({ name: 'year', required: true, description: 'Year, for example 2026', type: Number })
     @ApiQuery({ name: 'accountType', required: false, description: 'Account type' })
@@ -510,6 +559,7 @@ export class ReportV2Controller {
     }
 
     @Get('recovery-details')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiQuery({ name: 'memberNo', required: true, description: 'Member number' })
     @ApiQuery({ name: 'month', required: true, description: 'Month' })
     @ApiQuery({ name: 'year', required: true, description: 'Year, for example 2026', type: Number })
@@ -520,6 +570,7 @@ export class ReportV2Controller {
     }
 
     @Get('diagnostic')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Run diagnostic check' })
     async diagnosticCheck() {
         return this.utilityReports.diagnosticCheck();

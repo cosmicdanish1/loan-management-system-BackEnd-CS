@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { UserLevelMaster, MenuMaster, UserLevelDefaultRights } from '../../auth/entities';
@@ -7,6 +7,7 @@ import { MENU_ACTION_MAP, RENAMED_MENUS } from '../../auth/menu-action-map';
 
 @Injectable()
 export class RoleManagementService {
+  private readonly logger = new Logger('RoleManagementService');
     constructor(
         @InjectRepository(UserLevelMaster)
         private userLevelRepository: Repository<UserLevelMaster>,
@@ -45,7 +46,7 @@ export class RoleManagementService {
             }
         } catch (e) {
             // never block start-up because of the rights matrix
-            console.warn(`menumaster seed from menu-action-map skipped: ${(e as Error).message}`);
+            this.logger.warn(`menumaster seed from menu-action-map skipped: ${(e as Error).message}`);
         }
     }
 
@@ -142,9 +143,9 @@ export class RoleManagementService {
                 }
             }
 
-            console.log('Role Management standard data seeded successfully.');
+            this.logger.log('Role Management standard data seeded successfully.');
         } catch (err) {
-            console.error('Failed to seed Role Management data:', err.message);
+            this.logger.error(`Failed to seed Role Management data: ${err.message}`, err.stack);
         }
     }
 

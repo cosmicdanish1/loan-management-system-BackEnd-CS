@@ -1,3 +1,5 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { BadRequestException, HttpException, HttpStatus, Controller, Get, Post, Patch, Delete, Body, Query, Param, Logger, UseGuards, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiBearerAuth } from '@nestjs/swagger';
 import { UtilitiesService } from './utilities.service';
@@ -9,8 +11,6 @@ import {
   MemberBalanceDto
 } from './dto/search-params.dto';
 import { UpdateUserPreferenceDto } from './dto/update-user-preference.dto';
-import { RequireMenuAction } from '../auth/guards/menu-right.guard';
-import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { RoleGuard } from '../auth/guards/role.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../auth/entities/user.entity';
@@ -24,6 +24,7 @@ export class UtilitiesController {
   constructor(private readonly utilitiesService: UtilitiesService) { }
 
   @Get('search/deposits')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Search for deposit accounts (RD/FD) by member number' })
   async searchDeposits(
     @Query() query: SearchDepositsDto
@@ -45,6 +46,7 @@ export class UtilitiesController {
   }
 
   @Get('search/sb-accounts')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(SbEnabledGuard)
   @ApiOperation({ summary: 'Search for savings bank accounts by member number' })
   async searchSBAccounts(
@@ -187,6 +189,7 @@ export class UtilitiesController {
   // check. Member Balance Transfer works only through /transactions/member-balance-transfer (staged, passed, reversible).
 
   @Get('head-master')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get all account heads from headmaster with balance sheet data' })
@@ -218,6 +221,7 @@ export class UtilitiesController {
   }
 
   @Get('saving/account/:accountNo')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(SbEnabledGuard, JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get saving account details and transaction history' })
@@ -228,6 +232,7 @@ export class UtilitiesController {
   }
 
   @Get('fd-accounts/member')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get active FD accounts for a member' })
@@ -390,6 +395,7 @@ export class UtilitiesController {
   }
 
   @Get('fd-rd-sb/accounts')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get FD/RD/SB accounts for a member' })
@@ -441,6 +447,7 @@ export class UtilitiesController {
   // ── ES-54: routes removed by commit 2cfd3e7 but still called by the app; restored from 2cfd3e7^ ──
 
   @Get('head-balance/:code')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get the running ledger balance for an account head (e.g. a bank/cash account)' })
@@ -450,6 +457,7 @@ export class UtilitiesController {
   }
 
   @Get('rd-accounts/holders')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'List members who have at least one active RD account (for Premature Information dropdown)' })
@@ -459,6 +467,7 @@ export class UtilitiesController {
   }
 
   @Get('sb-accounts/holders')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(SbEnabledGuard, JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'List members who have an SB account (for Premature Information dropdown)' })
@@ -477,6 +486,7 @@ export class UtilitiesController {
   }
 
   @Get('financial-years')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get distinct financial years from yearend table' })
@@ -485,6 +495,7 @@ export class UtilitiesController {
   }
 
   @Get('head-opening-balance')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get head opening balances for a financial year' })
@@ -515,6 +526,7 @@ export class UtilitiesController {
   }
 
   @Get('deposit-loan-slabs')  @UseGuards(JwtAuthGuard)
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get deposit/loan interest slabs from fdrd_slab_details' })
   async getDepositLoanSlabs(@Query('type') type?: string) {
@@ -533,6 +545,7 @@ export class UtilitiesController {
   }
 
   @Get('demand-print-order')  @UseGuards(JwtAuthGuard)
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get demand print order configuration' })
   async getDemandPrintOrder() {
@@ -551,6 +564,7 @@ export class UtilitiesController {
   }
 
   @Get('business-rules')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get current business rules from busrules table' })

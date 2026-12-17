@@ -23,6 +23,7 @@ import { formatDateForDB } from '../../shared/utils/date-utils';
 import { MEMBER_BALANCE_TRANSFER_SOURCE_MODULE } from './member-balance-transfer.service';
 import { interestHeadForLoanType, principalHeadForLoanType, wrongLoanLineHead } from '../../loan/loan-interest-heads';
 import { assertCaseMembersUsable, activateBorrowerIfInactive } from '../../loan/loan-member-status';
+import { logCaught } from '../../../common/logging/log-caught';
 import { assertBankHead } from '../../loan/services-v2/loan-pending-voucher.util';
 
 /**
@@ -109,7 +110,7 @@ export class PassTransactionService {
             await queryRunner.connect();
             await queryRunner.startTransaction();
 
-            console.log(`[PassTransaction] 🔒 Starting Pass Transaction for voucher: ${voucherNo}`);
+            this.logger.log(`Starting Pass Transaction for voucher: ${voucherNo}`);
 
             // 1. Fetch voucher from header table.
             // ES-446: FOR UPDATE locks the voucher row, so a second Pass of the same voucher (double-click, retry, two
@@ -156,7 +157,7 @@ export class PassTransactionService {
             // 3. Fetch breakdown details from transactions table
             const detailsQuery = `SELECT * FROM transactions WHERE receipt_vchr_no = $1 AND pass_flag = 'N'`;
             const details = await queryRunner.query(detailsQuery, [voucherNo]);
-            console.log(`[PassTransaction] Found ${details.length} transaction details for voucher ${voucherNo}`);
+            this.logger.log(`Found ${details.length} transaction details for voucher ${voucherNo}`);
 
             // 4. Next IDs for Ledger. ES-445: the shared ledger id lock must be taken BEFORE MAX() is read. ES-497: it is taken as
             // late as possible, right before the first ledger row is written, so a Pass does not block every other ledger
@@ -229,21 +230,21 @@ export class PassTransactionService {
 
             if (header.sourceModule === EARLY_CLOSURE_SOURCE_MODULE) {
                 // ==================== LOAN EARLY CLOSURE (ES-556) ====================
-                console.log(`[PassTransaction] Processing LOAN EARLY CLOSURE voucher: ${voucherNo}`);
+                this.logger.log(`Processing LOAN EARLY CLOSURE voucher: ${voucherNo}`);
                 if (!this.earlyClosureHold) throw new Error('Early closure service is not available');
                 earlyClosureSummary = await this.earlyClosureHold.passInTransaction(queryRunner, voucherNo, header, details, postedBy);
             } else if (header.sourceModule === LOAN_REPAYMENT_SOURCE_MODULE) {
                 // ==================== LOAN REPAYMENT (ES-558) ====================
-                console.log(`[PassTransaction] Processing LOAN REPAYMENT voucher: ${voucherNo}`);
+                this.logger.log(`Processing LOAN REPAYMENT voucher: ${voucherNo}`);
                 if (!this.repaymentHold) throw new Error('Loan repayment service is not available');
                 repaymentSummary = await this.repaymentHold.passInTransaction(queryRunner, voucherNo, header, details, postedBy);
             } else if (isReagreement) {
                 // ==================== LOAN RE-AGREEMENT ====================
-                console.log(`[PassTransaction] Processing LOAN RE-AGREEMENT voucher: ${voucherNo}`);
+                this.logger.log(`Processing LOAN RE-AGREEMENT voucher: ${voucherNo}`);
                 reagreementSummary = await this.reagreementService!.passInTransaction(queryRunner, voucherNo, header, details, postedBy);
             } else if (isLoanVoucher) {
                 // ==================== LOAN SPECIFIC LOGIC ====================
-                console.log(`[PassTransaction] 🏦 Processing LOAN voucher for case: ${loanCaseNo}`);
+                this.logger.log(`Processing LOAN voucher for case: ${loanCaseNo}`);
                 const lpQuery = `SELECT * FROM loan_pending WHERE loancaseno::text = $1`;
                 const lpResult = await queryRunner.query(lpQuery, [loanCaseNo]);
                 if (lpResult.length === 0) throw new Error(`Loan case ${loanCaseNo} not found in loan_pending`);
@@ -405,7 +406,7 @@ export class PassTransactionService {
                 );
                 let combinedPrincipal = round2(existingBalanceTotal + sanctionedAmt);
                 if (existingActiveLoans.length > 0) {
-                    console.log(`[PassTransaction] Consolidating ${existingActiveLoans.length} existing active ${loan.loantype} case(s) `
+                    this.logger.log(`Consolidating ${existingActiveLoans.length} existing active ${loan.loantype} case(s) `
                         + `(total balance ₹${existingBalanceTotal}) into new case ${loan.loancaseno} — combined principal ₹${combinedPrincipal}`);
 
                     // DEFENSIVE RECONCILIATION — loan_master.balance (existingBalanceTotal
@@ -510,15 +511,15 @@ export class PassTransactionService {
                         const closureInterest = round2(nrInterest + apInterest + penalInterest);
                         oldClosureBreakdown[oldLoan.loancaseno] = { nrInterest, apInterest, penalInterest, closureInterest };
                         oldClosureInterestTotal = round2(oldClosureInterestTotal + closureInterest);
-                        console.log(`[PassTransaction] Old case ${oldLoan.loancaseno} closure interest as of consolidation: `
+                        this.logger.log(`Old case ${oldLoan.loancaseno} closure interest as of consolidation: `
                             + `NR=₹${nrInterest} + AP=₹${apInterest} + penal=₹${penalInterest} = ₹${closureInterest}`);
                     }
                     if (totalLagNetting > 0) {
                         combinedPrincipal = round2(combinedPrincipal - totalLagNetting);
-                        console.log(`[PassTransaction] Payroll-lag principal already collected on absorbed case(s): ₹${totalLagNetting} — combined principal netted to ₹${combinedPrincipal}`);
+                        this.logger.log(`Payroll-lag principal already collected on absorbed case(s): ₹${totalLagNetting} — combined principal netted to ₹${combinedPrincipal}`);
                     }
                     if (oldClosureInterestTotal > 0) {
-                        console.log(`[PassTransaction] Total oldClosureInterest across ${existingActiveLoans.length} absorbed case(s): ₹${oldClosureInterestTotal} — will be withheld from fresh disbursement`);
+                        this.logger.log(`Total oldClosureInterest across ${existingActiveLoans.length} absorbed case(s): ₹${oldClosureInterestTotal} — will be withheld from fresh disbursement`);
                     }
                     consolidationSummary = {
                         newLoanCaseNo: loan.loancaseno,
@@ -605,7 +606,7 @@ export class PassTransactionService {
                 // ES-633: the loan starts on the voucher (working) date, not on the clock of the moment it is passed
                 const disbursedAt = loanPostDate;
                 const firstDueMonth = firstDueMonthFromDisbursement(disbursedAt, emiCalc.firstDueDelayMonths);
-                console.log(`[PassTransaction] ${LOAN_INTEREST_METHOD} slot ${emiCalc.slot}/${emiCalc.subSlot ?? 'STANDARD'} ` +
+                this.logger.log(`${LOAN_INTEREST_METHOD} slot ${emiCalc.slot}/${emiCalc.subSlot ?? 'STANDARD'} ` +
                     `(interest +${emiCalc.interestDelayMonths}mo, first EMI +${emiCalc.firstDueDelayMonths}mo, ` +
                     `slot1 window ${slot1StartDay}-${slot1EndDay}) — RB interest=${emiCalc.totalRBInterest}, delay interest=${emiCalc.delayInterest}, ` +
                     `separate interest schedule=${emiCalc.totalRBInterest} (rounding=${roundingMode}), principal EMI=${instalAmt}`);
@@ -630,7 +631,7 @@ export class PassTransactionService {
                     WHERE loan_master.balance = loan_master.loan_amt AND COALESCE(loan_master.openbalance, 0) = 0
                     RETURNING mbno
                 `;
-                console.log(`[PassTransaction] Activating loan in loan_master for mbno: ${loan.mbno}`);
+                this.logger.log(`Activating loan in loan_master for mbno: ${loan.mbno}`);
                 const activated = await queryRunner.query(insertLoanMasterQuery, [
                     loan.mbno, loan.loantype, loan.loancaseno, combinedPrincipal, disbursedAt,
                     rate, noOfInstal, instalAmt, combinedPrincipal, 0,  // balance=combinedPrincipal, openbalance=0 (matches legacy)
@@ -717,7 +718,7 @@ export class PassTransactionService {
                          WHERE loancaseno::text = $4 AND mbno = $5 AND loantype = $6`,
                         [watchUntil, round2(oldMonthlyPrincipal), round2(oldMonthlyInterest), loan.loancaseno, loan.mbno, loan.loantype]
                     );
-                    console.log(`[PassTransaction] Payroll-lag watch armed for case ${loan.loancaseno}: `
+                    this.logger.log(`Payroll-lag watch armed for case ${loan.loancaseno}: `
                         + `expecting up to one more old-rate payment of ~₹${round2(oldMonthlyPrincipal)}+₹${round2(oldMonthlyInterest)} `
                         + `through ${watchUntil.toDateString()}`);
                 }
@@ -804,7 +805,7 @@ export class PassTransactionService {
                         { mbno: String(loan.mbno), loanCaseNo: String(loan.loancaseno), amount: combinedPrincipal, placedBy: postedBy },
                         queryRunner,
                     );
-                    console.log(`[PassTransaction] RD lien of ₹${combinedPrincipal} placed for Loan Against RD case ${loan.loancaseno}`);
+                    this.logger.log(`RD lien of ₹${combinedPrincipal} placed for Loan Against RD case ${loan.loancaseno}`);
                 }
 
                 // Mirror of the decrement in loan-repayment.service.ts
@@ -921,7 +922,7 @@ export class PassTransactionService {
 
                 let remainingDeduction = totalWithheld;
                 if (remainingDeduction > 0) {
-                    console.log(`[PassTransaction] Total withheld from disbursement: ₹${remainingDeduction} `
+                    this.logger.log(`Total withheld from disbursement: ₹${remainingDeduction} `
                         + `(oldClosureInterest ₹${oldClosureInterestTotal} + RD/Share shortfall ₹${shareRdDeductionTotal})`);
                 }
 
@@ -1004,7 +1005,7 @@ export class PassTransactionService {
                     // Detail/Bank Detail Ledger). Disbursing a loan always increases
                     // this debit-normal Asset head, so this always resolves to 'DR'.
                     const loanLegDirection = await this.increaseDirection(queryRunner, headCode);
-                    console.log(`[PassTransaction] Posting to ledger: ${headCode}, Amount: ${amt}, Type: ${loanLegDirection}`);
+                    this.logger.log(`Posting to ledger: ${headCode}, Amount: ${amt}, Type: ${loanLegDirection}`);
                     await queryRunner.query(`
                         INSERT INTO ledger (
                             trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type,
@@ -1064,7 +1065,7 @@ export class PassTransactionService {
                     // member's RD/Share pool increases a credit-normal Liability
                     // head, so this always resolves to 'CR'.
                     const deductionDirection = await this.increaseDirection(queryRunner, deduction.code);
-                    console.log(`[PassTransaction] Posting RD/Share deduction to ledger: ${deduction.code}, Amount: ${deduction.amount}, Type: ${deductionDirection}`);
+                    this.logger.log(`Posting RD/Share deduction to ledger: ${deduction.code}, Amount: ${deduction.amount}, Type: ${deductionDirection}`);
                     await queryRunner.query(`
                         INSERT INTO ledger (
                             trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type,
@@ -1100,7 +1101,7 @@ export class PassTransactionService {
                                 postedBy, queryRunner,
                             );
                         } else {
-                            console.warn(`[PassTransaction] No current financial year found — RD balance event for loan ${loan.loancaseno}'s shortfall was NOT recorded`);
+                            this.logger.warn(`No current financial year found — RD balance event for loan ${loan.loancaseno}'s shortfall was NOT recorded`);
                         }
 
                         // ES-577: the shortfall is real RD/CD money now, so it also raises the member's one RD/CD balance
@@ -1157,7 +1158,7 @@ export class PassTransactionService {
                     const closureNarration = `Old case ${oldLoan.loancaseno} closure interest on consolidation `
                         + `into ${loan.loancaseno} (NR ₹${breakdown.nrInterest} + AP ₹${breakdown.apInterest} `
                         + `+ penal ₹${breakdown.penalInterest})`;
-                    console.log(`[PassTransaction] Posting oldClosureInterest to ledger: ${closureInterestHeadCode}, `
+                    this.logger.log(`Posting oldClosureInterest to ledger: ${closureInterestHeadCode}, `
                         + `Amount: ${breakdown.closureInterest}, Type: ${closureInterestDirection}`);
                     await queryRunner.query(`
                         INSERT INTO ledger (
@@ -1178,12 +1179,12 @@ export class PassTransactionService {
                     `, [closureInterestHeadCode, `INTT FROM MEMBER ${loan.loantype} (old loan consolidation)`, loanPostDate, voucherNo]);
                 }
 
-                console.log(`[PassTransaction] Marking loan as PAID in loan_pending for case: ${loanCaseNo}`);
+                this.logger.log(`Marking loan as PAID in loan_pending for case: ${loanCaseNo}`);
                 await queryRunner.query(`UPDATE loan_pending SET flg_paid = 'Y' WHERE loancaseno::text = $1`, [loanCaseNo]);
 
             } else {
                 // ==================== GENERIC POSTING LOGIC ====================
-                console.log(`[PassTransaction] 📝 Processing GENERIC voucher: ${voucherNo}`);
+                this.logger.log(`Processing GENERIC voucher: ${voucherNo}`);
 
                 // JOURNAL vouchers (Journal Transfer) are created PENDING by JournalTransferService and
                 // posted here. They differ from receipt/payment vouchers: every line carries its OWN
@@ -1284,7 +1285,7 @@ export class PassTransactionService {
                                 const moved = await applyMemberBalanceLine(queryRunner, {
                                     mbno: lineMbno, voucherNo, headCode, balCol, side: drcr, amount: amt, enforceCover: false,
                                 });
-                                console.log(`[PassTransaction] Journal balance ${balCol.col}: ${moved.before} → ${moved.after} for mbno ${lineMbno}`);
+                                this.logger.log(`Journal balance ${balCol.col}: ${moved.before} → ${moved.after} for mbno ${lineMbno}`);
                             }
                         }
                     }
@@ -1322,7 +1323,7 @@ export class PassTransactionService {
                     // General Ledger balance never moved. Member-less rows follow the existing ledger
                     // convention: mbno 0, acc_no 0, acc_type 'OTH'.
                     const isMemberVoucher = !!header.memberId;
-                    console.log(`[PassTransaction] Posting ledger: member ${header.memberId || 0}, Code: ${headCode}, Type: ${entryTransType}`);
+                    this.logger.log(`Posting ledger: member ${header.memberId || 0}, Code: ${headCode}, Type: ${entryTransType}`);
                     await queryRunner.query(`
                         INSERT INTO ledger (
                             trans_no, trans_date, trans_type, code, mbno,
@@ -1348,7 +1349,7 @@ export class PassTransactionService {
                             const moved = await applyMemberBalanceLine(queryRunner, {
                                 mbno: detail.mbno, voucherNo, headCode, balCol, side: drcr, amount: amt, enforceCover: true,
                             });
-                            console.log(`[PassTransaction] ${voucherKindForPosting} balance ${balCol.col}: ${moved.before} → ${moved.after} for mbno ${detail.mbno}`);
+                            this.logger.log(`${voucherKindForPosting} balance ${balCol.col}: ${moved.before} → ${moved.after} for mbno ${detail.mbno}`);
                         }
                     }
 
@@ -1383,7 +1384,7 @@ export class PassTransactionService {
             }
 
             // 8. Update Voucher and Transaction flags
-            console.log(`[PassTransaction] Finalizing voucher status: ${voucherNo}`);
+            this.logger.log(`Finalizing voucher status: ${voucherNo}`);
             await queryRunner.query(`UPDATE vouchers SET status = 'POSTED', "authorizedAt" = NOW() WHERE "voucherNumber" = $1`, [voucherNo]);
             await queryRunner.query(`UPDATE transactions SET pass_flag = 'Y' WHERE receipt_vchr_no = $1`, [voucherNo]);
 
@@ -1391,7 +1392,7 @@ export class PassTransactionService {
             await assertVoucherBalanced(queryRunner, voucherNo);
 
             await queryRunner.commitTransaction();
-            console.log(`[PassTransaction] ✅ Transaction passed successfully: ${voucherNo}`);
+            this.logger.log(`Transaction passed successfully: ${voucherNo}`);
             AuditLogService.record('VOUCHER_PASSED', postedBy, `Voucher ${voucherNo} passed`); // ES-910
 
             // ES-1034: an NR Repayment voucher is a payment on the loan too; a next-month early closure waiting on it may now be passed.
@@ -1414,7 +1415,7 @@ export class PassTransactionService {
 
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
-            console.error('[PassTransaction] ❌ Posting failed:', error);
+            logCaught(this.logger, `Posting failed`, error);
             throw error instanceof HttpException ? error : new Error('Failed to post transaction: ' + error.message);
         } finally {
             await queryRunner.release();
@@ -1509,7 +1510,7 @@ export class PassTransactionService {
             await queryRunner.connect();
             await queryRunner.startTransaction();
 
-            console.log(`[PassTransaction] 🔄 Reversing Transaction: ${voucherNo}`);
+            this.logger.log(`Reversing Transaction: ${voucherNo}`);
 
             // 1. Fetch voucher metadata
             // ES-446: locked, so Pass and Reverse (or two Reverses) of one voucher can not overlap
@@ -1554,7 +1555,7 @@ export class PassTransactionService {
                 await queryRunner.query(`UPDATE vouchers SET status = 'PENDING', "authorizedAt" = NULL WHERE "voucherNumber" = $1`, [voucherNo]);
                 await queryRunner.query(`UPDATE transactions SET pass_flag = 'N' WHERE receipt_vchr_no = $1`, [voucherNo]);
                 await queryRunner.commitTransaction();
-                console.log(`[PassTransaction] Re-agreement reversed: ${voucherNo}`);
+                this.logger.log(`Re-agreement reversed: ${voucherNo}`);
                 return { success: true, message: 'Re-agreement reversed and moved back to pending status', reagreement: undone };
             }
 
@@ -1679,7 +1680,7 @@ export class PassTransactionService {
                         // loan_amt = old balances + sanctioned - lag, and Pass added sanctioned - lag to the member balance,
                         // so what Pass did NOT add is exactly the old balances as they were (folded principal + lag).
                         consolidatedPrincipal = round2(consolidatedPrincipal + folded + lag);
-                        console.log(`[PassTransaction] ES-819: old case ${old.loancaseno} restored to balance ₹${round2(folded + lag)} (consolidation into ${loanCaseNo} undone)`);
+                        this.logger.log(`ES-819: old case ${old.loancaseno} restored to balance ₹${round2(folded + lag)} (consolidation into ${loanCaseNo} undone)`);
                     }
                 }
                 if (loanRows[0]) {
@@ -1768,7 +1769,7 @@ export class PassTransactionService {
                         `UPDATE member_balances SET ${balCol.col} = $1 WHERE mbno = $2`,
                         [newBal, detail.mbno]
                     );
-                    console.log(`[PassTransaction] Reversed ${balCol.col}: ${curBal} → ${newBal} for mbno ${detail.mbno}`);
+                    this.logger.log(`Reversed ${balCol.col}: ${curBal} → ${newBal} for mbno ${detail.mbno}`);
                 }
                 await queryRunner.query(`DELETE FROM tblcashbook WHERE voucher_no = $1`, [voucherNo]);
                 if (/RECEIPT_TYPE:DEMAND/.test(header.remarks || '')) await this.undoDemandReceipt(queryRunner, voucherNo);
@@ -1782,14 +1783,14 @@ export class PassTransactionService {
             }
 
             await queryRunner.commitTransaction();
-            console.log(`[PassTransaction] ✅ Transaction reversed: ${voucherNo}`);
+            this.logger.log(`Transaction reversed: ${voucherNo}`);
             AuditLogService.record('VOUCHER_REVERSED', reversedBy, `Voucher ${voucherNo} reversed${reason ? ': ' + String(reason).slice(0, 200) : ''}`); // ES-910
 
             return { success: true, message: 'Transaction reversed and moved back to pending status' };
 
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
-            console.error('[PassTransaction] ❌ Reversal failed:', error);
+            logCaught(this.logger, `Reversal failed`, error);
             throw error instanceof HttpException ? error : new Error('Failed to reverse transaction: ' + error.message);
         } finally {
             await queryRunner.release();

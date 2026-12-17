@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, Optional, Logger } from '@nestjs/common';
 import { SystemConfigService } from '../../admin/services/system-config.service';
 import { MAX_OVERRIDE_PERCENT, RateDefaults, resolveLoanRateDefaults } from './loan-rate-defaults.util';
 import { DataSource } from 'typeorm';
@@ -8,6 +8,8 @@ import { LoanReagreementService } from './reagreement/loan-reagreement.service';
 import { LoanEligibilityService } from './loan-eligibility.service';
 import { requireCaseNo } from './case-no.util';
 import { assertCaseMembersUsable } from '../loan-member-status';
+import { AuditLogService } from '../../../common/logging/audit.service';
+import { logCaught } from '../../../common/logging/log-caught';
 import { calculateConstantEmi, DEFAULT_SLOT1_END_DAY, DEFAULT_SLOT1_START_DAY, LoanRoundingMode } from './loan-rb-schedule.util';
 
 /**
@@ -18,6 +20,8 @@ import { calculateConstantEmi, DEFAULT_SLOT1_END_DAY, DEFAULT_SLOT1_START_DAY, L
  */
 @Injectable()
 export class LoanSanctionService {
+    private readonly logger = new Logger('LoanSanctionService');
+
     constructor(
         private readonly dataSource: DataSource,
         private readonly reagreementService: LoanReagreementService,
@@ -58,7 +62,7 @@ export class LoanSanctionService {
             cardMaxAmt = Number(cardRows?.[0]?.max_amt) || 0;
             cardMaxInst = Number(cardRows?.[0]?.max_inst) || 0;
         } catch (e: any) {
-            console.warn(`[LoanSanction] Could not read the loan limits from Business Rules, limits not checked: ${e.message}`);
+            this.logger.warn(`Could not read the loan limits from Business Rules, limits not checked: ${e.message}`);
         }
         if (cardMaxAmt > 0 && sanctioned > cardMaxAmt) {
             throw new BadRequestException(`Sanctioned amount ${sanctioned} is more than the maximum ${cardMaxAmt} set in Business Rules for this loan type.`);
@@ -186,7 +190,7 @@ export class LoanSanctionService {
                 reagreementId: loan.reagreement_id ?? null,
             }));
         } catch (error) {
-            console.error('[LoanSanction] Error getting sanctioned loan cases:', error);
+            logCaught(this.logger, `Error getting sanctioned loan cases`, error);
             throw error; // an empty list would look like "nothing is sanctioned" (ES-402)
         }
     }
@@ -254,7 +258,7 @@ export class LoanSanctionService {
             }
 
             const loan = result[0];
-            console.log('[LoanSanction] Fetched Loan Details for Case:', caseNo);
+            this.logger.log('Fetched Loan Details for Case: ' + caseNo);
 
             const reagreement = loan.application_kind === 'REAGREEMENT'
                 ? await this.reagreementService.getByNewCase(String(loan.loancaseno), String(loan.mbno))
@@ -297,7 +301,7 @@ export class LoanSanctionService {
                 surety3: loan.g3mbno || '0'
             };
         } catch (error) {
-            console.error('[LoanSanction] Error getting loan details:', error);
+            logCaught(this.logger, `Error getting loan details`, error);
             throw error;
         }
     }
@@ -471,7 +475,8 @@ export class LoanSanctionService {
                 throw new Error('Loan case not found');
             }
 
-            console.log(`[LoanSanction] ✅ Loan ${caseNo} sanctioned successfully`);
+            this.logger.log(`Loan ${caseNo} sanctioned successfully`);
+            AuditLogService.record('LOAN_SANCTIONED', String(actor || 'system'), `Loan case ${caseNo} sanctioned`, { memberNo: String(pending?.[0]?.mbno ?? ''), amount: Number(sanctionData?.sanctionedAmount) || undefined });
 
             return {
                 success: true,
@@ -479,7 +484,7 @@ export class LoanSanctionService {
                 data: result[0]
             };
         } catch (error: any) {
-            console.error('[LoanSanction] Error updating loan sanction:', error);
+            logCaught(this.logger, `Error updating loan sanction`, error);
             if (error instanceof HttpException) throw error;
             throw new Error('Failed to update loan sanction: ' + error.message);
         }

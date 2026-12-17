@@ -8,6 +8,7 @@ export type AuditAction =
   | 'VOUCHER_CREATED'
   | 'VOUCHER_PASSED'
   | 'VOUCHER_REVERSED'
+  | 'VOUCHER_REJECTED'
   | 'LOAN_APPLIED'
   | 'LOAN_SANCTIONED'
   | 'LOAN_REPAID'
@@ -17,6 +18,7 @@ export type AuditAction =
   | 'SB_OPENED'
   | 'MEMBER_CREATED'
   | 'MEMBER_UPDATED'
+  | 'MEMBER_STATUS_CHANGED'
   | 'DAY_END_RUN'
   | 'INTEREST_POSTED'
   | 'INTEREST_REVERSED'
@@ -46,6 +48,7 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
   VOUCHER_CREATED: 'transactions',
   VOUCHER_PASSED: 'transactions',
   VOUCHER_REVERSED: 'transactions',
+  VOUCHER_REJECTED: 'transactions',
   JOURNAL_TRANSFER: 'transactions',
   DEMAND_GENERATED: 'transactions',
   BALANCE_TRANSFER: 'transactions',
@@ -60,6 +63,7 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
   INTEREST_REVERSED: 'interest',
   MEMBER_CREATED: 'member',
   MEMBER_UPDATED: 'member',
+  MEMBER_STATUS_CHANGED: 'member',
   DAY_END_RUN: 'day-end',
   FINANCIAL_YEAR_CLOSED: 'day-end',
   BACKUP_TAKEN: 'backup',

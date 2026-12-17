@@ -2,8 +2,7 @@ import {
     Injectable,
     NotFoundException,
     ConflictException,
-    BadRequestException,
-} from '@nestjs/common';
+    BadRequestException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, QueryRunner } from 'typeorm';
 import { Member } from '../entities/member.entity';
@@ -22,6 +21,8 @@ import { postRdCdReceipt } from '../../rd/rd-cd-receipt';
 import type { FieldProblem } from '../../../common/validation/friendly-validation';
 import { loadMemberRules, rangeProblem, minAgeProblem } from '../member-rules';
 import { resolvePostingDate, assertPostingDateOpen } from '../../shared/utils/posting-date';
+import { logCaught } from '../../../common/logging/log-caught';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { lockNextId } from '../../shared/utils/ledger-lock';
 
 /**
@@ -32,6 +33,8 @@ import { lockNextId } from '../../shared/utils/ledger-lock';
  */
 @Injectable()
 export class MemberCrudService {
+    private readonly logger = new Logger('MemberCrudService');
+
     /** member_master.email has been ensured in this process (see saveMemberMaster) */
     private static emailColumnReady = false;
 
@@ -744,6 +747,7 @@ export class MemberCrudService {
                 }
                 await this.saveFundsAndCategory(updateRunner, String(memberData.mbno).trim(), memberData);
                 await updateRunner.commitTransaction();
+                AuditLogService.record('MEMBER_UPDATED', String(postedBy ?? 'system'), `Member ${memberData.mbno} updated`, { memberNo: String(memberData.mbno).trim() });
                 } catch (e) {
                     if (updateRunner.isTransactionActive) await updateRunner.rollbackTransaction();
                     throw e;
@@ -850,6 +854,7 @@ export class MemberCrudService {
                     }
 
                     await queryRunner.commitTransaction();
+                    AuditLogService.record('MEMBER_CREATED', String(postedBy ?? 'system'), `Member ${memberNumber} created`, { memberNo: String(memberNumber) });
                     // Return raw row — TransformInterceptor handles the { success, data } envelope
                     return result[0];
                 } catch (error) {
@@ -867,7 +872,7 @@ export class MemberCrudService {
             if ((error as any)?.code === '23505' || /PERSONAL_NUMBER_EXISTS/.test(String((error as any)?.message ?? ''))) {
                 throw new ConflictException(MemberCrudService.PERSONAL_NUMBER_TAKEN);
             }
-            console.error('[MemberCrudService] Error saving member master:', error);
+            logCaught(this.logger, 'Error saving member master', error);
             throw error;
         }
     }

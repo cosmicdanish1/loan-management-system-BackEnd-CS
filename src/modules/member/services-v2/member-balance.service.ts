@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { logCaught } from '../../../common/logging/log-caught';
 import { DataSource } from 'typeorm';
 
 /** Money rounded to paise, so sums of decimal amounts do not drift (0.1 + 0.2 = 0.3) */
@@ -34,6 +35,8 @@ function buildLoanLines(regularLoan: number, emergencyLoan: number, masterByType
  */
 @Injectable()
 export class MemberBalanceService {
+    private readonly logger = new Logger('MemberBalanceService');
+
     constructor(private readonly dataSource: DataSource) { }
 
     /** Outstanding balance per loan type from loan_master (empty when that table cannot be read) */
@@ -57,7 +60,7 @@ export class MemberBalanceService {
                 }
             }
         } catch (error) {
-            console.error('[MemberBalance] loan_master query failed; loan_master loans are NOT included:', (error as Error)?.message);
+            this.logger.error(`loan_master query failed; loan_master loans are NOT included: ${(error as Error)?.message}`, (error as Error)?.stack);
         }
         return byType;
     }
@@ -67,7 +70,7 @@ export class MemberBalanceService {
      */
     async getMemberBalance(memberNo: string) {
         try {
-            console.log(`[MemberBalance] Getting comprehensive balance for member: ${memberNo}`);
+            this.logger.log(`Getting comprehensive balance for member: ${memberNo}`);
 
             // Get comprehensive member and balance info in a single query
             const comprehensiveQuery = `
@@ -187,17 +190,11 @@ export class MemberBalanceService {
                 }
             };
 
-            console.log(`[MemberBalance] Comprehensive balance calculated for member ${memberNo}:`, {
-                memberName: member.member_name,
-                totalAssets: totalAssets,
-                totalLiabilities: totalLiabilities,
-                netBalance: netBalance,
-                balanceItemsCount: balanceItems.length
-            });
+            this.logger.log(`Comprehensive balance calculated for member ${memberNo}: assets ${totalAssets}, liabilities ${totalLiabilities}, net ${netBalance}, items ${balanceItems.length}`);
 
             return balanceData;
         } catch (error) {
-            console.error('[MemberBalance] Error getting member balance:', error);
+            logCaught(this.logger, `Error getting member balance`, error);
             throw error;
         }
     }
@@ -250,7 +247,7 @@ export class MemberBalanceService {
             };
         } catch (error) {
             // a failure is reported: showing zeros would look like "this member has no money and no loans"
-            console.error('[MemberBalance] Error getting quick balance:', error);
+            logCaught(this.logger, `Error getting quick balance`, error);
             throw error;
         }
     }

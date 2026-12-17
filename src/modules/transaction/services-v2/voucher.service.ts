@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
 import { DataSource } from 'typeorm';
 import { SequenceGeneratorService } from '../../shared/services';
@@ -8,6 +8,8 @@ import { parseBusinessDate } from '../../shared/utils/date-utils';
 import { assertPostingDateOpen, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
 import { assertBankHead } from '../../loan/services-v2/loan-pending-voucher.util';
 import { LoanReagreementService } from '../../loan/services-v2/reagreement/loan-reagreement.service';
+import { AuditLogService } from '../../../common/logging/audit.service';
+import { logCaught } from '../../../common/logging/log-caught';
 import { principalHeadForLoanType, wrongLoanLineHead, REGULAR_LOAN_HEAD, EMERGENCY_LOAN_HEAD } from '../../loan/loan-interest-heads';
 
 /** Voucher types this service stages; anything else is refused (ES-313) */
@@ -27,6 +29,8 @@ const ACC_TYPE_BY_HEAD: Record<string, string> = { A1002: 'RLN', A1047: 'ALN', L
 
 @Injectable()
 export class VoucherService {
+    private readonly logger = new Logger('VoucherService');
+
     constructor(
         private readonly dataSource: DataSource,
         private readonly sequenceGenerator: SequenceGeneratorService,
@@ -45,7 +49,8 @@ export class VoucherService {
             await queryRunner.connect();
             await queryRunner.startTransaction();
 
-            console.log(`[Voucher] 🚀 Creating generic ${dto.voucherType} voucher:`, dto);
+            // Identifiers only: the DTO also carries member names, narration and bank details.
+            this.logger.log(`Creating generic ${dto.voucherType} voucher (${Array.isArray((dto as any).transactions) ? (dto as any).transactions.length : Array.isArray((dto as any).breakdown) ? (dto as any).breakdown.length : 0} lines) by ${dto.createdBy || 'SYSTEM'}`);
 
             // Normalize: accept 'transactions' or 'breakdown' from frontend callers
             const transactions: any[] = Array.isArray(dto.transactions)
@@ -220,7 +225,8 @@ export class VoucherService {
             ]);
 
             await queryRunner.commitTransaction();
-            console.log(`[Voucher] ✅ Generic voucher ${voucherNumber} created successfully`);
+            this.logger.log(`Generic voucher ${voucherNumber} created successfully`);
+            AuditLogService.record('VOUCHER_CREATED', String(createdBy), `${dto.voucherType} voucher ${voucherNumber} created`);
 
             // No member notification here: the voucher is only staged (PENDING) and may still be rejected, so telling
             // the member "processed" now would be wrong (ES-413). The member is to be told when the voucher is passed.
@@ -233,7 +239,7 @@ export class VoucherService {
 
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
-            console.error('[Voucher] ❌ Error creating generic voucher:', error);
+            logCaught(this.logger, `Error creating generic voucher`, error);
             throw error instanceof HttpException ? error : new Error('Failed to create voucher: ' + error.message);
         } finally {
             await queryRunner.release();
@@ -258,7 +264,7 @@ export class VoucherService {
             await queryRunner.connect();
             await queryRunner.startTransaction();
 
-            console.log('[Voucher] 🎯 Generating voucher for loan disbursement using standard tables:', voucherData);
+            this.logger.log(`Generating loan disbursement voucher: case ${(voucherData as any)?.loanCaseNo ?? (voucherData as any)?.loancaseno ?? '-'} by ${(voucherData as any)?.createdBy || 'SYSTEM'}`);
 
             // One pending voucher per loan case: the lock makes two requests for the same case wait for each other,
             // so they cannot both pass the "no pending voucher" check below (ES-319).
@@ -352,6 +358,10 @@ export class VoucherService {
                     }
                 }
             }
+            // ES-1099: a loan voucher without lines can never be passed (Pass refuses it), so it is refused here instead of using up a number
+            if (!Array.isArray(voucherData.breakdown) || voucherData.breakdown.length === 0) {
+                throw new BadRequestException('The loan voucher needs its breakdown lines (the loan payment and any deductions). Nothing was created.');
+            }
             if (Array.isArray(voucherData.breakdown) && voucherData.breakdown.length > 0) {
                 const lines = voucherData.breakdown.map((e: any) => Number(e.amount));
                 if (lines.some((a: number) => !Number.isFinite(a) || a < 0)) {
@@ -427,7 +437,8 @@ export class VoucherService {
             }
 
             await queryRunner.commitTransaction();
-            console.log(`[Voucher] ✅ Voucher ${voucherNumber} staged successfully in standard tables`);
+            this.logger.log(`Voucher ${voucherNumber} staged successfully in standard tables`);
+            AuditLogService.record('VOUCHER_CREATED', String(voucherData.createdBy || 'SYSTEM'), `Loan disbursement voucher ${voucherNumber} staged`);
 
             return {
                 success: true,
@@ -437,7 +448,7 @@ export class VoucherService {
 
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
-            console.error('[Voucher] ❌ Error generating voucher:', error);
+            logCaught(this.logger, `Error generating voucher`, error);
             throw error instanceof HttpException ? error : new Error('Failed to generate voucher: ' + error.message);
         } finally {
             await queryRunner.release();
@@ -469,7 +480,7 @@ export class VoucherService {
             await queryRunner.connect();
             await queryRunner.startTransaction();
 
-            console.log(`[Voucher] 🗑️ Deleting pending voucher: ${voucherNo}`);
+            this.logger.log(`Deleting pending voucher: ${voucherNo}`);
 
             // 1. Verify voucher exists and is PENDING
             const voucherResult = await queryRunner.query(
@@ -518,7 +529,7 @@ export class VoucherService {
             const deletedTrans = await queryRunner.query(
                 `DELETE FROM transactions WHERE receipt_vchr_no = $1`, [voucherNo]
             );
-            console.log(`[Voucher] Deleted ${deletedTrans[1] || 0} transaction rows for ${voucherNo}`);
+            this.logger.log(`Deleted ${deletedTrans[1] || 0} transaction rows for ${voucherNo}`);
 
             // 3. Keep the voucher header as REJECTED (ES-635); it can no longer be passed and leaves the pending list.
             await queryRunner.query(
@@ -529,13 +540,14 @@ export class VoucherService {
             );
 
             await queryRunner.commitTransaction();
-            console.log(`[Voucher] ✅ Voucher ${voucherNo} deleted successfully`);
+            this.logger.log(`Voucher ${voucherNo} deleted successfully`);
+            AuditLogService.record('VOUCHER_REJECTED', String(rejectedBy || 'system'), `Voucher ${voucherNo} rejected/deleted${reason ? ': ' + String(reason).slice(0, 200) : ''}`);
 
             return { success: true, message: `Voucher ${voucherNo} rejected. It is kept as REJECTED and cannot be passed.` };
 
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
-            console.error('[Voucher] ❌ Error deleting voucher:', error);
+            logCaught(this.logger, `Error deleting voucher`, error);
             throw error instanceof HttpException ? error : new Error('Failed to delete voucher: ' + error.message);
         } finally {
             await queryRunner.release();
@@ -651,7 +663,7 @@ export class VoucherService {
             return vouchersWithDetails;
 
         } catch (error: any) {
-            console.error('[Voucher] ❌ Error fetching pending vouchers:', error);
+            logCaught(this.logger, `Error fetching pending vouchers`, error);
             throw new Error('Failed to fetch pending vouchers: ' + error.message);
         }
     }

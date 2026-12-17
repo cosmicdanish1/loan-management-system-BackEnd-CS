@@ -1,6 +1,9 @@
+import { Logger } from '@nestjs/common';
 import { BadRequestException } from '@nestjs/common';
 
 type Runner = { query: (sql: string, params?: any[]) => Promise<any> };
+
+const balanceCheckLogger = new Logger('PassTransactionService');
 
 /** Debit and credit may differ by at most this much (rounding of paise). */
 export const BALANCE_TOLERANCE = 0.01;
@@ -37,7 +40,7 @@ export async function assertVoucherBalanced(runner: Runner, voucherNo: string): 
         `(debit ₹${dr.toFixed(2)}, credit ₹${cr.toFixed(2)}, difference ₹${Math.abs(diff).toFixed(2)} on the ${diff > 0 ? 'debit' : 'credit'} side). ` +
         `Nothing was posted. Please report this voucher to support.`;
     if (mode === 'WARN') {
-        console.warn(`[PassTransaction] ⚠ ${message}`);
+        balanceCheckLogger.warn(`${message}`);
         return;
     }
     throw new BadRequestException({ message, code: 'LEDGER_UNBALANCED' });

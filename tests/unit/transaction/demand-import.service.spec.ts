@@ -57,6 +57,7 @@ const build = (opts: { members?: any[]; existing?: boolean; posted?: boolean; fa
       if (sql.includes('FROM yearend')) return [{ yearcode: 2026 }];
       if (sql.includes('FROM rd_member_config')) return opts.noConfig ? [] : [{ monthly_rd_amount: '10' }];
       if (sql.includes('FROM loan_master')) return [];
+      if (sql.includes('AS n, COALESCE(SUM(totaldemand)')) return [{ n: '3', amt: '4500.5' }];
       if (sql.includes('FROM system_configs')) return [];
       return [];
     }),
@@ -633,5 +634,20 @@ describe('DemandImportService bad amounts (ES-832)', () => {
     const { service } = build();
     await expect(service.saveRows(4, 2060 + 50, [previewRow()])).rejects.toThrow(/between 2000 and 2100/);
     await expect(service.saveRows(13, 2026, [previewRow()])).rejects.toThrow(/month/);
+  });
+});
+
+describe('ES-1070: import clears the parts it does not write and reports rows the file did not cover', () => {
+  it('the UPDATE resets the emergency/other loan and share columns', async () => {
+    const { service, calls } = build({ existing: true });
+    await service.saveRows(4, 2026, [previewRow({ totalDemand: 130, fileTotal: 130 })], '1');
+    const update = calls.find(({ sql }) => sql.includes('UPDATE demand_master SET'))!;
+    expect(update.sql).toContain('eln_installment_amount = 0, eln_interest = 0, mln_installment_amount = 0, mln_interest = 0, shr_amount = 0');
+  });
+
+  it('returns how many unposted rows of the month (and how much) are not in the file', async () => {
+    const { service } = build({ existing: true });
+    const r: any = await service.saveRows(4, 2026, [previewRow({ totalDemand: 130, fileTotal: 130 })], '1');
+    expect(r.notInFile).toEqual({ count: 3, amount: 4500.5 });
   });
 });

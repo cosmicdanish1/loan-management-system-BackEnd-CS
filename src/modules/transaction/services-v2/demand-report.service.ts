@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 export interface DemandListFiltersDto {
@@ -11,6 +11,8 @@ export interface DemandListFiltersDto {
 
 @Injectable()
 export class DemandReportService {
+    private readonly logger = new Logger('DemandReportService');
+
     constructor(
         private readonly dataSource: DataSource,
     ) { }

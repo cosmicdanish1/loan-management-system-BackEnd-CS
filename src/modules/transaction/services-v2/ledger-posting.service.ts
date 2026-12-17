@@ -1,5 +1,6 @@
 import { BadRequestException, HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
+import { notifyLoanPayments } from '../../shared/utils/loan-payment-hooks';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -130,6 +131,12 @@ export class LedgerPostingService implements OnModuleInit {
             // a closed day or year refuses it.
             const posting = await resolvePostingDate(queryRunner, 'UPDATION_LEDGER_POSTING');
             await assertPostingDateOpen(queryRunner, posting.date); // ES-458
+            // ES-1070: a month that has not started yet cannot be posted (a generated month far in the future would be recovered and
+            // dated today). The month of the posting date and every earlier month are fine.
+            const pdm = /^(\d{4})-(\d{2})/.exec(String(posting.date));
+            if (pdm && yearNum * 12 + monthNum > Number(pdm[1]) * 12 + Number(pdm[2])) {
+                throw new BadRequestException(`The demand of ${String(monthNum).padStart(2, '0')}/${yearNum} is for a month that has not started yet (working date ${String(posting.date).slice(0, 10)}), so it cannot be posted.`);
+            }
             const groups = await this.getSummary({ month: dto.month, year: dto.year, branch: dto.branch || '' }, queryRunner);
             const expectedAmount = groups.reduce((sum: number, g: any) => sum + Number(g.totalSend || 0), 0);
             if (Math.abs(expectedAmount - requestedAmount) > 0.01) {
@@ -201,17 +208,21 @@ export class LedgerPostingService implements OnModuleInit {
 
             await queryRunner.commitTransaction();
 
+            // ES-1034: a next-month early closure waiting on one of these loans may now be passed (after the commit, never throws)
+            const { touched, ...recoveryPublic } = recovery;
+            await notifyLoanPayments(touched);
+
             return {
                 success: true,
                 voucherNo,
                 recordCount: groups.length,
                 totalPosted: requestedAmount,
                 heads: postedHeads,
-                loanRecovery: recovery,
+                loanRecovery: recoveryPublic,
                 message: `Successfully posted ₹${requestedAmount} to General Ledger for ${dto.month} ${dto.year}.` +
                     // ES-590: never silent: money the ledger took but no loan could take (no active loan, or more than the balance)
-                    (recovery.unappliedPrincipal > 0 || recovery.unappliedInterest > 0
-                        ? ` Not applied to any loan: principal ₹${recovery.unappliedPrincipal.toFixed(2)}, interest ₹${recovery.unappliedInterest.toFixed(2)} (the member has no active loan for it).`
+                    (recoveryPublic.unappliedPrincipal > 0 || recoveryPublic.unappliedInterest > 0
+                        ? ` Not applied to any loan: principal ₹${recoveryPublic.unappliedPrincipal.toFixed(2)}, interest ₹${recoveryPublic.unappliedInterest.toFixed(2)} (the member has no active loan for it).`
                         : ''),
             };
         } catch (error: any) {
@@ -387,7 +398,7 @@ export class LedgerPostingService implements OnModuleInit {
         branch: string | undefined,
         voucherNo: string,
         postDay: string,
-    ): Promise<{ members: number; loanCases: number; principal: number; interest: number; unappliedPrincipal: number; unappliedInterest: number }> {
+    ): Promise<{ members: number; loanCases: number; principal: number; interest: number; unappliedPrincipal: number; unappliedInterest: number; touched: Array<{ mbno: any; loancaseno: string }> }> {
         const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
         const rows = await queryRunner.query(
             `SELECT mbno,
@@ -410,7 +421,7 @@ export class LedgerPostingService implements OnModuleInit {
         // loan types whose outstanding balance lives in member_balances.emergency_loan_balance (same rule as Loan Repayment)
         const emergencyTypes = ['ELN', 'ALN', 'A', 'E', 'EMR', 'ADD'];
 
-        const summary = { members: 0, loanCases: 0, principal: 0, interest: 0, unappliedPrincipal: 0, unappliedInterest: 0 };
+        const summary = { members: 0, loanCases: 0, principal: 0, interest: 0, unappliedPrincipal: 0, unappliedInterest: 0, touched: [] as Array<{ mbno: any; loancaseno: string }> };
         for (const row of rows) {
             // one loan_repayment_ledger row per loan case: the principal and interest of this run are collected here and written once
             const perLoan = new Map<string, { loancaseno: string; loantype: string; principal: number; interest: number }>();
@@ -428,13 +439,14 @@ export class LedgerPostingService implements OnModuleInit {
                 const interestDemand = round2(Number(row[`${key}_i`]) || 0);
                 if (principalDemand <= 0 && interestDemand <= 0) continue;
 
-                const loans = await queryRunner.query(
-                    `SELECT loancaseno, loantype, CAST(balance AS numeric) AS balance FROM loan_master
+                const loanSql = `SELECT loancaseno, loantype, CAST(balance AS numeric) AS balance FROM loan_master
                       WHERE mbno::text = $1::text AND UPPER(loantype) = $2 AND CAST(balance AS numeric) > 0
                       ORDER BY payment_date ASC, loancaseno ASC
-                      FOR UPDATE`,
-                    [String(row.mbno), type],
-                );
+                      FOR UPDATE`;
+                let loans = await queryRunner.query(loanSql, [String(row.mbno), type]);
+                // ES-1043: the payroll file has ONE loan column (E/LOAN) and the import stores it under the emergency loan (ALN).
+                // A member whose only loan is a Loan Against RD (ELN) has no ALN, so that money goes to the ELN loan.
+                if (loans.length === 0 && key === 'aln') loans = await queryRunner.query(loanSql, [String(row.mbno), 'ELN']);
                 if (loans.length === 0) {
                     // no active loan of this type: the principal has no loan to go to (reported), the interest goes to the member's other loan (below)
                     summary.unappliedPrincipal = round2(summary.unappliedPrincipal + principalDemand);
@@ -478,6 +490,21 @@ export class LedgerPostingService implements OnModuleInit {
                             `UPDATE member_balances SET ${balanceColumn} = GREATEST(0, COALESCE(${balanceColumn}, 0) - $1) WHERE mbno::numeric = $2::numeric`,
                             [a.principal, String(row.mbno)],
                         );
+                        // ES-1011: a Loan Against RD that payroll has repaid in full frees the RD it locked, in the same transaction
+                        // (the same release the Loan Repayment screen does)
+                        if (String(a.loantype).toUpperCase() === 'ELN') {
+                            const left = await queryRunner.query(
+                                `SELECT CAST(balance AS numeric) AS balance FROM loan_master WHERE loancaseno::text = $1 AND mbno::text = $2::text AND loantype = $3`,
+                                [a.loancaseno, String(row.mbno), a.loantype],
+                            );
+                            if (left[0] && Number(left[0].balance) <= 0) {
+                                await queryRunner.query(
+                                    `UPDATE rd_lien SET status = 'RELEASED', released_at = now(), released_by = 'SYSTEM-BULK', release_reason = 'LOAN FULLY REPAID (PAYROLL)'
+                                      WHERE loancaseno = $1 AND status = 'ACTIVE'`,
+                                    [a.loancaseno],
+                                );
+                            }
+                        }
                     }
                     addToLoan(a.loancaseno, a.loantype, a.principal, interestShare);
                 }
@@ -516,6 +543,7 @@ export class LedgerPostingService implements OnModuleInit {
                     ],
                 );
                 summary.loanCases++;
+                summary.touched.push({ mbno: row.mbno, loancaseno: l.loancaseno });
                 summary.principal = round2(summary.principal + l.principal);
                 summary.interest = round2(summary.interest + l.interest);
             }

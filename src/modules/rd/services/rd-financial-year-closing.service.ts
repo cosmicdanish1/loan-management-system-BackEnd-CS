@@ -1,4 +1,6 @@
 import { Injectable, Optional, BadRequestException, NotFoundException, Logger } from '@nestjs/common';
+import { withRdMemo, rdMemo, rdMemoSet } from '../rd-memo';
+import { mbnoKey } from '../rd-ledger-inputs';
 import { DataSource } from 'typeorm';
 import { RdRulesService } from '../rd-rules.service';
 import { RdMemberConfigService } from './rd-member-config.service';
@@ -122,10 +124,14 @@ export class RdFinancialYearClosingService {
      *  no writes, safe to call for every member on the bulk-review screen
      *  before anyone commits to closing anything. */
     async previewMemberClosing(mbno: string, yearcode: number, overrideEligible?: boolean): Promise<MemberYearClosingPreview> {
+        return withRdMemo(() => this.computeMemberPreview(mbno, yearcode, overrideEligible));
+    }
+
+    private async computeMemberPreview(mbno: string, yearcode: number, overrideEligible?: boolean): Promise<MemberYearClosingPreview> {
         const [patternEvaluation, totalPreview, currentBalance, both, decisionRow, autoOn] = await Promise.all([
             this.interestCalculation.evaluatePattern(mbno, yearcode),
             this.interestCalculation.previewTotalInterest(mbno, yearcode, overrideEligible),
-            this.balanceEvents.getTotalCurrentHoldings(mbno, yearcode),
+            rdMemo(`hold:${mbno}`, () => this.balanceEvents.getTotalCurrentHoldings(mbno, yearcode)),
             this.interestCalculation.calculateBothWays(mbno, yearcode),
             this.interestCalculation.loadDecisionRow(mbno, yearcode),
             this.rdRules.getRule('RULE_RD_AUTO_PATTERN_POSTING'),
@@ -154,8 +160,7 @@ export class RdFinancialYearClosingService {
 
     /** ES-629: a past financial year of one member, read-only. */
     async explainHistoryYear(mbno: string, fyStartYear: number) {
-        const now = new Date();
-        const currentStart = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+        const currentStart = await this.interestCalculation.currentFyStartYear(); // ES-1100: working date, not the server clock
         if (!Number.isInteger(fyStartYear) || fyStartYear < 2000 || fyStartYear >= currentStart) {
             throw new BadRequestException('Choose a financial year before the current one.');
         }
@@ -197,12 +202,33 @@ export class RdFinancialYearClosingService {
         return { cleared: n > 0 };
     }
 
+    /** ES-1040: a batch of members worked out together: everything they need is read with one query per kind, then each member is computed from memory. */
+    private async previewBatch(mbnos: string[], yearcode: number): Promise<MemberYearClosingPreview[]> {
+        return withRdMemo(async () => {
+            await this.interestCalculation.prefetchPage(mbnos, yearcode);
+            const holdings = await this.loadHoldingsBatch(mbnos);
+            for (const mbno of mbnos) rdMemoSet(`hold:${mbno}`, holdings.get(mbnoKey(mbno)) ?? 0);
+            return Promise.all(mbnos.map((mbno) => this.previewMemberClosing(mbno, yearcode)));
+        });
+    }
+
+    /** member_balances.compulsory_deposit per member, the same figure getTotalCurrentHoldings reads (negative counts as 0). */
+    private async loadHoldingsBatch(mbnos: string[]): Promise<Map<string, number>> {
+        const out = new Map<string, number>();
+        const rows = await this.dataSource.query(
+            `SELECT mbno::numeric::bigint::text AS m, COALESCE(SUM(compulsory_deposit), 0)::float AS total FROM member_balances WHERE mbno::numeric = ANY($1::numeric[]) GROUP BY 1`,
+            [[...new Set(mbnos.map(mbnoKey))]],
+        );
+        for (const r of rows || []) out.set(mbnoKey(r.m), Math.round(Math.max(0, Number(r.total || 0)) * 100) / 100);
+        return out;
+    }
+
     /** Every member's preview, a few at a time so the database is not asked for hundreds of things at once. */
     private async previewEveryMember(yearcode: number): Promise<MemberYearClosingPreview[]> {
         const allMbnos = await this.listMembersWithActivity(yearcode);
         const out: MemberYearClosingPreview[] = [];
-        for (let i = 0; i < allMbnos.length; i += 20) {
-            out.push(...await Promise.all(allMbnos.slice(i, i + 20).map((mbno) => this.previewMemberClosing(mbno, yearcode))));
+        for (let i = 0; i < allMbnos.length; i += 200) {
+            out.push(...await this.previewBatch(allMbnos.slice(i, i + 200), yearcode));
         }
         return out;
     }
@@ -223,7 +249,8 @@ export class RdFinancialYearClosingService {
         }
         const allMbnos = await this.listMembersWithActivity(yearcode);
         const page = allMbnos.slice(offset, offset + limit);
-        const members = await Promise.all(page.map((mbno) => this.previewMemberClosing(mbno, yearcode)));
+        // ES-1040: one memo for the whole page, so the rules and the year bounds are read once per page, not once per member
+        const members = await this.previewBatch(page, yearcode);
         return { total: allMbnos.length, members };
     }
 

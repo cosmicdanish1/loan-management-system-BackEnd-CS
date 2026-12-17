@@ -5,6 +5,7 @@ import { DataSource, Repository } from 'typeorm';
 import { SbAccount } from '../entities/sb-account.entity';
 import { CreateSbAccountDto, UpdateSbAccountDto } from '../dto/sb-account.dto';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
 
 @Injectable()
@@ -55,7 +56,7 @@ export class SbAccountService {
         return { nextAccountNumber: String(rows[0]?.next ?? '1') };
     }
 
-    async create(createDto: CreateSbAccountDto): Promise<SbAccount> {
+    async create(createDto: CreateSbAccountDto, actor?: string): Promise<SbAccount> {
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
         await queryRunner.startTransaction();
@@ -139,6 +140,7 @@ export class SbAccountService {
             }
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('SB_OPENED', String(actor ?? 'system'), `SB account ${createDto.accountNo} opened for member ${createDto.memberNo}`, { memberNo: String(createDto.memberNo), amount: Number(openingBalance) || undefined });
             return inserted[0];
         } catch (err) {
             await queryRunner.rollbackTransaction();

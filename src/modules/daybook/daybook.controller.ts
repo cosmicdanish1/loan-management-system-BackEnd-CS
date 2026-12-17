@@ -1,3 +1,5 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { Controller, Get, Post, Query, Body, Logger } from '@nestjs/common';
 import { DayBookService } from './daybook.service';
 import { 
@@ -15,6 +17,7 @@ export class DayBookController {
   constructor(private readonly dayBookService: DayBookService) {}
 
   @Get('report')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getDayBookReport(@Query() dto: GetDayBookDto): Promise<{
     success: boolean;
     data: DayBookSummaryDto | DayBookGroupedDto;
@@ -35,6 +38,7 @@ export class DayBookController {
   }
 
   @Get('report/sb')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getDayBookSBReport(@Query() dto: GetDayBookDto): Promise<{
     success: boolean;
     data: any;
@@ -53,6 +57,7 @@ export class DayBookController {
   }
 
   @Get('active-members')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getActiveMembersWithSavings(): Promise<any[]> {
     this.logger.log('Fetching active members with savings accounts');
 
@@ -64,6 +69,7 @@ export class DayBookController {
   }
 
   @Post('calculate-interest')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async calculateInterest(@Body() dto: InterestCalculationDto): Promise<{
     success: boolean;
     data: any;
@@ -83,6 +89,7 @@ export class DayBookController {
   // ES-947: POST /daybook/pay-interest was removed (one-sided ledger rows, no voucher / Pass / window, no screen used it).
 
   @Get('interest-rate')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getCurrentInterestRate(): Promise<{
     success: boolean;
     data: { rate: number };

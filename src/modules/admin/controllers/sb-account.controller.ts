@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Req } from '@nestjs/common';
 import { SbEnabledGuard } from '../../shared/utils/sb-feature';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { SbAccountService } from '../services/sb-account.service';
@@ -13,8 +13,8 @@ export class SbAccountController {
     @Post()
     @ApiOperation({ summary: 'Create a new SB Account' })
     @ApiResponse({ status: 201, description: 'The SB Account has been successfully created.' })
-    create(@Body() createDto: CreateSbAccountDto) {
-        return this.sbAccountService.create(createDto);
+    create(@Body() createDto: CreateSbAccountDto, @Req() req: any) {
+        return this.sbAccountService.create(createDto, req?.user?.username);
     }
 
     @Get()

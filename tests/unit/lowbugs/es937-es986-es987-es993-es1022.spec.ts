@@ -77,10 +77,13 @@ describe('ES-986 input handling', () => {
     expect(await mk([{ '?column?': 1 }]).findByMember(5)).toMatchObject({ memberNo: 5, sharesInstallment: 0 });
   });
   it('Loan Sanction: unknown case is 404; preview refuses a tenure above the card maximum', async () => {
+    const quiet = { error: jest.fn(), warn: jest.fn(), log: jest.fn(), debug: jest.fn() };
     const s = Object.create(LoanSanctionService.prototype) as any;
+    s.logger = quiet; // Object.create skips the field initialisers
     s.dataSource = { query: jest.fn(async () => []) };
     await expect(s.getLoanDetailsByCaseNo('999999')).rejects.toThrow(NotFoundException);
     const p = Object.create(LoanSanctionService.prototype) as any;
+    p.logger = quiet;
     p.dataSource = { query: jest.fn(async (sql: string) => (/FROM loan_pending/.test(sql) ? [{ loantype: 'RLN', app_date: '2026-01-01' }] : [{ max_amt: 1000000, max_inst: 60 }])) };
     await expect(p.previewSanction('1', 100000, 120)).rejects.toThrow(/120 installments is more than the maximum 60/);
     await expect(p.previewSanction('1', 5000000, 12)).rejects.toThrow(/more than the maximum 1000000/);

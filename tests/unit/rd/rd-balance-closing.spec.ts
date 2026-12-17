@@ -178,6 +178,8 @@ describe('rd/RdFinancialYearClosingService', () => {
   });
   it('preview paging returns the total and the requested slice', async () => {
     const t = mk(); (t.svc as any).listMembersWithActivity = jest.fn().mockResolvedValue(['1', '2', '3']); (t.svc as any).previewMemberClosing = jest.fn(async (m: string) => ({ mbno: m }));
+    // ES-1040: the page is prefetched with one query per kind; the page prefetch and the holdings read are stubbed here
+    (t.svc as any).interestCalculation = { prefetchPage: jest.fn(async () => undefined) }; (t.svc as any).loadHoldingsBatch = jest.fn(async () => new Map());
     expect(await t.svc.previewFinancialYearClosing(3, 2, 1)).toEqual({ total: 3, members: [{ mbno: '2' }, { mbno: '3' }] });
   });
 });

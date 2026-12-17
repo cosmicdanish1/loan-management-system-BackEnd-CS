@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { loanHeadOpeningSql } from '../loan-opening-balance';
 import { DataSource } from 'typeorm';
 import { CalculationService } from '../../utility/services/calculation.service';
 import { installmentDueMonth } from './loan-rb-schedule.util';
 import { assertOneOpenLoanType } from './loan-case-pick';
+import { logCaught } from '../../../common/logging/log-caught';
 import { buildInstalmentPlan } from './emi-chart-rows.util';
 
 /**
@@ -14,6 +15,8 @@ import { buildInstalmentPlan } from './emi-chart-rows.util';
  */
 @Injectable()
 export class LoanQueryService {
+    private readonly logger = new Logger('LoanQueryService');
+
     constructor(
         private readonly dataSource: DataSource,
         private readonly calculationService: CalculationService,
@@ -70,7 +73,7 @@ export class LoanQueryService {
                 status: 'ACTIVE'
             };
         } catch (error) {
-            console.error('[LoanQuery] Error getting loan from master:', error);
+            logCaught(this.logger, `Error getting loan from master`, error);
             throw error;
         }
     }
@@ -124,7 +127,7 @@ export class LoanQueryService {
                 status: loan.flg_paid === 'Y' ? 'DISBURSED' : loan.flg_sanctioned === 'Y' ? 'SANCTIONED' : 'PENDING'
             };
         } catch (error) {
-            console.error('[LoanQuery] Error getting loan from pending:', error);
+            logCaught(this.logger, `Error getting loan from pending`, error);
             throw error;
         }
     }
@@ -241,7 +244,7 @@ export class LoanQueryService {
                     && (loan.loantype === 'RLN' ? ledgerByClass.RLN : ledgerByClass.OTHER) <= 100,
             }));
         } catch (error) {
-            console.error('[LoanQuery] Error getting member loans from master:', error);
+            logCaught(this.logger, `Error getting member loans from master`, error);
             return [];
         }
     }
@@ -313,7 +316,7 @@ export class LoanQueryService {
                 status: loan.flg_paid === 'Y' ? 'DISBURSED' : loan.flg_sanctioned === 'Y' ? 'SANCTIONED' : 'PENDING'
             }));
         } catch (error) {
-            console.error('[LoanQuery] Error getting member loans from pending:', error);
+            logCaught(this.logger, `Error getting member loans from pending`, error);
             return [];
         }
     }
@@ -590,7 +593,7 @@ export class LoanQueryService {
                 },
             };
         } catch (error) {
-            console.error('[LoanQuery] Error generating EMI schedule from master:', error);
+            logCaught(this.logger, `Error generating EMI schedule from master`, error);
             throw error;
         }
     }

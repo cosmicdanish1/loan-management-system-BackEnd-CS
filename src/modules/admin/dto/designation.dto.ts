@@ -26,6 +26,14 @@ export class CreateDesignationDto {
 }
 
 export class UpdateDesignationDto {
+    // ES-959: older screens send the code in the body as well. The code in the URL is the one that counts; a different
+    // code in the body is refused by the controller, the same one is ignored.
+    @ApiPropertyOptional({ description: 'Same as the code in the URL (ignored); a different code is refused', maxLength: 20 })
+    @IsOptional()
+    @IsString()
+    @MaxLength(20)
+    code?: string;
+
     @ApiPropertyOptional({ description: 'Name of the designation', maxLength: 100 })
     @IsOptional()
     @IsString()

@@ -14,6 +14,9 @@ export interface DemandGenerationDto {
     memberNos?: string[];
 }
 
+/** ES-1070: an instalment above this is a data error, not a demand (same maximum the demand import accepts). */
+const MAX_GENERATED_EMI = 10000000;
+
 @Injectable()
 export class DemandGenerationService {
     private readonly logger = new Logger(DemandGenerationService.name);
@@ -83,22 +86,39 @@ export class DemandGenerationService {
             let alreadyDone = 0;
 
             // Fetch All Active Loans efficiently
+            // ES-1070: the instalment goes to the column of the loan's own type (it used to be all regular-loan principal, so
+            // an emergency/other-loan instalment was posted to the regular-loan head). A loan with an instalment that is not
+            // a sensible amount (zero, negative, or above the import maximum) is left out and reported, never generated.
             const activeLoans = await queryRunner.query(`
-                SELECT mbno, COALESCE(SUM(instal_amt), 0) as total_emi
+                SELECT mbno,
+                       CASE UPPER(COALESCE(loantype,'')) WHEN 'ELN' THEN 'eln' WHEN 'ALN' THEN 'aln' WHEN 'MLN' THEN 'mln' ELSE 'rln' END AS kind,
+                       SUM(instal_amt) AS total_emi
                 FROM loan_master
-                WHERE balance > 0
-                GROUP BY mbno
+                WHERE balance > 0 AND instal_amt > 0 AND instal_amt <= ${MAX_GENERATED_EMI}
+                GROUP BY mbno, 2
+            `);
+            const refusedLoans = await queryRunner.query(`
+                SELECT loancaseno, mbno, instal_amt FROM loan_master
+                WHERE balance > 0 AND (instal_amt > ${MAX_GENERATED_EMI})
             `);
             // pg can return numeric member IDs as strings while a grouped
             // query may return the same IDs as numbers. Normalize both sides
             // so every selected member receives its calculated demand.
-            const loanMap = new Map(activeLoans.map((l: any) => [String(l.mbno), parseFloat(l.total_emi)]));
+            const loanMap = new Map<string, { rln: number; eln: number; aln: number; mln: number; total: number }>();
+            for (const l of activeLoans) {
+                const key = String(l.mbno);
+                const cur = loanMap.get(key) ?? { rln: 0, eln: 0, aln: 0, mln: 0, total: 0 };
+                const amt = Math.round((parseFloat(l.total_emi) || 0) * 100) / 100;
+                cur[(l.kind || 'rln') as 'rln' | 'eln' | 'aln' | 'mln'] += amt;
+                cur.total = Math.round((cur.total + amt) * 100) / 100;
+                loanMap.set(key, cur);
+            }
 
             for (const member of members) {
                 const mbno = String(member.mbno);
                 if (alreadyHave.has(mbno)) { alreadyDone++; continue; }
-                const loanEmi: number = Number(loanMap.get(mbno)) || 0;
-                const totalDemand = loanEmi; // Add more heads (RD, shares, insurance) as needed
+                const emi = loanMap.get(mbno);
+                const totalDemand = emi?.total ?? 0; // Add more heads (RD, shares, insurance) as needed
 
                 if (totalDemand > 0) {
                     demands.push({
@@ -108,6 +128,7 @@ export class DemandGenerationService {
                         officeNo: member.officeno,
                         balance: totalDemand,
                         totalDemand: totalDemand,
+                        rln: emi!.rln, eln: emi!.eln, aln: emi!.aln, mln: emi!.mln,
                     });
                 }
             }
@@ -127,9 +148,10 @@ export class DemandGenerationService {
                         `INSERT INTO demand_master (
                            demand_for_month, demand_for_year, mbno, officeno, dmnd_srno,
                            demand_posted, sd, passflag, receipt_vchr_no,
-                           rln_installment_amount, totaldemand, balance_for_month
-                         ) VALUES ($1,$2,$3,$4,$5,'N','N','N','',$6,$6,$6)`,
-                        [d.month, d.year, d.memberNo, d.officeNo, nextSerial++, d.totalDemand]
+                           rln_installment_amount, eln_installment_amount, aln_installment_amount, mln_installment_amount,
+                           totaldemand, balance_for_month
+                         ) VALUES ($1,$2,$3,$4,$5,'N','N','N','',$6,$7,$8,$9,$10,$10)`,
+                        [d.month, d.year, d.memberNo, d.officeNo, nextSerial++, d.rln, d.eln, d.aln, d.mln, d.totalDemand]
                     );
                 }
             }
@@ -145,7 +167,9 @@ export class DemandGenerationService {
                 success: true,
                 generated: demands.length,
                 alreadyExisted: alreadyDone,
+                refusedLoans: refusedLoans.map((l: any) => ({ loancaseno: String(l.loancaseno), mbno: String(l.mbno), instalment: Number(l.instal_amt) })),
                 message: `Successfully generated demand for ${demands.length} members for ${dto.month} ${dto.year}.`
+                    + (refusedLoans.length > 0 ? ` ${refusedLoans.length} loan(s) with an instalment above ${MAX_GENERATED_EMI.toLocaleString('en-IN')} were left out; check them (case numbers: ${refusedLoans.slice(0, 10).map((l: any) => l.loancaseno).join(', ')}).` : '')
                     + (alreadyDone > 0 ? ` ${alreadyDone} member(s) already had it and were left as they are.` : ''),
             };
 

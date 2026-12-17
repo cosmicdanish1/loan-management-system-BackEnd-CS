@@ -110,6 +110,9 @@ describe('transaction/VoucherService.generateLoanVoucher and deleteVoucher', () 
       ['amount above the sanction', mk(), lv({ actualAmount: 5_000_000 })],
       ['breakdown not adding up', mk(), lv({ breakdown: [{ amount: 50000, code: 'A1002', name: 'Loan' }] })],
       ['a pending voucher exists', mk({ existing: [{ voucherNumber: 'VCH001' }] }), lv()],
+      // ES-1099
+      ['no breakdown at all', mk(), lv({ breakdown: undefined })],
+      ['an empty breakdown', mk(), lv({ breakdown: [] })],
     ];
     for (const [, t, data] of cases) {
       await expect(t.svc.generateLoanVoucher(data)).rejects.toThrow(BadRequestException);

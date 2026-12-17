@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThan, DataSource } from 'typeorm';
 import { DemandMaster } from '../entities/demand-master.entity';
@@ -9,6 +9,8 @@ import { assertPostingDateOpen, getWorkingDateText, systemDateText } from '../..
 
 @Injectable()
 export class ShortRecoveryService {
+    private readonly logger = new Logger('ShortRecoveryService');
+
     constructor(
         @InjectRepository(DemandMaster)
         private readonly demandRepository: Repository<DemandMaster>,

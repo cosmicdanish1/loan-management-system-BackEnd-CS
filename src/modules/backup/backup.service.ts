@@ -1,4 +1,4 @@
-import { BadRequestException, InternalServerErrorException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, ConflictException, InternalServerErrorException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -139,7 +139,22 @@ export class BackupService implements OnApplicationBootstrap {
   /**
    * Create a PostgreSQL database backup using pg_dump
    */
+  /** ES-1094: one backup at a time (each is a full pg_dump plus encryption of a file of tens of MB). */
+  private backupRunning = false;
+
   async createBackup(options: BackupOptions): Promise<BackupResult> {
+    if (this.backupRunning) {
+      throw new ConflictException('A backup is already running. Wait for it to finish.');
+    }
+    this.backupRunning = true;
+    try {
+      return await this.runBackup(options);
+    } finally {
+      this.backupRunning = false;
+    }
+  }
+
+  private async runBackup(options: BackupOptions): Promise<BackupResult> {
     const startTime = Date.now();
     let fileName = '';
     let filePath = '';
@@ -204,7 +219,11 @@ export class BackupService implements OnApplicationBootstrap {
       }
 
       // ENCRYPTION STEP
-      const encryptionKey = this.configService.get<string>('BACKUP_ENCRYPTION_KEY', 'default_secret_key');
+      // ES-1094: there is no built-in fallback key any more; a backup that anyone could decrypt with a published key is refused
+      const encryptionKey = this.configService.get<string>('BACKUP_ENCRYPTION_KEY');
+      if (!encryptionKey || !String(encryptionKey).trim()) {
+        throw new Error('BACKUP_ENCRYPTION_KEY is not set in the server settings, so the backup cannot be password-protected');
+      }
       const encryptedFilePath = `${filePath}.safe`;
 
       this.logger.log(`Encrypting backup file with AES-256 for password protection...`);

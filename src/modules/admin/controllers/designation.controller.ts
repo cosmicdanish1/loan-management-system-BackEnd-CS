@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Delete, BadRequestException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { DesignationService } from '../services/designation.service';
 import { CreateDesignationDto, UpdateDesignationDto } from '../dto/designation.dto';
@@ -40,7 +40,12 @@ export class DesignationController {
     @ApiResponse({ status: 200, description: 'Designation updated successfully.' })
     @ApiResponse({ status: 404, description: 'Designation not found.' })
     update(@Param('code') code: string, @Body() updateDesignationDto: UpdateDesignationDto) {
-        return this.designationService.update(code, updateDesignationDto);
+        // ES-959: the window used to send the code in the body too; the URL code decides, a different body code is a mistake
+        const { code: bodyCode, ...changes } = updateDesignationDto;
+        if (bodyCode !== undefined && String(bodyCode).trim() !== String(code).trim()) {
+            throw new BadRequestException('The designation code cannot be changed. Create a new designation instead.');
+        }
+        return this.designationService.update(code, changes);
     }
 
     @RequireMenuAction('DESIGNATION_MASTER') // ES-298

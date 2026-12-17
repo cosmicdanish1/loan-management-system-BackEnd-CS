@@ -1,3 +1,5 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { MemberNoPipe } from '../member/pipes/member-no.pipe';
 import {
     Controller,
@@ -17,7 +19,6 @@ import { parseSafeDate } from '../shared/utils/date-utils';
 /** ES-816: an empty date stays undefined so the service uses the Day-End working date, not the PC clock */
 const optionalDate = (v: any): Date | undefined => (v === undefined || v === null || String(v).trim() === '' ? undefined : parseSafeDate(v));
 import { RequireAuthCode } from '../auth/twofa/require-auth-code';
-import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import {
     LoanApplicationService,
     LoanSanctionService,
@@ -61,6 +62,7 @@ export class LoanV2Controller {
     // ==================== Application Operations ====================
 
     @Get('eligibility/:memberNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({
         summary: 'Loan eligibility for a member, loan type and amount (read-only)',
         description: 'Same check the application save enforces. For Loan Against RD (ELN) it also returns the ' +
@@ -83,18 +85,21 @@ export class LoanV2Controller {
     }
 
     @Get('cases')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get all loan cases for processing' })
     async getAllLoanCases() {
         return this.loanApplicationService.getAllLoanCases();
     }
 
     @Get('member/:memberNo/cases')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get loan cases for a specific member' })
     async getMemberLoanCases(@Param('memberNo') memberNo: string) {
         return this.loanApplicationService.getMemberLoanCases(memberNo);
     }
 
     @Get('member/:memberNo/pending')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get pending loans for a specific member' })
     async getMemberPendingLoans(@Param('memberNo') memberNo: string) {
         return this.loanApplicationService.getMemberPendingLoans(memberNo);
@@ -109,6 +114,7 @@ export class LoanV2Controller {
     }
 
     @Get('generate/loan-case-number')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Generate next sequential loan case number' })
     async generateLoanCaseNumber() {
         const loanCaseNo = await this.loanApplicationService.generateNextLoanCaseNo();
@@ -118,6 +124,7 @@ export class LoanV2Controller {
     // ==================== Sanction Operations ====================
 
     @Get('sanctioned')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get all sanctioned loan cases ready for disbursement' })
     async getSanctionedLoanCases() {
         return this.loanSanctionService.getSanctionedLoanCases();
@@ -131,12 +138,14 @@ export class LoanV2Controller {
     }
 
     @Post('sanction-preview/:caseNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Real monthly installment and total interest for a pending case at a given amount / tenure / rate' })
     async previewSanction(@Param('caseNo') caseNo: string, @Body() body: { sanctionedAmount: number; noOfInstallments: number; rate?: number }) {
         return this.loanSanctionService.previewSanction(caseNo, body?.sanctionedAmount, body?.noOfInstallments, body?.rate);
     }
 
     @Get('case/:caseNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get loan details by case number' })
     async getLoanDetailsByCaseNo(@Param('caseNo') caseNo: string) {
         return this.loanSanctionService.getLoanDetailsByCaseNo(caseNo);
@@ -170,18 +179,21 @@ export class LoanV2Controller {
     // NOTE: validate/:memberNo MUST be declared BEFORE surety/:caseNo (which is a PATCH, not GET)
     // and also before any GET surety/:caseNo to avoid NestJS route shadowing.
     @Get('surety/validate/:memberNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Validate if a member can be a surety' })
     async validateSurety(@Param('memberNo') memberNo: string) {
         return this.loanSuretyService.validateSurety(memberNo);
     }
 
     @Get('surety/:caseNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get current sureties for a loan case' })
     async getLoanSureties(@Param('caseNo') caseNo: string) {
         return this.loanSuretyService.getLoanSureties(caseNo);
     }
 
     @Get('member/:memberNo/surety-cases')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get all loan cases for a member (pending + active) for surety change form' })
     async getMemberSuretyCases(@Param('memberNo') memberNo: string) {
         return this.loanSuretyService.getLoanSuretyCases(memberNo);
@@ -207,36 +219,42 @@ export class LoanV2Controller {
     }
 
     @Get('master/:caseNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get loan from loan_master (active loans)' })
     async getLoanFromMaster(@Param('caseNo') caseNo: string, @Query('memberNo') memberNo?: string, @Query('loantype') loantype?: string) {
         return this.loanQueryService.getMemberLoanFromMaster(caseNo, memberNo, loantype);
     }
 
     @Get('pending/:caseNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get loan from loan_pending (pending loans)' })
     async getLoanFromPending(@Param('caseNo') caseNo: string, @Query('memberNo') memberNo?: string) {
         return this.loanQueryService.getMemberLoanFromPending(caseNo, memberNo);
     }
 
     @Get('member/:memberNo/balances')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Share, regular-loan and emergency-loan balances of a member (Loan Application Financial Summary)' })
     async getMemberBalancesSummary(@Param('memberNo') memberNo: string) {
         return this.loanQueryService.getMemberBalancesSummary(memberNo);
     }
 
     @Get('member/:memberNo/master')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get all active loans for a member from loan_master' })
     async getMemberLoansFromMaster(@Param('memberNo') memberNo: string) {
         return this.loanQueryService.getMemberLoansFromMaster(memberNo);
     }
 
     @Get('member/:memberNo/all')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get all loans for a member from loan_pending' })
     async getMemberLoansFromPending(@Param('memberNo') memberNo: string) {
         return this.loanQueryService.getMemberLoansFromPending(memberNo);
     }
 
     @Get('case/:caseNo/consolidation-chain')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Full multi-hop consolidation chain for a case — every absorbed predecessor through to the currently-active head' })
     async getConsolidationChain(
         @Param('caseNo') caseNo: string,
@@ -248,6 +266,7 @@ export class LoanV2Controller {
     }
 
     @Get('master/:caseNo/emi-schedule')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get EMI schedule for loan from loan_master with payment status' })
     async getEmiScheduleFromMaster(@Param('caseNo') caseNo: string, @Query('mbno') mbno?: string, @Query('loantype') loantype?: string) {
         return this.loanQueryService.getEmiScheduleFromMaster(caseNo, { mbno: mbno || undefined, loantype: loantype || undefined }); // ES-945
@@ -395,6 +414,7 @@ export class LoanV2Controller {
     }
 
     @Get('case/:caseNo/repayment-summary')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Repayment totals (paid/principal/interest/penal) for one loan case' })
     async getLoanRepaymentSummary(@Param('caseNo') caseNo: string, @Query('mbno') mbno?: string, @Query('loantype') loantype?: string) {
         return this.loanRepaymentService.getLoanRepaymentSummary(caseNo, mbno, loantype);
@@ -442,6 +462,7 @@ export class LoanV2Controller {
     }
 
     @Get('early-closure/pending')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Early closures waiting in Past Transaction (ES-556)' })
     async pendingEarlyClosures(@Query('mbno') mbno?: string, @Query('caseNo') caseNo?: string) {
         if (mbno && caseNo) return { pending: await this.earlyClosureHold.getPendingForLoan(mbno, caseNo) };
@@ -450,6 +471,7 @@ export class LoanV2Controller {
 
     // ES-522: delayed predecessor-payroll principal handed back to the member (tracked separately from the loan).
     @Get('early-closure/payroll-lag-refunds/:caseNo')
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Delayed predecessor-payroll principal already returned to the member (ES-522)' })
     async listPayrollLagRefunds(@Param('caseNo') caseNo: string, @Query('mbno') mbno: string) {
         if (!mbno) throw new BadRequestException('mbno is required.');

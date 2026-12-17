@@ -14,6 +14,7 @@ import { originOf } from '../../modules/alerts/alert-format';
 import { clientInfoOf } from '../../modules/alerts/client-info';
 import { ServiceLogService } from '../logging/service-log.service';
 import { safeStringify } from '../logging/safe-stringify';
+import { logDomainActivity } from '../logging/domain-activity';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -164,6 +165,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         error: Array.isArray(message) ? message.join('; ') : String(message),
       };
       this.accessLogger.warn(safeStringify(entry));
+      // Guard rejections (401/403) and unmatched routes never reach the interceptor: give them their module line too.
+      logDomainActivity({ method: request.method, url: entry.url, status, duration: 0, user: entry.user, error: entry.error });
       void this.serviceLog?.record({
         service: 'api',
         requestId: GlobalExceptionFilter.requestIdOf(request),

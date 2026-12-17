@@ -1,3 +1,5 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { Controller, Get, Post, Body, Query, Logger } from '@nestjs/common';
 import { wholeNumber, isoDate } from '../report/report-input';
 import { CashBookService } from './cashbook.service';
@@ -14,6 +16,7 @@ export class CashBookController {
   constructor(private readonly cashBookService: CashBookService) {}
 
   @Get('report')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getCashBookReport(@Query() dto: GetCashBookDto): Promise<{
     success: boolean;
     data: CashBookSummaryDto;
@@ -43,6 +46,7 @@ export class CashBookController {
   // Money enters the books only through vouchers (Receipt / Payment / Journal) that are passed in Pass Transactions.
 
   @Get('members/active')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getActiveMembers(): Promise<{
     success: boolean;
     data: any[];
@@ -67,6 +71,7 @@ export class CashBookController {
   }
 
   @Get('interest-rate')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getCurrentInterestRate(): Promise<{
     success: boolean;
     data: { rate: number };
@@ -91,6 +96,7 @@ export class CashBookController {
   }
 
   @Get('member/balance')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getMemberBalance(@Query('memberCode') memberCode: string): Promise<{
     success: boolean;
     data: { balance: number };
@@ -117,6 +123,7 @@ export class CashBookController {
   }
 
   @Get('transactions')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   async getTransactionsByDateRange(
     @Query('startDate') startDate: string,
     @Query('endDate') endDate: string

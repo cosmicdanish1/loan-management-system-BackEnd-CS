@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { logCaught } from '../../../common/logging/log-caught';
 import { MemberLookupResponseDto } from '../dto/member-lookup.dto';
 
 /**
@@ -10,6 +11,8 @@ import { MemberLookupResponseDto } from '../dto/member-lookup.dto';
  */
 @Injectable()
 export class MemberLookupService {
+    private readonly logger = new Logger('MemberLookupService');
+
     constructor(private readonly dataSource: DataSource) { }
 
     /**
@@ -17,7 +20,7 @@ export class MemberLookupService {
      */
     async lookupMembers(search?: string, limit?: number, offset?: number, has?: string, includeInactive?: boolean | string): Promise<MemberLookupResponseDto[]> {
         try {
-            console.log('[MemberLookup] Looking up members with search:', search, 'limit:', limit, 'offset:', offset);
+            this.logger.log(`Looking up members: search ${search ? "given" : "none"}, limit ${limit}, offset ${offset ?? 0}`);
 
             // Set defaults and limits
             // A missing, non numeric, zero or negative limit falls back to the default; never LIMIT -5 or LIMIT 'abc' in SQL
@@ -65,9 +68,9 @@ export class MemberLookupService {
         LIMIT $1 OFFSET $2
       `;
 
-            console.log('[MemberLookup] Executing query with limit:', actualLimit, 'offset:', actualOffset);
+            this.logger.log(`Executing member query, limit ${actualLimit}, offset ${actualOffset}`);
             const result = await this.dataSource.query(query, params);
-            console.log('[MemberLookup] Query result count:', result.length);
+            this.logger.log(`Member query result count: ${result.length}`);
 
             const mappedResult = result.map((member: any) => ({
                 memberNo: member.memberno,
@@ -77,10 +80,10 @@ export class MemberLookupService {
                 officeName: member.officename
             }));
 
-            console.log('[MemberLookup] Mapped result count:', mappedResult.length);
+            this.logger.log(`Member mapped result count: ${mappedResult.length}`);
             return mappedResult;
         } catch (error) {
-            console.error('[MemberLookup] Error in lookupMembers:', error);
+            logCaught(this.logger, `Error in lookupMembers`, error);
             // Do not hide a database failure as "no members found": the caller must see that the lookup failed (ES-402)
             throw error;
         }
@@ -191,7 +194,7 @@ export class MemberLookupService {
             const result = await this.dataSource.query(query, [memberNo]);
             return result[0] || null;
         } catch (error) {
-            console.error('[MemberLookup] Error getting member details:', error);
+            logCaught(this.logger, `Error getting member details`, error);
             throw error;
         }
     }
@@ -216,7 +219,7 @@ export class MemberLookupService {
             const result = await this.dataSource.query(query, [memberNo]);
             return result[0] || null;
         } catch (error) {
-            console.error('[MemberLookup] Error finding member:', error);
+            logCaught(this.logger, `Error finding member`, error);
             return null;
         }
     }

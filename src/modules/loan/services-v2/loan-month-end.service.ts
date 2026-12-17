@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 type Query = (sql: string, params?: any[]) => Promise<any>;
@@ -98,6 +98,8 @@ export async function captureLoanMonthEndAtDayEnd(query: Query, processDate: Dat
 
 @Injectable()
 export class LoanMonthEndService {
+    private readonly logger = new Logger('LoanMonthEndService');
+
     constructor(private readonly dataSource: DataSource) {}
 
     /**

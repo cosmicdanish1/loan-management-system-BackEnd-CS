@@ -1,3 +1,5 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { 
   Controller, 
   Get, 
@@ -86,6 +88,7 @@ export class UtilityController {
 
   // Search Endpoints
   @Get('search/global')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Global search across all entities' })
   @ApiResponse({ status: 200, description: 'Search results returned successfully' })
   async globalSearch(@Query() searchDto: GlobalSearchDto): Promise<GlobalSearchResult> {
@@ -93,6 +96,7 @@ export class UtilityController {
   }
 
   @Get('search/members')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Search members with filters' })
   @ApiResponse({ status: 200, description: 'Member search results returned successfully' })
   async searchMembers(@Query() filters: SearchFiltersDto): Promise<SearchResult<any>> {
@@ -100,6 +104,7 @@ export class UtilityController {
   }
 
   @Get('search/loans')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Search loan accounts with filters' })
   @ApiResponse({ status: 200, description: 'Loan search results returned successfully' })
   async searchLoans(@Query() filters: SearchFiltersDto): Promise<SearchResult<any>> {
@@ -110,6 +115,7 @@ export class UtilityController {
   // used to win and answered from empty ORM tables, so it was removed.
 
   @Get('search/transactions')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Search transactions with filters' })
   @ApiResponse({ status: 200, description: 'Transaction search results returned successfully' })
   async searchTransactions(@Query() filters: SearchFiltersDto): Promise<SearchResult<any>> {
@@ -118,6 +124,7 @@ export class UtilityController {
 
   // Balance Inquiry Endpoints
   @Get('balance/member/:memberId')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Get member balance inquiry' })
   @ApiResponse({ status: 200, description: 'Member balance returned successfully' })
   @ApiQuery({ name: 'asOfDate', required: false, description: 'Balance as of date (YYYY-MM-DD)' })
@@ -129,6 +136,7 @@ export class UtilityController {
   }
 
   @Get('balance/account/:accountType/:accountId')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Get account balance' })
   @ApiResponse({ status: 200, description: 'Account balance returned successfully' })
   async getAccountBalance(
@@ -139,6 +147,7 @@ export class UtilityController {
   }
 
   @Get('balance/member/:memberId/accounts')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Get all account balances for a member' })
   @ApiResponse({ status: 200, description: 'Member account balances returned successfully' })
   async getMemberAccountBalances(@Param('memberId', ParseIntPipe) memberId: number) {
@@ -146,6 +155,7 @@ export class UtilityController {
   }
 
   @Get('balance/member/:memberId/realtime')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Get real-time member balance' })
   @ApiResponse({ status: 200, description: 'Real-time balance returned successfully' })
   async getRealtimeBalance(@Param('memberId', ParseIntPipe) memberId: number): Promise<MemberBalance> {
@@ -154,6 +164,7 @@ export class UtilityController {
 
   // Account Statement Endpoints
   @Post('statement/generate')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Generate account statement' })
   @ApiResponse({ status: 200, description: 'Account statement generated successfully' })
   async generateAccountStatement(@Body() statementDto: AccountStatementDto): Promise<AccountStatement> {
@@ -161,6 +172,7 @@ export class UtilityController {
   }
 
   @Get('statement/member/:memberId')
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
   @ApiOperation({ summary: 'Generate member statement for date range' })
   @ApiResponse({ status: 200, description: 'Member statement generated successfully' })
   @ApiQuery({ name: 'fromDate', required: true, description: 'From date (YYYY-MM-DD)' })

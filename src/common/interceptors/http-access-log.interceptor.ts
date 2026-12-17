@@ -12,6 +12,7 @@ import { tap } from 'rxjs/operators';
 import { Request, Response } from 'express';
 import { ServiceLogService } from '../logging/service-log.service';
 import { safeStringify } from '../logging/safe-stringify';
+import { logDomainActivity, reasonOf } from '../logging/domain-activity';
 
 /** Largest request/response body (in characters of JSON) written to a log line. A full report response is often
  *  hundreds of KB: logging it whole made 191 calls produce ~37 MB of logs. Bigger bodies keep a short preview and
@@ -96,6 +97,9 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     } else {
       this.logger.log(safeStringify(entry));
     }
+
+    // One short line in the module's own domain file (success and rejection reason included).
+    logDomainActivity({ method: req.method, url: req.originalUrl, status, duration, user, error: reasonOf(error) });
 
     // service_log DB row — one per API call.
     void this.serviceLog.record({

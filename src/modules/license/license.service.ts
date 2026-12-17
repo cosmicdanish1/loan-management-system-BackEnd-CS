@@ -6,6 +6,7 @@ import { LicenseKey, LicenseStatus } from './entities/license-key.entity';
 import { ActivateLicenseDto, LicenseStatusResponse } from './dto/license.dto';
 import { verifyV2Key, verifyV3Key, isLegacyAllowed, NO_SERVER } from './license-crypto';
 import { getServerId, formatServerId } from './server-id';
+import { AuditLogService } from '../../common/logging/audit.service';
 import { evaluateLicense, LicenseEvaluation } from './license-status';
 
 // Must match generate-license.js. There is deliberately NO fallback value here: a secret written in the source would let
@@ -232,6 +233,8 @@ export class LicenseService implements OnModuleInit {
     this.logger.log(
       `[License] Activated for customer=${parsed.customerCode} expires=${parsed.expiryDate.toISOString().slice(0, 10)} grace=${parsed.graceDays}d bound=${!!parsed.serverId}`,
     );
+
+    AuditLogService.record('LICENSE_ACTIVATED', 'system', `License activated for customer ${parsed.customerCode}, expires ${parsed.expiryDate.toISOString().slice(0, 10)}`);
 
     // Take effect immediately
     this.snapshot = null;

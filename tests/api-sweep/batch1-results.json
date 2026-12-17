@@ -4,7 +4,7 @@
   "tag": "Application",
   "status": 200,
   "ms": 5,
-  "size": 408,
+  "size": 187,
   "err": "",
   "msg": ""
  },
@@ -12,8 +12,8 @@
   "path": "/health",
   "tag": "Application",
   "status": 200,
-  "ms": 10,
-  "size": 272,
+  "ms": 8,
+  "size": 184,
   "err": "",
   "msg": ""
  },
@@ -21,8 +21,8 @@
   "path": "/auth/me",
   "tag": "Authentication",
   "status": 200,
-  "ms": 22,
-  "size": 414,
+  "ms": 26,
+  "size": 752,
   "err": "",
   "msg": ""
  },
@@ -30,7 +30,7 @@
   "path": "/auth/me/recent-logins",
   "tag": "Authentication",
   "status": 200,
-  "ms": 18,
+  "ms": 26,
   "size": 222,
   "err": "",
   "msg": ""
@@ -39,8 +39,8 @@
   "path": "/auth/users-list",
   "tag": "Authentication",
   "status": 200,
-  "ms": 30,
-  "size": 3374,
+  "ms": 34,
+  "size": 5758,
   "err": "",
   "msg": ""
  },
@@ -48,8 +48,8 @@
   "path": "/auth/usernames",
   "tag": "Authentication",
   "status": 200,
-  "ms": 23,
-  "size": 1783,
+  "ms": 29,
+  "size": 2981,
   "err": "",
   "msg": ""
  },
@@ -57,7 +57,7 @@
   "path": "/auth/2fa/forgot/methods",
   "tag": "Two-factor authentication",
   "status": 200,
-  "ms": 6,
+  "ms": 9,
   "size": 213,
   "err": "",
   "msg": ""
@@ -66,8 +66,8 @@
   "path": "/auth/2fa/status",
   "tag": "Two-factor authentication",
   "status": 200,
-  "ms": 23,
-  "size": 371,
+  "ms": 30,
+  "size": 391,
   "err": "",
   "msg": ""
  },
@@ -75,7 +75,7 @@
   "path": "/auth/2fa/settings",
   "tag": "Two-factor authentication",
   "status": 200,
-  "ms": 17,
+  "ms": 18,
   "size": 769,
   "err": "",
   "msg": ""
@@ -85,7 +85,7 @@
   "tag": "Two-factor authentication",
   "status": 200,
   "ms": 21,
-  "size": 7395,
+  "size": 11621,
   "err": "",
   "msg": ""
  },
@@ -93,8 +93,8 @@
   "path": "/auth/2fa/access",
   "tag": "Two-factor authentication",
   "status": 200,
-  "ms": 16,
-  "size": 182,
+  "ms": 13,
+  "size": 181,
   "err": "",
   "msg": ""
  },
@@ -102,8 +102,8 @@
   "path": "/auth/2fa/audit",
   "tag": "Two-factor authentication",
   "status": 200,
-  "ms": 26,
-  "size": 20409,
+  "ms": 29,
+  "size": 20700,
   "err": "",
   "msg": ""
  },
@@ -111,8 +111,8 @@
   "path": "/auth/2fa/admin/users",
   "tag": "Two-factor authentication",
   "status": 200,
-  "ms": 22,
-  "size": 7722,
+  "ms": 19,
+  "size": 13138,
   "err": "",
   "msg": ""
  },
@@ -120,8 +120,8 @@
   "path": "/members",
   "tag": "Members",
   "status": 200,
-  "ms": 19,
-  "size": 191,
+  "ms": 24,
+  "size": 1994,
   "err": "",
   "msg": ""
  },
@@ -129,8 +129,8 @@
   "path": "/members/statistics",
   "tag": "Members",
   "status": 200,
-  "ms": 22,
-  "size": 202,
+  "ms": 14,
+  "size": 209,
   "err": "",
   "msg": ""
  },
@@ -138,8 +138,8 @@
   "path": "/members/lookup",
   "tag": "Members",
   "status": 200,
-  "ms": 75,
-  "size": 221,
+  "ms": 50,
+  "size": 222,
   "err": "",
   "msg": ""
  },
@@ -147,7 +147,7 @@
   "path": "/members/quick-accounts",
   "tag": "Members",
   "status": 200,
-  "ms": 12,
+  "ms": 18,
   "size": 127,
   "err": "",
   "msg": ""
@@ -156,7 +156,7 @@
   "path": "/members/quick-search",
   "tag": "Members",
   "status": 200,
-  "ms": 16,
+  "ms": 17,
   "size": 127,
   "err": "",
   "msg": ""
@@ -165,7 +165,7 @@
   "path": "/members/details/{memberNo}",
   "tag": "Members",
   "status": 200,
-  "ms": 26,
+  "ms": 24,
   "size": 129,
   "err": "",
   "msg": ""
@@ -174,16 +174,16 @@
   "path": "/members/complete-detail/{memberNo}",
   "tag": "Members",
   "status": 404,
-  "ms": 21,
+  "ms": 17,
   "size": 254,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.196Z\",\"path\":\"/api/v1/members/complete-detail/1?fromDate=2026-12-01&toDate=2026-12-01\",\"method\":\"GET\",\"error\""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:16.854Z\",\"path\":\"/api/v1/members/complete-detail/1?fromDate=2026-12-01&toDate=2026-12-01\",\"method\":\"GET\",\"error\""
  },
  {
   "path": "/members/find/{memberNo}",
   "tag": "Members",
   "status": 200,
-  "ms": 11,
+  "ms": 10,
   "size": 129,
   "err": "",
   "msg": ""
@@ -192,7 +192,7 @@
   "path": "/members/generate/member-number",
   "tag": "Members",
   "status": 200,
-  "ms": 14,
+  "ms": 15,
   "size": 153,
   "err": "",
   "msg": ""
@@ -201,25 +201,25 @@
   "path": "/members/{id}",
   "tag": "Members",
   "status": 404,
-  "ms": 15,
+  "ms": 14,
   "size": 200,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.236Z\",\"path\":\"/api/v1/members/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found\",\"requestId"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:16.893Z\",\"path\":\"/api/v1/members/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found\",\"requestId"
  },
  {
   "path": "/members/balance/{memberNo}",
   "tag": "Members",
   "status": 404,
-  "ms": 19,
+  "ms": 25,
   "size": 206,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.254Z\",\"path\":\"/api/v1/members/balance/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member not found\",\"req"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:16.919Z\",\"path\":\"/api/v1/members/balance/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member not found\",\"req"
  },
  {
   "path": "/members/balance/{memberNo}/quick",
   "tag": "Members",
   "status": 200,
-  "ms": 12,
+  "ms": 14,
   "size": 189,
   "err": "",
   "msg": ""
@@ -228,34 +228,34 @@
   "path": "/members/{id}/signature",
   "tag": "Members",
   "status": 404,
-  "ms": 12,
+  "ms": 9,
   "size": 227,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.278Z\",\"path\":\"/api/v1/members/1/signature\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found i"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:16.942Z\",\"path\":\"/api/v1/members/1/signature\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found i"
  },
  {
   "path": "/members/master/{mbno}/signature",
   "tag": "Members",
   "status": 404,
-  "ms": 12,
+  "ms": 10,
   "size": 234,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.291Z\",\"path\":\"/api/v1/members/master/1/signature\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:16.952Z\",\"path\":\"/api/v1/members/master/1/signature\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not "
  },
  {
   "path": "/members/master/{mbno}/photo/{type}",
   "tag": "Members",
   "status": 400,
-  "ms": 10,
+  "ms": 12,
   "size": 222,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:06.301Z\",\"path\":\"/api/v1/members/master/1/photo/1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Unknown photo"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:16.964Z\",\"path\":\"/api/v1/members/master/1/photo/1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Unknown photo"
  },
  {
   "path": "/members/master/{mbno}/documents",
   "tag": "Members",
   "status": 200,
-  "ms": 15,
+  "ms": 16,
   "size": 127,
   "err": "",
   "msg": ""
@@ -264,16 +264,16 @@
   "path": "/members/master/{mbno}/document/{id}",
   "tag": "Members",
   "status": 404,
-  "ms": 17,
+  "ms": 16,
   "size": 218,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.332Z\",\"path\":\"/api/v1/members/master/1/document/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Document not"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:16.995Z\",\"path\":\"/api/v1/members/master/1/document/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Document not"
  },
  {
   "path": "/admin/dashboard",
   "tag": "Administration",
   "status": 200,
-  "ms": 17,
+  "ms": 21,
   "size": 214,
   "err": "",
   "msg": ""
@@ -282,7 +282,7 @@
   "path": "/admin/system-info",
   "tag": "Administration",
   "status": 200,
-  "ms": 14,
+  "ms": 16,
   "size": 292,
   "err": "",
   "msg": ""
@@ -291,7 +291,7 @@
   "path": "/admin/deposit-loan-slabs",
   "tag": "Administration",
   "status": 200,
-  "ms": 20,
+  "ms": 29,
   "size": 127,
   "err": "",
   "msg": ""
@@ -300,17 +300,17 @@
   "path": "/admin/deposit-loan-slabs/{id}",
   "tag": "Administration",
   "status": 404,
-  "ms": 17,
+  "ms": 19,
   "size": 221,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.401Z\",\"path\":\"/api/v1/admin/deposit-loan-slabs/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Deposit slab "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.081Z\",\"path\":\"/api/v1/admin/deposit-loan-slabs/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Deposit slab "
  },
  {
   "path": "/admin/users",
   "tag": "User Management",
   "status": 200,
-  "ms": 24,
-  "size": 5768,
+  "ms": 29,
+  "size": 5754,
   "err": "",
   "msg": ""
  },
@@ -318,7 +318,7 @@
   "path": "/admin/users/roles/permissions",
   "tag": "User Management",
   "status": 200,
-  "ms": 17,
+  "ms": 23,
   "size": 2501,
   "err": "",
   "msg": ""
@@ -327,7 +327,7 @@
   "path": "/admin/users/activities",
   "tag": "User Management",
   "status": 200,
-  "ms": 13,
+  "ms": 18,
   "size": 187,
   "err": "",
   "msg": ""
@@ -336,25 +336,25 @@
   "path": "/admin/users/{id}/menu-rights",
   "tag": "User Management",
   "status": 404,
-  "ms": 20,
+  "ms": 18,
   "size": 212,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.475Z\",\"path\":\"/api/v1/admin/users/1/menu-rights\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"User not found"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.168Z\",\"path\":\"/api/v1/admin/users/1/menu-rights\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"User not found"
  },
  {
   "path": "/admin/users/{id}",
   "tag": "User Management",
   "status": 404,
-  "ms": 18,
+  "ms": 19,
   "size": 200,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.492Z\",\"path\":\"/api/v1/admin/users/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"User not found\",\"requestId"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.188Z\",\"path\":\"/api/v1/admin/users/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"User not found\",\"requestId"
  },
  {
   "path": "/admin/users/{id}/activities",
   "tag": "User Management",
   "status": 200,
-  "ms": 19,
+  "ms": 23,
   "size": 187,
   "err": "",
   "msg": ""
@@ -366,14 +366,14 @@
   "ms": 18,
   "size": 236,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.529Z\",\"path\":\"/api/v1/admin/users/1/login-history\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"No login rec"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.229Z\",\"path\":\"/api/v1/admin/users/1/login-history\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"No login rec"
  },
  {
   "path": "/admin/users/active-sessions/live",
   "tag": "User Management",
   "status": 200,
-  "ms": 39,
-  "size": 10924,
+  "ms": 70,
+  "size": 18857,
   "err": "",
   "msg": ""
  },
@@ -381,8 +381,8 @@
   "path": "/admin/users/active-sessions/analytics",
   "tag": "User Management",
   "status": 200,
-  "ms": 62,
-  "size": 1066,
+  "ms": 50,
+  "size": 981,
   "err": "",
   "msg": ""
  },
@@ -390,8 +390,8 @@
   "path": "/admin/users/active-sessions/matrix",
   "tag": "User Management",
   "status": 200,
-  "ms": 156,
-  "size": 376,
+  "ms": 20,
+  "size": 250,
   "err": "",
   "msg": ""
  },
@@ -399,8 +399,8 @@
   "path": "/admin/config/system",
   "tag": "System Configuration",
   "status": 200,
-  "ms": 37,
-  "size": 34126,
+  "ms": 26,
+  "size": 33803,
   "err": "",
   "msg": ""
  },
@@ -411,22 +411,22 @@
   "ms": 20,
   "size": 221,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.843Z\",\"path\":\"/api/v1/admin/config/system/key/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Configuration "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.414Z\",\"path\":\"/api/v1/admin/config/system/key/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Configuration "
  },
  {
   "path": "/admin/config/system/{id}",
   "tag": "System Configuration",
   "status": 404,
-  "ms": 21,
+  "ms": 17,
   "size": 217,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.865Z\",\"path\":\"/api/v1/admin/config/system/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Configuration not "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.432Z\",\"path\":\"/api/v1/admin/config/system/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Configuration not "
  },
  {
   "path": "/admin/config/business-rules",
   "tag": "System Configuration",
   "status": 200,
-  "ms": 33,
+  "ms": 25,
   "size": 2772,
   "err": "",
   "msg": ""
@@ -435,7 +435,7 @@
   "path": "/admin/config/interest-rates",
   "tag": "System Configuration",
   "status": 200,
-  "ms": 25,
+  "ms": 21,
   "size": 462,
   "err": "",
   "msg": ""
@@ -444,10 +444,10 @@
   "path": "/admin/config/interest-rates/{id}",
   "tag": "System Configuration",
   "status": 404,
-  "ms": 24,
+  "ms": 21,
   "size": 225,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.946Z\",\"path\":\"/api/v1/admin/config/interest-rates/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Interest r"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.498Z\",\"path\":\"/api/v1/admin/config/interest-rates/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Interest r"
  },
  {
   "path": "/admin/config/deposit-slabs",
@@ -462,16 +462,16 @@
   "path": "/admin/config/deposit-slabs/{id}",
   "tag": "System Configuration",
   "status": 404,
-  "ms": 18,
+  "ms": 17,
   "size": 223,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:06.983Z\",\"path\":\"/api/v1/admin/config/deposit-slabs/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Deposit sla"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.534Z\",\"path\":\"/api/v1/admin/config/deposit-slabs/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Deposit sla"
  },
  {
   "path": "/admin/day-end/snapshot/{date}",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 24,
+  "ms": 22,
   "size": 127,
   "err": "",
   "msg": ""
@@ -480,8 +480,8 @@
   "path": "/admin/day-end/summary",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 29,
-  "size": 319,
+  "ms": 50,
+  "size": 672,
   "err": "",
   "msg": ""
  },
@@ -489,8 +489,8 @@
   "path": "/admin/day-end/date-policy",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 17,
-  "size": 5743,
+  "ms": 25,
+  "size": 5786,
   "err": "",
   "msg": ""
  },
@@ -498,8 +498,8 @@
   "path": "/admin/day-end/date-policy/export",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 19,
-  "size": 1301,
+  "ms": 17,
+  "size": 1327,
   "err": "",
   "msg": ""
  },
@@ -516,7 +516,7 @@
   "path": "/admin/day-end/processes",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 31,
+  "ms": 21,
   "size": 23154,
   "err": "",
   "msg": ""
@@ -525,7 +525,7 @@
   "path": "/admin/day-end/processes/{id}",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 16,
+  "ms": 19,
   "size": 1989,
   "err": "",
   "msg": ""
@@ -534,7 +534,7 @@
   "path": "/admin/day-end/processes/{id}/summary",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 15,
+  "ms": 20,
   "size": 262,
   "err": "",
   "msg": ""
@@ -543,7 +543,7 @@
   "path": "/admin/day-end/processes/{id}/interest-calculations",
   "tag": "Day-End Processing",
   "status": 200,
-  "ms": 21,
+  "ms": 22,
   "size": 127,
   "err": "",
   "msg": ""
@@ -552,7 +552,7 @@
   "path": "/admin/backup/schedule",
   "tag": "Backup & Restore",
   "status": 200,
-  "ms": 30,
+  "ms": 49,
   "size": 374,
   "err": "",
   "msg": ""
@@ -561,8 +561,8 @@
   "path": "/admin/backup/list",
   "tag": "Backup & Restore",
   "status": 200,
-  "ms": 28,
-  "size": 2471,
+  "ms": 49,
+  "size": 7285,
   "err": "",
   "msg": ""
  },
@@ -570,15 +570,15 @@
   "path": "/admin/backup/verify/{filename}",
   "tag": "Backup & Restore",
   "status": 400,
-  "ms": 13,
+  "ms": 15,
   "size": 229,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:07.245Z\",\"path\":\"/api/v1/admin/backup/verify/1?deep=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Invalid b"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:17.862Z\",\"path\":\"/api/v1/admin/backup/verify/1?deep=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Invalid b"
  },
  {
   "path": "/admin/certificate-templates",
   "status": 200,
-  "ms": 20,
+  "ms": 21,
   "size": 127,
   "err": "",
   "msg": ""
@@ -586,24 +586,24 @@
  {
   "path": "/admin/certificate-templates/default",
   "status": 404,
-  "ms": 22,
+  "ms": 24,
   "size": 271,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.287Z\",\"path\":\"/api/v1/admin/certificate-templates/default?accountType=1\",\"method\":\"GET\",\"error\":\"Not Found\",\""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.907Z\",\"path\":\"/api/v1/admin/certificate-templates/default?accountType=1\",\"method\":\"GET\",\"error\":\"Not Found\",\""
  },
  {
   "path": "/admin/certificate-templates/{id}",
   "status": 404,
-  "ms": 17,
+  "ms": 19,
   "size": 242,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.304Z\",\"path\":\"/api/v1/admin/certificate-templates/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Certificat"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.927Z\",\"path\":\"/api/v1/admin/certificate-templates/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Certificat"
  },
  {
   "path": "/admin/passbook-templates",
   "tag": "Admin - Passbook Templates",
   "status": 200,
-  "ms": 23,
+  "ms": 27,
   "size": 127,
   "err": "",
   "msg": ""
@@ -612,25 +612,25 @@
   "path": "/admin/passbook-templates/default",
   "tag": "Admin - Passbook Templates",
   "status": 404,
-  "ms": 23,
+  "ms": 24,
   "size": 265,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.351Z\",\"path\":\"/api/v1/admin/passbook-templates/default?accountType=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"mes"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.979Z\",\"path\":\"/api/v1/admin/passbook-templates/default?accountType=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"mes"
  },
  {
   "path": "/admin/passbook-templates/{id}",
   "tag": "Admin - Passbook Templates",
   "status": 404,
-  "ms": 16,
+  "ms": 20,
   "size": 236,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.367Z\",\"path\":\"/api/v1/admin/passbook-templates/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Passbook temp"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:17.999Z\",\"path\":\"/api/v1/admin/passbook-templates/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Passbook temp"
  },
  {
   "path": "/admin/roles/levels",
   "tag": "Role Management",
   "status": 200,
-  "ms": 16,
+  "ms": 18,
   "size": 678,
   "err": "",
   "msg": ""
@@ -639,7 +639,7 @@
   "path": "/admin/roles/menus",
   "tag": "Role Management",
   "status": 200,
-  "ms": 22,
+  "ms": 20,
   "size": 14188,
   "err": "",
   "msg": ""
@@ -648,7 +648,7 @@
   "path": "/admin/roles/defaults/{levelId}",
   "tag": "Role Management",
   "status": 200,
-  "ms": 16,
+  "ms": 21,
   "size": 128,
   "err": "",
   "msg": ""
@@ -657,8 +657,8 @@
   "path": "/admin/designations",
   "tag": "Admin - Designations",
   "status": 200,
-  "ms": 49,
-  "size": 66178,
+  "ms": 31,
+  "size": 66242,
   "err": "",
   "msg": ""
  },
@@ -666,10 +666,10 @@
   "path": "/admin/designations/{code}",
   "tag": "Admin - Designations",
   "status": 404,
-  "ms": 11,
+  "ms": 13,
   "size": 226,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.480Z\",\"path\":\"/api/v1/admin/designations/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Designation with co"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:18.101Z\",\"path\":\"/api/v1/admin/designations/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Designation with co"
  },
  {
   "path": "/admin/cast-categories",
@@ -684,25 +684,25 @@
   "path": "/admin/cast-categories/{id}",
   "tag": "Admin - Cast Categories",
   "status": 404,
-  "ms": 18,
+  "ms": 14,
   "size": 229,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.512Z\",\"path\":\"/api/v1/admin/cast-categories/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Cast Category wi"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:18.130Z\",\"path\":\"/api/v1/admin/cast-categories/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Cast Category wi"
  },
  {
   "path": "/admin/member-balances/{memberNo}",
   "tag": "Admin - Member Balances",
   "status": 404,
-  "ms": 22,
+  "ms": 14,
   "size": 229,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.534Z\",\"path\":\"/api/v1/admin/member-balances/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Balance for Memb"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:18.144Z\",\"path\":\"/api/v1/admin/member-balances/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Balance for Memb"
  },
  {
   "path": "/admin/offices",
   "tag": "Admin - Office Master",
   "status": 200,
-  "ms": 19,
+  "ms": 13,
   "size": 754,
   "err": "",
   "msg": ""
@@ -711,7 +711,7 @@
   "path": "/admin/offices/{id}",
   "tag": "Admin - Office Master",
   "status": 200,
-  "ms": 12,
+  "ms": 11,
   "size": 223,
   "err": "",
   "msg": ""
@@ -720,7 +720,7 @@
   "path": "/admin/wings",
   "tag": "Admin - Wing Master",
   "status": 200,
-  "ms": 19,
+  "ms": 11,
   "size": 221,
   "err": "",
   "msg": ""
@@ -729,7 +729,7 @@
   "path": "/admin/wings/{id}",
   "tag": "Admin - Wing Master",
   "status": 200,
-  "ms": 12,
+  "ms": 11,
   "size": 169,
   "err": "",
   "msg": ""
@@ -741,25 +741,25 @@
   "ms": 13,
   "size": 244,
   "err": "",
-  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-04T19:53:07.611Z\",\"path\":\"/api/v1/admin/sb-accounts\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Bank accounts a"
+  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-16T17:34:18.203Z\",\"path\":\"/api/v1/admin/sb-accounts\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Bank accounts a"
  },
  {
   "path": "/admin/sb-accounts/next-number",
   "tag": "Admin - SB Account",
   "status": 403,
-  "ms": 12,
+  "ms": 9,
   "size": 256,
   "err": "",
-  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-04T19:53:07.622Z\",\"path\":\"/api/v1/admin/sb-accounts/next-number\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Ban"
+  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-16T17:34:18.212Z\",\"path\":\"/api/v1/admin/sb-accounts/next-number\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Ban"
  },
  {
   "path": "/admin/sb-accounts/{id}",
   "tag": "Admin - SB Account",
   "status": 403,
-  "ms": 12,
+  "ms": 8,
   "size": 246,
   "err": "",
-  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-04T19:53:07.634Z\",\"path\":\"/api/v1/admin/sb-accounts/1\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Bank accounts"
+  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-16T17:34:18.220Z\",\"path\":\"/api/v1/admin/sb-accounts/1\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Bank accounts"
  },
  {
   "path": "/admin/members/{memberNo}",
@@ -768,14 +768,14 @@
   "ms": 19,
   "size": 206,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.654Z\",\"path\":\"/api/v1/admin/members/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found\",\"req"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:18.239Z\",\"path\":\"/api/v1/admin/members/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found\",\"req"
  },
  {
   "path": "/admin/member-funds/list",
   "tag": "Admin - Member Funds (Migration)",
   "status": 200,
-  "ms": 50,
-  "size": 88414,
+  "ms": 34,
+  "size": 89062,
   "err": "",
   "msg": ""
  },
@@ -783,7 +783,7 @@
   "path": "/admin/member-funds/wings",
   "tag": "Admin - Member Funds (Migration)",
   "status": 200,
-  "ms": 32,
+  "ms": 18,
   "size": 241,
   "err": "",
   "msg": ""
@@ -791,17 +791,17 @@
  {
   "path": "/admin/member-funds/{memberNo}",
   "tag": "Admin - Member Funds (Migration)",
-  "status": 200,
-  "ms": 17,
-  "size": 421,
+  "status": 404,
+  "ms": 13,
+  "size": 211,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:18.304Z\",\"path\":\"/api/v1/admin/member-funds/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found\""
  },
  {
   "path": "/admin/financial-year/list",
   "tag": "Financial Year Management",
   "status": 200,
-  "ms": 19,
+  "ms": 17,
   "size": 391,
   "err": "",
   "msg": ""
@@ -810,7 +810,7 @@
   "path": "/admin/financial-year/current",
   "tag": "Financial Year Management",
   "status": 200,
-  "ms": 21,
+  "ms": 20,
   "size": 258,
   "err": "",
   "msg": ""
@@ -819,7 +819,7 @@
   "path": "/admin/financial-year/closing-entries/{yearCode}",
   "tag": "Financial Year Management",
   "status": 200,
-  "ms": 33,
+  "ms": 27,
   "size": 2454,
   "err": "",
   "msg": ""
@@ -828,16 +828,16 @@
   "path": "/admin/saakh-score/{mbno}",
   "tag": "Administration",
   "status": 404,
-  "ms": 24,
+  "ms": 19,
   "size": 210,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:07.849Z\",\"path\":\"/api/v1/admin/saakh-score/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found\","
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:18.387Z\",\"path\":\"/api/v1/admin/saakh-score/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found\","
  },
  {
   "path": "/rd/member-config/{mbno}/{yearcode}/current",
   "tag": "RD - Member Config",
   "status": 200,
-  "ms": 22,
+  "ms": 19,
   "size": 146,
   "err": "",
   "msg": ""
@@ -846,7 +846,7 @@
   "path": "/rd/member-config/{mbno}/{yearcode}/history",
   "tag": "RD - Member Config",
   "status": 200,
-  "ms": 19,
+  "ms": 18,
   "size": 127,
   "err": "",
   "msg": ""
@@ -855,7 +855,7 @@
   "path": "/rd/balance/{mbno}/{yearcode}/current",
   "tag": "RD - Balance Events",
   "status": 200,
-  "ms": 189,
+  "ms": 29,
   "size": 193,
   "err": "",
   "msg": ""
@@ -864,7 +864,7 @@
   "path": "/rd/balance/{mbno}/{yearcode}/timeline",
   "tag": "RD - Balance Events",
   "status": 200,
-  "ms": 18,
+  "ms": 19,
   "size": 127,
   "err": "",
   "msg": ""
@@ -873,7 +873,7 @@
   "path": "/rd/pattern/{mbno}/{yearcode}",
   "tag": "RD - Payment Pattern Eligibility",
   "status": 200,
-  "ms": 228,
+  "ms": 137,
   "size": 366,
   "err": "",
   "msg": ""
@@ -882,7 +882,7 @@
   "path": "/rd/interest/{mbno}/{yearcode}/preview",
   "tag": "RD - Interest Calculation",
   "status": 200,
-  "ms": 149,
+  "ms": 127,
   "size": 312,
   "err": "",
   "msg": ""
@@ -891,8 +891,8 @@
   "path": "/rd/closing/{yearcode}/members",
   "tag": "RD - Financial Year Closing",
   "status": 200,
-  "ms": 47,
-  "size": 52943,
+  "ms": 51,
+  "size": 53207,
   "err": "",
   "msg": ""
  },
@@ -900,8 +900,8 @@
   "path": "/rd/closing/{yearcode}/preview",
   "tag": "RD - Financial Year Closing",
   "status": 200,
-  "ms": 417,
-  "size": 1105,
+  "ms": 395,
+  "size": 1339,
   "err": "",
   "msg": ""
  },
@@ -909,7 +909,7 @@
   "path": "/rd/closing/{mbno}/{yearcode}/preview",
   "tag": "RD - Financial Year Closing",
   "status": 200,
-  "ms": 75,
+  "ms": 82,
   "size": 778,
   "err": "",
   "msg": ""
@@ -918,7 +918,7 @@
   "path": "/rd/closing/history/years",
   "tag": "RD - Financial Year Closing",
   "status": 200,
-  "ms": 25,
+  "ms": 19,
   "size": 534,
   "err": "",
   "msg": ""
@@ -927,10 +927,10 @@
   "path": "/rd/closing/{mbno}/history/{fyStartYear}/explain",
   "tag": "RD - Financial Year Closing",
   "status": 400,
-  "ms": 31,
+  "ms": 15,
   "size": 254,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:09.069Z\",\"path\":\"/api/v1/rd/closing/1/history/1/explain\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Choose "
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:19.298Z\",\"path\":\"/api/v1/rd/closing/1/history/1/explain\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Choose "
  },
  {
   "path": "/rd/closing/{mbno}/{yearcode}/explain",
@@ -945,7 +945,7 @@
   "path": "/rd/repayment/{mbno}/{yearcode}/pending",
   "tag": "RD - Counter Repayment",
   "status": 200,
-  "ms": 26,
+  "ms": 29,
   "size": 1773,
   "err": "",
   "msg": ""
@@ -954,26 +954,26 @@
   "path": "/rd/repayment/{mbno}/{yearcode}/summary",
   "tag": "RD - Counter Repayment",
   "status": 404,
-  "ms": 23,
+  "ms": 24,
   "size": 216,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:09.157Z\",\"path\":\"/api/v1/rd/repayment/1/1/summary\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not fo"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:19.390Z\",\"path\":\"/api/v1/rd/repayment/1/1/summary\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not fo"
  },
  {
   "path": "/loans/eligibility/{memberNo}",
   "tag": "Loans",
-  "status": 200,
-  "ms": 9,
-  "size": 667,
+  "status": 400,
+  "ms": 11,
+  "size": 302,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:19.401Z\",\"path\":\"/api/v1/loans/eligibility/1?amount=1&loanType=1&caseNo=1\",\"method\":\"GET\",\"error\":\"Bad Request\","
  },
  {
   "path": "/loans/cases",
   "tag": "Loans",
   "status": 200,
-  "ms": 29,
-  "size": 3015,
+  "ms": 28,
+  "size": 5710,
   "err": "",
   "msg": ""
  },
@@ -981,7 +981,7 @@
   "path": "/loans/member/{memberNo}/cases",
   "tag": "Loans",
   "status": 200,
-  "ms": 15,
+  "ms": 13,
   "size": 127,
   "err": "",
   "msg": ""
@@ -990,7 +990,7 @@
   "path": "/loans/member/{memberNo}/pending",
   "tag": "Loans",
   "status": 200,
-  "ms": 12,
+  "ms": 21,
   "size": 127,
   "err": "",
   "msg": ""
@@ -999,7 +999,7 @@
   "path": "/loans/generate/loan-case-number",
   "tag": "Loans",
   "status": 200,
-  "ms": 29,
+  "ms": 31,
   "size": 148,
   "err": "",
   "msg": ""
@@ -1008,8 +1008,8 @@
   "path": "/loans/sanctioned",
   "tag": "Loans",
   "status": 200,
-  "ms": 30,
-  "size": 127,
+  "ms": 33,
+  "size": 1468,
   "err": "",
   "msg": ""
  },
@@ -1025,26 +1025,26 @@
  {
   "path": "/loans/case/{caseNo}",
   "tag": "Loans",
-  "status": 200,
-  "ms": 16,
-  "size": 129,
+  "status": 404,
+  "ms": 24,
+  "size": 206,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:19.564Z\",\"path\":\"/api/v1/loans/case/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Loan case 1 not found\",\"req"
  },
  {
   "path": "/loans/surety/{caseNo}",
   "tag": "Loans",
-  "status": 200,
-  "ms": 15,
-  "size": 129,
+  "status": 404,
+  "ms": 17,
+  "size": 208,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:19.581Z\",\"path\":\"/api/v1/loans/surety/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Loan case 1 not found\",\"r"
  },
  {
   "path": "/loans/surety/validate/{memberNo}",
   "tag": "Loans",
   "status": 200,
-  "ms": 9,
+  "ms": 16,
   "size": 171,
   "err": "",
   "msg": ""
@@ -1053,7 +1053,7 @@
   "path": "/loans/member/{memberNo}/surety-cases",
   "tag": "Loans",
   "status": 200,
-  "ms": 13,
+  "ms": 17,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1061,17 +1061,17 @@
  {
   "path": "/loans/search/member-loans",
   "tag": "Loans",
-  "status": 200,
-  "ms": 9,
-  "size": 127,
+  "status": 400,
+  "ms": 12,
+  "size": 287,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:19.627Z\",\"path\":\"/api/v1/loans/search/member-loans?memberNumber=1&loanCaseNo=1&loanType=1&status=1\",\"method\":\"GE"
  },
  {
   "path": "/loans/master/{caseNo}",
   "tag": "Loans",
   "status": 200,
-  "ms": 13,
+  "ms": 12,
   "size": 129,
   "err": "",
   "msg": ""
@@ -1080,7 +1080,7 @@
   "path": "/loans/pending/{caseNo}",
   "tag": "Loans",
   "status": 200,
-  "ms": 12,
+  "ms": 11,
   "size": 129,
   "err": "",
   "msg": ""
@@ -1089,7 +1089,7 @@
   "path": "/loans/member/{memberNo}/balances",
   "tag": "Loans",
   "status": 200,
-  "ms": 11,
+  "ms": 16,
   "size": 198,
   "err": "",
   "msg": ""
@@ -1098,7 +1098,7 @@
   "path": "/loans/member/{memberNo}/master",
   "tag": "Loans",
   "status": 200,
-  "ms": 29,
+  "ms": 17,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1107,7 +1107,7 @@
   "path": "/loans/member/{memberNo}/all",
   "tag": "Loans",
   "status": 200,
-  "ms": 12,
+  "ms": 15,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1116,7 +1116,7 @@
   "path": "/loans/case/{caseNo}/consolidation-chain",
   "tag": "Loans",
   "status": 200,
-  "ms": 16,
+  "ms": 15,
   "size": 179,
   "err": "",
   "msg": ""
@@ -1125,16 +1125,16 @@
   "path": "/loans/master/{caseNo}/emi-schedule",
   "tag": "Loans",
   "status": 404,
-  "ms": 15,
+  "ms": 20,
   "size": 236,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:09.465Z\",\"path\":\"/api/v1/loans/master/1/emi-schedule\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Loan case 1 "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:19.731Z\",\"path\":\"/api/v1/loans/master/1/emi-schedule\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Loan case 1 "
  },
  {
   "path": "/loans/repayment/pending/{mbno}/{caseNo}",
   "tag": "Loans",
   "status": 200,
-  "ms": 15,
+  "ms": 17,
   "size": 141,
   "err": "",
   "msg": ""
@@ -1143,16 +1143,16 @@
   "path": "/loans/position/{mbno}/{caseNo}",
   "tag": "Loans",
   "status": 404,
-  "ms": 13,
+  "ms": 15,
   "size": 256,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:09.493Z\",\"path\":\"/api/v1/loans/position/1/1?loantype=1&asOfDate=2026-12-01\",\"method\":\"GET\",\"error\":\"Not Found\",\""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:19.763Z\",\"path\":\"/api/v1/loans/position/1/1?loantype=1&asOfDate=2026-12-01\",\"method\":\"GET\",\"error\":\"Not Found\",\""
  },
  {
   "path": "/loans/excess-payments/{mbno}/{caseNo}",
   "tag": "Loans",
   "status": 200,
-  "ms": 12,
+  "ms": 18,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1161,16 +1161,16 @@
   "path": "/loans/due-status/{caseNo}",
   "tag": "Loans",
   "status": 400,
-  "ms": 13,
+  "ms": 16,
   "size": 359,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:09.518Z\",\"path\":\"/api/v1/loans/due-status/1?asOfDate=2026-12-01\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:19.799Z\",\"path\":\"/api/v1/loans/due-status/1?asOfDate=2026-12-01\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":"
  },
  {
   "path": "/loans/member/{mbno}/repayment-history",
   "tag": "Loans",
   "status": 200,
-  "ms": 15,
+  "ms": 14,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1179,7 +1179,7 @@
   "path": "/loans/case/{caseNo}/repayment-summary",
   "tag": "Loans",
   "status": 200,
-  "ms": 30,
+  "ms": 15,
   "size": 129,
   "err": "",
   "msg": ""
@@ -1188,7 +1188,7 @@
   "path": "/loans/early-closure/pending",
   "tag": "Loans",
   "status": 200,
-  "ms": 18,
+  "ms": 14,
   "size": 141,
   "err": "",
   "msg": ""
@@ -1197,7 +1197,7 @@
   "path": "/loans/early-closure/payroll-lag-refunds/{caseNo}",
   "tag": "Loans",
   "status": 200,
-  "ms": 8,
+  "ms": 10,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1206,16 +1206,16 @@
   "path": "/loans/month-end/report",
   "tag": "Loans",
   "status": 400,
-  "ms": 11,
+  "ms": 17,
   "size": 266,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:09.600Z\",\"path\":\"/api/v1/loans/month-end/report?month=1&year=2026-27\",\"method\":\"GET\",\"error\":\"Bad Request\",\"mess"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:19.868Z\",\"path\":\"/api/v1/loans/month-end/report?month=1&year=2026-27\",\"method\":\"GET\",\"error\":\"Bad Request\",\"mess"
  },
  {
   "path": "/loans/month-end/history/{mbno}",
   "tag": "Loans",
   "status": 200,
-  "ms": 13,
+  "ms": 14,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1224,7 +1224,7 @@
   "path": "/loans/reagreement/member/{mbno}/loans",
   "tag": "Loan Re-agreement",
   "status": 200,
-  "ms": 16,
+  "ms": 17,
   "size": 164,
   "err": "",
   "msg": ""
@@ -1233,7 +1233,7 @@
   "path": "/loans/reagreement/eligibility/{caseNo}",
   "tag": "Loan Re-agreement",
   "status": 200,
-  "ms": 23,
+  "ms": 24,
   "size": 391,
   "err": "",
   "msg": ""
@@ -1242,7 +1242,7 @@
   "path": "/loans/reagreement/open",
   "tag": "Loan Re-agreement",
   "status": 200,
-  "ms": 18,
+  "ms": 17,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1254,13 +1254,13 @@
   "ms": 16,
   "size": 246,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:09.686Z\",\"path\":\"/api/v1/loans/reagreement/history/1/1?loantype=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:19.957Z\",\"path\":\"/api/v1/loans/reagreement/history/1/1?loantype=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":"
  },
  {
   "path": "/loans/reagreement/by-case/{caseNo}",
   "tag": "Loan Re-agreement",
   "status": 200,
-  "ms": 16,
+  "ms": 18,
   "size": 129,
   "err": "",
   "msg": ""
@@ -1269,44 +1269,44 @@
   "path": "/loans/reagreement/{id}",
   "tag": "Loan Re-agreement",
   "status": 404,
-  "ms": 15,
+  "ms": 16,
   "size": 214,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:09.717Z\",\"path\":\"/api/v1/loans/reagreement/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Re-agreement not fou"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:19.990Z\",\"path\":\"/api/v1/loans/reagreement/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Re-agreement not fou"
  },
  {
   "path": "/loans/reagreement/{id}/log",
   "tag": "Loan Re-agreement",
-  "status": 200,
-  "ms": 17,
-  "size": 127,
+  "status": 404,
+  "ms": 15,
+  "size": 218,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:20.006Z\",\"path\":\"/api/v1/loans/reagreement/1/log\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Re-agreement not"
  },
  {
   "path": "/loans/reagreement/{id}/draft",
   "tag": "Loan Re-agreement",
   "status": 404,
-  "ms": 14,
+  "ms": 16,
   "size": 229,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:09.747Z\",\"path\":\"/api/v1/loans/reagreement/1/draft?format=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Re-ag"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:20.022Z\",\"path\":\"/api/v1/loans/reagreement/1/draft?format=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Re-ag"
  },
  {
   "path": "/loans/reagreement/{id}/document",
   "tag": "Loan Re-agreement",
   "status": 404,
-  "ms": 20,
+  "ms": 21,
   "size": 268,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:09.767Z\",\"path\":\"/api/v1/loans/reagreement/1/document?format=1&issue=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"mess"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:20.043Z\",\"path\":\"/api/v1/loans/reagreement/1/document?format=1&issue=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"mess"
  },
  {
   "path": "/utilities/search/global",
   "tag": "Utilities",
   "status": 200,
-  "ms": 685,
-  "size": 5529,
+  "ms": 720,
+  "size": 7543,
   "err": "",
   "msg": ""
  },
@@ -1314,7 +1314,7 @@
   "path": "/utilities/search/members",
   "tag": "Utilities",
   "status": 200,
-  "ms": 19,
+  "ms": 23,
   "size": 1155,
   "err": "",
   "msg": ""
@@ -1323,7 +1323,7 @@
   "path": "/utilities/search/loans",
   "tag": "Utilities",
   "status": 200,
-  "ms": 32,
+  "ms": 25,
   "size": 1647,
   "err": "",
   "msg": ""
@@ -1331,18 +1331,18 @@
  {
   "path": "/utilities/search/deposits",
   "tag": "Utilities",
-  "status": 400,
-  "ms": 15,
-  "size": 562,
+  "status": 200,
+  "ms": 17,
+  "size": 198,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:10.519Z\",\"path\":\"/api/v1/utilities/search/deposits?memberNo=1&type=RD\",\"method\":\"GET\",\"error\":\"Bad Request\",\"mes"
+  "msg": ""
  },
  {
   "path": "/utilities/search/transactions",
   "tag": "Utilities",
   "status": 200,
-  "ms": 129,
-  "size": 2849,
+  "ms": 188,
+  "size": 2759,
   "err": "",
   "msg": ""
  },
@@ -1350,53 +1350,53 @@
   "path": "/utilities/balance/member/{memberId}",
   "tag": "Utilities",
   "status": 404,
-  "ms": 23,
+  "ms": 16,
   "size": 221,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:10.670Z\",\"path\":\"/api/v1/utilities/balance/member/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 was "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:21.032Z\",\"path\":\"/api/v1/utilities/balance/member/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 was "
  },
  {
   "path": "/utilities/balance/account/{accountType}/{accountId}",
   "tag": "Utilities",
   "status": 400,
-  "ms": 17,
+  "ms": 14,
   "size": 252,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:10.688Z\",\"path\":\"/api/v1/utilities/balance/account/1/1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Account "
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:21.046Z\",\"path\":\"/api/v1/utilities/balance/account/1/1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"Account "
  },
  {
   "path": "/utilities/balance/member/{memberId}/accounts",
   "tag": "Utilities",
   "status": 404,
-  "ms": 19,
+  "ms": 18,
   "size": 230,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:10.707Z\",\"path\":\"/api/v1/utilities/balance/member/1/accounts\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Memb"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:21.064Z\",\"path\":\"/api/v1/utilities/balance/member/1/accounts\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Memb"
  },
  {
   "path": "/utilities/balance/member/{memberId}/realtime",
   "tag": "Utilities",
   "status": 404,
-  "ms": 18,
+  "ms": 14,
   "size": 230,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:10.724Z\",\"path\":\"/api/v1/utilities/balance/member/1/realtime\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Memb"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:21.079Z\",\"path\":\"/api/v1/utilities/balance/member/1/realtime\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Memb"
  },
  {
   "path": "/utilities/statement/member/{memberId}",
   "tag": "Utilities",
   "status": 404,
-  "ms": 21,
+  "ms": 18,
   "size": 261,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:10.745Z\",\"path\":\"/api/v1/utilities/statement/member/1?fromDate=2026-12-01&toDate=2026-12-01\",\"method\":\"GET\",\"err"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:21.095Z\",\"path\":\"/api/v1/utilities/statement/member/1?fromDate=2026-12-01&toDate=2026-12-01\",\"method\":\"GET\",\"err"
  },
  {
   "path": "/utilities/data-consistency/check",
   "tag": "Utilities",
   "status": 200,
-  "ms": 3788,
-  "size": 18389,
+  "ms": 1226,
+  "size": 20305,
   "err": "",
   "msg": ""
  },
@@ -1404,8 +1404,8 @@
   "path": "/utilities/health/status",
   "tag": "Utilities",
   "status": 200,
-  "ms": 38,
-  "size": 1458,
+  "ms": 664,
+  "size": 1505,
   "err": "",
   "msg": ""
  },
@@ -1413,8 +1413,8 @@
   "path": "/utilities/health/history",
   "tag": "Utilities",
   "status": 200,
-  "ms": 20,
-  "size": 2794,
+  "ms": 16,
+  "size": 2874,
   "err": "",
   "msg": ""
  },
@@ -1422,8 +1422,8 @@
   "path": "/utilities/health/alerts",
   "tag": "Utilities",
   "status": 200,
-  "ms": 13,
-  "size": 488,
+  "ms": 14,
+  "size": 313,
   "err": "",
   "msg": ""
  },
@@ -1431,8 +1431,8 @@
   "path": "/utilities/health/alerts/all",
   "tag": "Utilities",
   "status": 200,
-  "ms": 16,
-  "size": 488,
+  "ms": 13,
+  "size": 313,
   "err": "",
   "msg": ""
  },
@@ -1440,7 +1440,7 @@
   "path": "/utilities/health/performance",
   "tag": "Utilities",
   "status": 200,
-  "ms": 14,
+  "ms": 19,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1449,8 +1449,8 @@
   "path": "/utilities/health/diagnostics",
   "tag": "Utilities",
   "status": 200,
-  "ms": 3817,
-  "size": 20346,
+  "ms": 1736,
+  "size": 22258,
   "err": "",
   "msg": ""
  },
@@ -1458,7 +1458,7 @@
   "path": "/utilities",
   "tag": "Utilities",
   "status": 200,
-  "ms": 18,
+  "ms": 16,
   "size": 455,
   "err": "",
   "msg": ""
@@ -1467,7 +1467,7 @@
   "path": "/deposits/fixed-deposits",
   "tag": "Deposits",
   "status": 200,
-  "ms": 16,
+  "ms": 19,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1476,16 +1476,16 @@
   "path": "/deposits/fixed-deposits/{id}",
   "tag": "Deposits",
   "status": 404,
-  "ms": 20,
+  "ms": 19,
   "size": 231,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:18.505Z\",\"path\":\"/api/v1/deposits/fixed-deposits/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Fixed deposit "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:24.838Z\",\"path\":\"/api/v1/deposits/fixed-deposits/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Fixed deposit "
  },
  {
   "path": "/deposits/members/{memberId}/fixed-deposits",
   "tag": "Deposits",
   "status": 200,
-  "ms": 16,
+  "ms": 17,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1494,16 +1494,16 @@
   "path": "/deposits/member/{memberNo}",
   "tag": "Deposits",
   "status": 404,
-  "ms": 15,
+  "ms": 17,
   "size": 220,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:18.537Z\",\"path\":\"/api/v1/deposits/member/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member with number 1 n"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:24.871Z\",\"path\":\"/api/v1/deposits/member/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member with number 1 n"
  },
  {
   "path": "/deposits/recurring-deposits",
   "tag": "Deposits",
   "status": 200,
-  "ms": 18,
+  "ms": 22,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1512,16 +1512,16 @@
   "path": "/deposits/recurring-deposits/{id}",
   "tag": "Deposits",
   "status": 404,
-  "ms": 19,
+  "ms": 23,
   "size": 239,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:18.573Z\",\"path\":\"/api/v1/deposits/recurring-deposits/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Recurring "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:24.917Z\",\"path\":\"/api/v1/deposits/recurring-deposits/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Recurring "
  },
  {
   "path": "/deposits/members/{memberId}/recurring-deposits",
   "tag": "Deposits",
   "status": 200,
-  "ms": 16,
+  "ms": 18,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1534,7 +1534,7 @@
   "path": "/ai-chat/health",
   "tag": "AI Chat",
   "status": 200,
-  "ms": 24,
+  "ms": 20,
   "size": 302,
   "err": "",
   "msg": ""
@@ -1543,15 +1543,15 @@
   "path": "/ai-chat/logs",
   "tag": "AI Chat",
   "status": 200,
-  "ms": 19,
-  "size": 451,
+  "ms": 24,
+  "size": 445,
   "err": "",
   "msg": ""
  },
  {
   "path": "/analytics/config",
   "status": 200,
-  "ms": 98,
+  "ms": 92,
   "size": 3691,
   "err": "",
   "msg": ""
@@ -1559,7 +1559,7 @@
  {
   "path": "/analytics/status",
   "status": 200,
-  "ms": 25,
+  "ms": 35,
   "size": 307,
   "err": "",
   "msg": ""
@@ -1567,7 +1567,7 @@
  {
   "path": "/analytics/health",
   "status": 200,
-  "ms": 9,
+  "ms": 11,
   "size": 221,
   "err": "",
   "msg": ""
@@ -1575,24 +1575,24 @@
  {
   "path": "/analytics/user",
   "status": 200,
-  "ms": 69,
-  "size": 21468,
+  "ms": 58,
+  "size": 21688,
   "err": "",
   "msg": ""
  },
  {
   "path": "/analytics/users",
   "status": 200,
-  "ms": 16,
-  "size": 1314,
+  "ms": 21,
+  "size": 1510,
   "err": "",
   "msg": ""
  },
  {
   "path": "/analytics/user/export",
   "status": 200,
-  "ms": 50,
-  "size": 21582,
+  "ms": 38,
+  "size": 21802,
   "err": "",
   "msg": ""
  },
@@ -1600,16 +1600,16 @@
   "path": "/dividend/share-snapshot/report",
   "tag": "Dividend - Share Monthly Balance",
   "status": 400,
-  "ms": 10,
+  "ms": 9,
   "size": 274,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:18.909Z\",\"path\":\"/api/v1/dividend/share-snapshot/report?month=1&year=2026-27\",\"method\":\"GET\",\"error\":\"Bad Reques"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:25.243Z\",\"path\":\"/api/v1/dividend/share-snapshot/report?month=1&year=2026-27\",\"method\":\"GET\",\"error\":\"Bad Reques"
  },
  {
   "path": "/dividend/share-snapshot/history/{mbno}",
   "tag": "Dividend - Share Monthly Balance",
   "status": 200,
-  "ms": 21,
+  "ms": 19,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1618,7 +1618,7 @@
   "path": "/dividend/calculation/years",
   "tag": "Dividend - Calculation",
   "status": 200,
-  "ms": 10,
+  "ms": 11,
   "size": 314,
   "err": "",
   "msg": ""
@@ -1636,10 +1636,10 @@
   "path": "/dividend/calculation/preview",
   "tag": "Dividend - Calculation",
   "status": 400,
-  "ms": 9,
+  "ms": 14,
   "size": 302,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:18.960Z\",\"path\":\"/api/v1/dividend/calculation/preview?yearcode=1&dividendRate=1\",\"method\":\"GET\",\"error\":\"Bad Req"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:25.296Z\",\"path\":\"/api/v1/dividend/calculation/preview?yearcode=1&dividendRate=1\",\"method\":\"GET\",\"error\":\"Bad Req"
  },
  {
   "path": "/dividend/credit/preview",
@@ -1654,8 +1654,8 @@
   "path": "/transactions/vouchers/pending",
   "tag": "Transactions",
   "status": 200,
-  "ms": 280,
-  "size": 76285,
+  "ms": 247,
+  "size": 93474,
   "err": "",
   "msg": ""
  },
@@ -1663,7 +1663,7 @@
   "path": "/transactions/voucher/{voucherNo}",
   "tag": "Transactions",
   "status": 200,
-  "ms": 213,
+  "ms": 263,
   "size": 862,
   "err": "",
   "msg": ""
@@ -1672,7 +1672,7 @@
   "path": "/transactions/short-recovery",
   "tag": "Transaction - Short Recovery",
   "status": 200,
-  "ms": 16,
+  "ms": 14,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1681,7 +1681,7 @@
   "path": "/transactions/ledger-posting/summary",
   "tag": "Transaction - Ledger Posting",
   "status": 200,
-  "ms": 14,
+  "ms": 16,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1690,8 +1690,8 @@
   "path": "/transactions/cd/members",
   "tag": "Compulsory Deposit Transactions",
   "status": 200,
-  "ms": 125,
-  "size": 618326,
+  "ms": 75,
+  "size": 622159,
   "err": "",
   "msg": ""
  },
@@ -1699,7 +1699,7 @@
   "path": "/transactions/cd/income-heads",
   "tag": "Compulsory Deposit Transactions",
   "status": 200,
-  "ms": 35,
+  "ms": 10,
   "size": 813,
   "err": "",
   "msg": ""
@@ -1708,7 +1708,7 @@
   "path": "/transactions/cd/charge-heads",
   "tag": "Compulsory Deposit Transactions",
   "status": 200,
-  "ms": 10,
+  "ms": 20,
   "size": 2941,
   "err": "",
   "msg": ""
@@ -1717,8 +1717,8 @@
   "path": "/notifications/history",
   "tag": "Notifications",
   "status": 200,
-  "ms": 13,
-  "size": 436,
+  "ms": 12,
+  "size": 494,
   "err": "",
   "msg": ""
  },
@@ -1726,7 +1726,7 @@
   "path": "/notifications/stats",
   "tag": "Notifications",
   "status": 200,
-  "ms": 16,
+  "ms": 15,
   "size": 195,
   "err": "",
   "msg": ""
@@ -1735,7 +1735,7 @@
   "path": "/notifications/channel-status",
   "tag": "Notifications",
   "status": 200,
-  "ms": 9,
+  "ms": 10,
   "size": 169,
   "err": "",
   "msg": ""
@@ -1744,7 +1744,7 @@
   "path": "/reports/heads",
   "tag": "Reports",
   "status": 200,
-  "ms": 10,
+  "ms": 21,
   "size": 7761,
   "err": "",
   "msg": ""
@@ -1754,7 +1754,7 @@
   "tag": "Reports",
   "status": 200,
   "ms": 12,
-  "size": 1708,
+  "size": 1318,
   "err": "",
   "msg": ""
  },
@@ -1765,14 +1765,14 @@
   "ms": 14,
   "size": 215,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:19.739Z\",\"path\":\"/api/v1/reports/member/profile/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not fo"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:26.038Z\",\"path\":\"/api/v1/reports/member/profile/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not fo"
  },
  {
   "path": "/reports/voters-list",
   "tag": "Reports",
   "status": 200,
-  "ms": 475,
-  "size": 1658798,
+  "ms": 206,
+  "size": 1669666,
   "err": "",
   "msg": ""
  },
@@ -1780,7 +1780,7 @@
   "path": "/reports/member-balance-range",
   "tag": "Reports",
   "status": 200,
-  "ms": 13,
+  "ms": 14,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1788,35 +1788,35 @@
  {
   "path": "/reports/member-ledger",
   "tag": "Reports",
-  "status": 200,
-  "ms": 9,
-  "size": 127,
+  "status": 400,
+  "ms": 14,
+  "size": 218,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:26.271Z\",\"path\":\"/api/v1/reports/member-ledger\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"memberNo is requ"
  },
  {
   "path": "/reports/annual-member-statement",
   "tag": "Reports",
   "status": 200,
-  "ms": 12,
-  "size": 302,
+  "ms": 1322,
+  "size": 2227432,
   "err": "",
   "msg": ""
  },
  {
   "path": "/reports/yearly-member-statement",
   "tag": "Reports",
-  "status": 200,
-  "ms": 10,
-  "size": 296,
+  "status": 400,
+  "ms": 9,
+  "size": 228,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:27.603Z\",\"path\":\"/api/v1/reports/yearly-member-statement\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"fromDa"
  },
  {
   "path": "/reports/member/{memberNo}/loan-cases",
   "tag": "Reports",
   "status": 200,
-  "ms": 9,
+  "ms": 10,
   "size": 127,
   "err": "",
   "msg": ""
@@ -1825,8 +1825,8 @@
   "path": "/reports/member-loan-detail",
   "tag": "Reports",
   "status": 200,
-  "ms": 2036,
-  "size": 8360730,
+  "ms": 832,
+  "size": 8373610,
   "err": "",
   "msg": ""
  },
@@ -1834,17 +1834,17 @@
   "path": "/reports/loan-contributions-register",
   "tag": "Reports",
   "status": 404,
-  "ms": 15,
+  "ms": 13,
   "size": 255,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:22.318Z\",\"path\":\"/api/v1/reports/loan-contributions-register?toDate=1&fromDate=1&memberNo=1\",\"method\":\"GET\",\"err"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:28.457Z\",\"path\":\"/api/v1/reports/loan-contributions-register?toDate=1&fromDate=1&memberNo=1\",\"method\":\"GET\",\"err"
  },
  {
   "path": "/reports/adhoc-reports",
   "tag": "Reports",
   "status": 200,
-  "ms": 37,
-  "size": 103816,
+  "ms": 33,
+  "size": 190434,
   "err": "",
   "msg": ""
  },
@@ -1852,8 +1852,8 @@
   "path": "/reports/surety-register",
   "tag": "Reports",
   "status": 200,
-  "ms": 708,
-  "size": 4030698,
+  "ms": 245,
+  "size": 2779284,
   "err": "",
   "msg": ""
  },
@@ -1861,8 +1861,8 @@
   "path": "/reports/loan-types",
   "tag": "Reports",
   "status": 200,
-  "ms": 16,
-  "size": 242,
+  "ms": 18,
+  "size": 298,
   "err": "",
   "msg": ""
  },
@@ -1870,17 +1870,17 @@
   "path": "/reports/loan-nil-certificate/{memberNo}",
   "tag": "Reports",
   "status": 404,
-  "ms": 10,
+  "ms": 9,
   "size": 221,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:23.088Z\",\"path\":\"/api/v1/reports/loan-nil-certificate/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:28.763Z\",\"path\":\"/api/v1/reports/loan-nil-certificate/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 "
  },
  {
   "path": "/reports/dividend-report",
   "tag": "Reports",
   "status": 200,
-  "ms": 280,
-  "size": 883449,
+  "ms": 90,
+  "size": 885554,
   "err": "",
   "msg": ""
  },
@@ -1888,7 +1888,7 @@
   "path": "/reports/dividend-paid",
   "tag": "Reports",
   "status": 200,
-  "ms": 46,
+  "ms": 17,
   "size": 622,
   "err": "",
   "msg": ""
@@ -1897,8 +1897,8 @@
   "path": "/reports/dividend-warrant",
   "tag": "Reports",
   "status": 200,
-  "ms": 200,
-  "size": 1086110,
+  "ms": 109,
+  "size": 1086114,
   "err": "",
   "msg": ""
  },
@@ -1906,28 +1906,28 @@
   "path": "/reports/interest-list",
   "tag": "Reports",
   "status": 200,
-  "ms": 77,
-  "size": 3607,
+  "ms": 26,
+  "size": 3834,
   "err": "",
   "msg": ""
  },
  {
   "path": "/reports/share-warrant",
   "tag": "Reports",
-  "status": 200,
-  "ms": 8,
-  "size": 127,
+  "status": 400,
+  "ms": 9,
+  "size": 240,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:29.014Z\",\"path\":\"/api/v1/reports/share-warrant\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"From and To memb"
  },
  {
   "path": "/reports/share-certificate",
   "tag": "Reports",
   "status": 404,
-  "ms": 9,
+  "ms": 13,
   "size": 227,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:23.709Z\",\"path\":\"/api/v1/reports/share-certificate?memberNo=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Mem"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:29.027Z\",\"path\":\"/api/v1/reports/share-certificate?memberNo=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Mem"
  },
  {
   "path": "/reports/recurring-details",
@@ -1942,7 +1942,7 @@
   "path": "/reports/lien-account-information",
   "tag": "Reports",
   "status": 200,
-  "ms": 21,
+  "ms": 19,
   "size": 2066,
   "err": "",
   "msg": ""
@@ -1951,7 +1951,7 @@
   "path": "/reports/passbook-printing",
   "tag": "Reports",
   "status": 200,
-  "ms": 39,
+  "ms": 40,
   "size": 349,
   "err": "",
   "msg": ""
@@ -1960,7 +1960,7 @@
   "path": "/reports/schedule",
   "tag": "Reports",
   "status": 200,
-  "ms": 26,
+  "ms": 14,
   "size": 151,
   "err": "",
   "msg": ""
@@ -1969,7 +1969,7 @@
   "path": "/reports/schedule/{id}",
   "tag": "Reports",
   "status": 200,
-  "ms": 16,
+  "ms": 14,
   "size": 352,
   "err": "",
   "msg": ""
@@ -1978,8 +1978,8 @@
   "path": "/reports/balance-sheet",
   "tag": "Reports",
   "status": 200,
-  "ms": 514,
-  "size": 13562,
+  "ms": 693,
+  "size": 13595,
   "err": "",
   "msg": ""
  },
@@ -1987,7 +1987,7 @@
   "path": "/reports/profit-loss",
   "tag": "Reports",
   "status": 200,
-  "ms": 235,
+  "ms": 254,
   "size": 3286,
   "err": "",
   "msg": ""
@@ -1996,7 +1996,7 @@
   "path": "/reports/wings",
   "tag": "Reports",
   "status": 200,
-  "ms": 9,
+  "ms": 10,
   "size": 157,
   "err": "",
   "msg": ""
@@ -2005,7 +2005,7 @@
   "path": "/reports/offices",
   "tag": "Reports",
   "status": 200,
-  "ms": 10,
+  "ms": 12,
   "size": 574,
   "err": "",
   "msg": ""
@@ -2022,20 +2022,20 @@
  {
   "path": "/reports/financial-summary",
   "tag": "Reports",
-  "status": 200,
-  "ms": 2109,
-  "size": 127,
+  "status": 404,
+  "ms": 7,
+  "size": 440,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:30.109Z\",\"path\":\"/api/v1/reports/financial-summary?fromDate=2026-12-01&toDate=2026-12-01&includeOpBal=false&hide"
  },
  {
   "path": "/reports/account-closing",
   "tag": "Reports",
   "status": 400,
-  "ms": 11,
+  "ms": 12,
   "size": 232,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:26.720Z\",\"path\":\"/api/v1/reports/account-closing?year=1&month=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:30.121Z\",\"path\":\"/api/v1/reports/account-closing?year=1&month=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":"
  },
  {
   "path": "/reports/recovery-details",
@@ -2044,13 +2044,13 @@
   "ms": 10,
   "size": 244,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:26.729Z\",\"path\":\"/api/v1/reports/recovery-details?year=1&month=1&memberNo=1\",\"method\":\"GET\",\"error\":\"Bad Request"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:30.132Z\",\"path\":\"/api/v1/reports/recovery-details?year=1&month=1&memberNo=1\",\"method\":\"GET\",\"error\":\"Bad Request"
  },
  {
   "path": "/reports/diagnostic",
   "tag": "Reports",
   "status": 200,
-  "ms": 16,
+  "ms": 18,
   "size": 188,
   "err": "",
   "msg": ""
@@ -2059,16 +2059,16 @@
   "path": "/utilities/search/sb-accounts",
   "tag": "Utilities",
   "status": 403,
-  "ms": 8,
+  "ms": 11,
   "size": 266,
   "err": "",
-  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-04T19:53:26.754Z\",\"path\":\"/api/v1/utilities/search/sb-accounts?memberNo=1\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\""
+  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-16T17:34:30.160Z\",\"path\":\"/api/v1/utilities/search/sb-accounts?memberNo=1\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\""
  },
  {
   "path": "/utilities/calculator/loan-rates",
   "tag": "Utilities",
   "status": 200,
-  "ms": 19,
+  "ms": 20,
   "size": 625,
   "err": "",
   "msg": ""
@@ -2076,27 +2076,27 @@
  {
   "path": "/utilities/calculator/member-eligibility",
   "tag": "Utilities",
-  "status": 200,
-  "ms": 11,
-  "size": 207,
+  "status": 404,
+  "ms": 13,
+  "size": 241,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:30.194Z\",\"path\":\"/api/v1/utilities/calculator/member-eligibility?memberNo=1\",\"method\":\"GET\",\"error\":\"Not Found\","
  },
  {
   "path": "/utilities/member/balance",
   "tag": "Utilities",
-  "status": 200,
-  "ms": 11,
-  "size": 203,
+  "status": 404,
+  "ms": 12,
+  "size": 226,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:30.205Z\",\"path\":\"/api/v1/utilities/member/balance?memberNo=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Memb"
  },
  {
   "path": "/utilities/preferences",
   "tag": "Utilities",
   "status": 200,
-  "ms": 19,
-  "size": 679,
+  "ms": 23,
+  "size": 739,
   "err": "",
   "msg": ""
  },
@@ -2104,7 +2104,7 @@
   "path": "/utilities/system-settings/{key}",
   "tag": "Utilities",
   "status": 200,
-  "ms": 10,
+  "ms": 14,
   "size": 153,
   "err": "",
   "msg": ""
@@ -2113,8 +2113,8 @@
   "path": "/utilities/head-master",
   "tag": "Utilities",
   "status": 200,
-  "ms": 394,
-  "size": 36921,
+  "ms": 496,
+  "size": 36934,
   "err": "",
   "msg": ""
  },
@@ -2131,16 +2131,16 @@
   "path": "/utilities/saving/account/{accountNo}",
   "tag": "Utilities",
   "status": 403,
-  "ms": 8,
+  "ms": 9,
   "size": 253,
   "err": "",
-  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-04T19:53:27.241Z\",\"path\":\"/api/v1/utilities/saving/account/1\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Bank a"
+  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-16T17:34:30.763Z\",\"path\":\"/api/v1/utilities/saving/account/1\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Bank a"
  },
  {
   "path": "/utilities/fd-accounts/member",
   "tag": "Utilities",
   "status": 200,
-  "ms": 14,
+  "ms": 18,
   "size": 151,
   "err": "",
   "msg": ""
@@ -2158,7 +2158,7 @@
   "path": "/utilities/posting-date",
   "tag": "Utilities",
   "status": 200,
-  "ms": 21,
+  "ms": 24,
   "size": 163,
   "err": "",
   "msg": ""
@@ -2167,7 +2167,7 @@
   "path": "/utilities/working-date",
   "tag": "Utilities",
   "status": 200,
-  "ms": 14,
+  "ms": 18,
   "size": 146,
   "err": "",
   "msg": ""
@@ -2176,8 +2176,8 @@
   "path": "/utilities/payment-vouchers/unsigned",
   "tag": "Utilities",
   "status": 200,
-  "ms": 21,
-  "size": 127,
+  "ms": 22,
+  "size": 664,
   "err": "",
   "msg": ""
  },
@@ -2185,19 +2185,19 @@
   "path": "/utilities/payment-voucher/{voucherNo}",
   "tag": "Utilities",
   "status": 404,
-  "ms": 15,
+  "ms": 16,
   "size": 256,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:27.343Z\",\"path\":\"/api/v1/utilities/payment-voucher/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Payment vouc"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:30.878Z\",\"path\":\"/api/v1/utilities/payment-voucher/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Payment vouc"
  },
  {
   "path": "/utilities/fd-rd-sb/accounts",
   "tag": "Utilities",
-  "status": 200,
-  "ms": 16,
-  "size": 151,
+  "status": 400,
+  "ms": 14,
+  "size": 247,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:30.892Z\",\"path\":\"/api/v1/utilities/fd-rd-sb/accounts?memberNo=1&type=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"me"
  },
  {
   "path": "/utilities/head-balance/{code}",
@@ -2212,7 +2212,7 @@
   "path": "/utilities/rd-accounts/holders",
   "tag": "Utilities",
   "status": 200,
-  "ms": 16,
+  "ms": 18,
   "size": 384,
   "err": "",
   "msg": ""
@@ -2221,16 +2221,16 @@
   "path": "/utilities/sb-accounts/holders",
   "tag": "Utilities",
   "status": 403,
-  "ms": 8,
+  "ms": 10,
   "size": 256,
   "err": "",
-  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-04T19:53:27.397Z\",\"path\":\"/api/v1/utilities/sb-accounts/holders\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Ban"
+  "msg": "{\"statusCode\":403,\"timestamp\":\"2026-12-16T17:34:30.934Z\",\"path\":\"/api/v1/utilities/sb-accounts/holders\",\"method\":\"GET\",\"error\":\"Forbidden\",\"message\":\"Saving Ban"
  },
  {
   "path": "/utilities/financial-years",
   "tag": "Utilities",
   "status": 200,
-  "ms": 14,
+  "ms": 16,
   "size": 358,
   "err": "",
   "msg": ""
@@ -2242,13 +2242,13 @@
   "ms": 15,
   "size": 255,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:27.426Z\",\"path\":\"/api/v1/utilities/head-opening-balance?yearcode=2026-27\",\"method\":\"GET\",\"error\":\"Not Found\",\"me"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:30.965Z\",\"path\":\"/api/v1/utilities/head-opening-balance?yearcode=2026-27\",\"method\":\"GET\",\"error\":\"Not Found\",\"me"
  },
  {
   "path": "/utilities/deposit-loan-slabs",
   "tag": "Utilities",
   "status": 200,
-  "ms": 14,
+  "ms": 16,
   "size": 151,
   "err": "",
   "msg": ""
@@ -2257,7 +2257,7 @@
   "path": "/utilities/demand-print-order",
   "tag": "Utilities",
   "status": 200,
-  "ms": 15,
+  "ms": 18,
   "size": 151,
   "err": "",
   "msg": ""
@@ -2266,8 +2266,8 @@
   "path": "/utilities/business-rules",
   "tag": "Utilities",
   "status": 200,
-  "ms": 28,
-  "size": 3683,
+  "ms": 22,
+  "size": 3763,
   "err": "",
   "msg": ""
  },
@@ -2275,7 +2275,7 @@
   "path": "/utilities/financial-year/current",
   "tag": "Utilities",
   "status": 200,
-  "ms": 15,
+  "ms": 16,
   "size": 239,
   "err": "",
   "msg": ""
@@ -2284,7 +2284,7 @@
   "path": "/society-calculator/rules",
   "tag": "Society Calculator",
   "status": 200,
-  "ms": 16,
+  "ms": 13,
   "size": 981,
   "err": "",
   "msg": ""
@@ -2293,8 +2293,8 @@
   "path": "/search/global",
   "tag": "Search",
   "status": 200,
-  "ms": 238,
-  "size": 11868,
+  "ms": 336,
+  "size": 11899,
   "err": "",
   "msg": ""
  },
@@ -2302,7 +2302,7 @@
   "path": "/search/suggestions",
   "tag": "Search",
   "status": 200,
-  "ms": 8,
+  "ms": 14,
   "size": 151,
   "err": "",
   "msg": ""
@@ -2311,8 +2311,8 @@
   "path": "/backup/list",
   "tag": "Database Backup",
   "status": 200,
-  "ms": 17,
-  "size": 2355,
+  "ms": 22,
+  "size": 6048,
   "err": "",
   "msg": ""
  },
@@ -2320,7 +2320,7 @@
   "path": "/backup/test-connection",
   "tag": "Database Backup",
   "status": 200,
-  "ms": 230,
+  "ms": 361,
   "size": 186,
   "err": "",
   "msg": ""
@@ -2329,7 +2329,7 @@
   "path": "/backup/database-info",
   "tag": "Database Backup",
   "status": 200,
-  "ms": 9,
+  "ms": 15,
   "size": 210,
   "err": "",
   "msg": ""
@@ -2338,8 +2338,8 @@
   "path": "/interest/history",
   "tag": "Interest Management",
   "status": 200,
-  "ms": 14,
-  "size": 596,
+  "ms": 27,
+  "size": 1293,
   "err": "",
   "msg": ""
  },
@@ -2347,7 +2347,7 @@
   "path": "/interest/current-rate",
   "tag": "Interest Management",
   "status": 200,
-  "ms": 12,
+  "ms": 15,
   "size": 142,
   "err": "",
   "msg": ""
@@ -2355,23 +2355,23 @@
  {
   "path": "/cashbook/report",
   "status": 200,
-  "ms": 423,
-  "size": 334,
+  "ms": 378,
+  "size": 348,
   "err": "",
   "msg": ""
  },
  {
   "path": "/cashbook/members/active",
   "status": 200,
-  "ms": 271,
-  "size": 645234,
+  "ms": 139,
+  "size": 650062,
   "err": "",
   "msg": ""
  },
  {
   "path": "/cashbook/interest-rate",
   "status": 200,
-  "ms": 19,
+  "ms": 26,
   "size": 206,
   "err": "",
   "msg": ""
@@ -2379,7 +2379,7 @@
  {
   "path": "/cashbook/member/balance",
   "status": 200,
-  "ms": 26,
+  "ms": 21,
   "size": 210,
   "err": "",
   "msg": ""
@@ -2387,7 +2387,7 @@
  {
   "path": "/cashbook/transactions",
   "status": 200,
-  "ms": 16,
+  "ms": 22,
   "size": 197,
   "err": "",
   "msg": ""
@@ -2395,15 +2395,15 @@
  {
   "path": "/daybook/report",
   "status": 200,
-  "ms": 459,
-  "size": 422,
+  "ms": 668,
+  "size": 428,
   "err": "",
   "msg": ""
  },
  {
   "path": "/daybook/report/sb",
   "status": 200,
-  "ms": 11,
+  "ms": 17,
   "size": 473,
   "err": "",
   "msg": ""
@@ -2411,15 +2411,15 @@
  {
   "path": "/daybook/active-members",
   "status": 200,
-  "ms": 235,
-  "size": 534234,
+  "ms": 114,
+  "size": 538233,
   "err": "",
   "msg": ""
  },
  {
   "path": "/daybook/interest-rate",
   "status": 200,
-  "ms": 12,
+  "ms": 16,
   "size": 216,
   "err": "",
   "msg": ""
@@ -2427,18 +2427,18 @@
  {
   "path": "/consolidation/report",
   "status": 200,
-  "ms": 387,
-  "size": 475,
+  "ms": 399,
+  "size": 487,
   "err": "",
   "msg": ""
  },
  {
   "path": "/member-ledger/report",
   "status": 404,
-  "ms": 13,
+  "ms": 18,
   "size": 287,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:29.914Z\",\"path\":\"/api/v1/member-ledger/report?memberNumber=1&headCode=1&fromDate=2026-12-01&toDate=2026-12-01\",\""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:33.658Z\",\"path\":\"/api/v1/member-ledger/report?memberNumber=1&headCode=1&fromDate=2026-12-01&toDate=2026-12-01\",\""
  },
  {
   "path": "/member-ledger/detail-report",
@@ -2446,20 +2446,20 @@
   "ms": 12,
   "size": 283,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:29.926Z\",\"path\":\"/api/v1/member-ledger/detail-report?memberNumber=1&fromDate=2026-12-01&toDate=2026-12-01\",\"meth"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:33.671Z\",\"path\":\"/api/v1/member-ledger/detail-report?memberNumber=1&fromDate=2026-12-01&toDate=2026-12-01\",\"meth"
  },
  {
   "path": "/member-ledger/detail-columnar",
   "status": 404,
-  "ms": 11,
+  "ms": 13,
   "size": 285,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:29.937Z\",\"path\":\"/api/v1/member-ledger/detail-columnar?memberNumber=1&fromDate=2026-12-01&toDate=2026-12-01\",\"me"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:33.684Z\",\"path\":\"/api/v1/member-ledger/detail-columnar?memberNumber=1&fromDate=2026-12-01&toDate=2026-12-01\",\"me"
  },
  {
   "path": "/member-ledger/validate-member",
   "status": 200,
-  "ms": 8,
+  "ms": 15,
   "size": 160,
   "err": "",
   "msg": ""
@@ -2467,7 +2467,7 @@
  {
   "path": "/member-ledger/member-context",
   "status": 200,
-  "ms": 17,
+  "ms": 19,
   "size": 14149,
   "err": "",
   "msg": ""
@@ -2475,7 +2475,7 @@
  {
   "path": "/member-ledger/head-masters",
   "status": 200,
-  "ms": 12,
+  "ms": 20,
   "size": 8377,
   "err": "",
   "msg": ""
@@ -2487,13 +2487,13 @@
   "ms": 12,
   "size": 264,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:29.986Z\",\"path\":\"/api/v1/general-ledger/report?headCode=1&fromDate=2026-12-01&toDate=2026-12-01\",\"method\":\"GET\","
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:33.750Z\",\"path\":\"/api/v1/general-ledger/report?headCode=1&fromDate=2026-12-01&toDate=2026-12-01\",\"method\":\"GET\","
  },
  {
   "path": "/general-ledger/head-masters",
   "tag": "general-ledger",
   "status": 200,
-  "ms": 13,
+  "ms": 16,
   "size": 14302,
   "err": "",
   "msg": ""
@@ -2502,14 +2502,14 @@
   "path": "/print-voucher/list/all",
   "status": 200,
   "ms": 16,
-  "size": 2249,
+  "size": 6877,
   "err": "",
   "msg": ""
  },
  {
   "path": "/print-voucher/list/by-date",
   "status": 200,
-  "ms": 11,
+  "ms": 12,
   "size": 127,
   "err": "",
   "msg": ""
@@ -2517,15 +2517,15 @@
  {
   "path": "/print-voucher/journal/list/all",
   "status": 200,
-  "ms": 240,
-  "size": 270517,
+  "ms": 159,
+  "size": 270688,
   "err": "",
   "msg": ""
  },
  {
   "path": "/print-voucher/journal/list/by-date",
   "status": 200,
-  "ms": 13,
+  "ms": 9,
   "size": 127,
   "err": "",
   "msg": ""
@@ -2533,23 +2533,23 @@
  {
   "path": "/print-voucher/journal/{voucherNo}",
   "status": 404,
-  "ms": 21,
+  "ms": 12,
   "size": 239,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:30.300Z\",\"path\":\"/api/v1/print-voucher/journal/1?date=2026-12-01\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:33.974Z\",\"path\":\"/api/v1/print-voucher/journal/1?date=2026-12-01\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\""
  },
  {
   "path": "/print-voucher/{voucherNo}",
   "status": 404,
-  "ms": 12,
+  "ms": 17,
   "size": 223,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:30.312Z\",\"path\":\"/api/v1/print-voucher/1?date=2026-12-01\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Voucher "
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:33.991Z\",\"path\":\"/api/v1/print-voucher/1?date=2026-12-01\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Voucher "
  },
  {
   "path": "/jotting-report/head-masters",
   "status": 200,
-  "ms": 17,
+  "ms": 18,
   "size": 14230,
   "err": "",
   "msg": ""
@@ -2557,7 +2557,7 @@
  {
   "path": "/jotting-report/wings",
   "status": 200,
-  "ms": 50,
+  "ms": 12,
   "size": 145,
   "err": "",
   "msg": ""
@@ -2565,8 +2565,8 @@
  {
   "path": "/jotting-report/offices",
   "status": 200,
-  "ms": 14,
-  "size": 294,
+  "ms": 18,
+  "size": 315,
   "err": "",
   "msg": ""
  },
@@ -2582,7 +2582,7 @@
   "path": "/report-head-order",
   "tag": "Report Head Order",
   "status": 200,
-  "ms": 30,
+  "ms": 22,
   "size": 13223,
   "err": "",
   "msg": ""
@@ -2590,16 +2590,16 @@
  {
   "path": "/license/status",
   "status": 200,
-  "ms": 10,
-  "size": 420,
+  "ms": 4,
+  "size": 505,
   "err": "",
   "msg": ""
  },
  {
   "path": "/license/list",
   "status": 200,
-  "ms": 19,
-  "size": 3846,
+  "ms": 23,
+  "size": 4696,
   "err": "",
   "msg": ""
  },
@@ -2616,8 +2616,8 @@
   "path": "/dashboard-notices/access",
   "tag": "Dashboard Notices",
   "status": 200,
-  "ms": 9,
-  "size": 219,
+  "ms": 11,
+  "size": 217,
   "err": "",
   "msg": ""
  },
@@ -2625,8 +2625,8 @@
   "path": "/dashboard-summary",
   "tag": "Dashboard Summary",
   "status": 200,
-  "ms": 37,
-  "size": 1504,
+  "ms": 40,
+  "size": 1501,
   "err": "",
   "msg": ""
  },
@@ -2634,8 +2634,8 @@
   "path": "/dashboard-summary/cash-trend",
   "tag": "Dashboard Summary",
   "status": 200,
-  "ms": 21,
-  "size": 216,
+  "ms": 24,
+  "size": 222,
   "err": "",
   "msg": ""
  },
@@ -2643,8 +2643,8 @@
   "path": "/easter-eggs/me",
   "tag": "Easter eggs",
   "status": 200,
-  "ms": 16,
-  "size": 208,
+  "ms": 21,
+  "size": 234,
   "err": "",
   "msg": ""
  },
@@ -2652,8 +2652,8 @@
   "path": "/alert-settings",
   "tag": "Alert Settings",
   "status": 200,
-  "ms": 16,
-  "size": 5851,
+  "ms": 20,
+  "size": 9760,
   "err": "",
   "msg": ""
  },
@@ -2661,8 +2661,8 @@
   "path": "/alert-settings/online",
   "tag": "Alert Settings",
   "status": 200,
-  "ms": 22,
-  "size": 535,
+  "ms": 17,
+  "size": 320,
   "err": "",
   "msg": ""
  },
@@ -2670,25 +2670,25 @@
   "path": "/support-queries/mine",
   "tag": "Support Queries",
   "status": 200,
-  "ms": 18,
-  "size": 785,
+  "ms": 22,
+  "size": 4079,
   "err": "",
   "msg": ""
  },
  {
   "path": "/support-queries/admin/all",
   "tag": "Support Queries",
-  "status": 200,
-  "ms": 18,
-  "size": 127,
+  "status": 400,
+  "ms": 15,
+  "size": 268,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:34.290Z\",\"path\":\"/api/v1/support-queries/admin/all?status=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"sta"
  },
  {
   "path": "/support-queries/{id}/history",
   "tag": "Support Queries",
   "status": 200,
-  "ms": 19,
+  "ms": 30,
   "size": 364,
   "err": "",
   "msg": ""
@@ -2697,7 +2697,7 @@
   "path": "/support-queries/{id}",
   "tag": "Support Queries",
   "status": 200,
-  "ms": 12,
+  "ms": 17,
   "size": 854,
   "err": "",
   "msg": ""
@@ -2706,7 +2706,7 @@
   "path": "/mobile/status",
   "tag": "Mobile",
   "status": 200,
-  "ms": 66,
+  "ms": 70,
   "size": 536,
   "err": "",
   "msg": ""
@@ -2715,7 +2715,7 @@
   "path": "/mobile/config",
   "tag": "Mobile",
   "status": 200,
-  "ms": 17,
+  "ms": 16,
   "size": 407,
   "err": "",
   "msg": ""
@@ -2724,7 +2724,7 @@
   "path": "/mobile/auth/activation-request/status",
   "tag": "Mobile auth",
   "status": 200,
-  "ms": 230,
+  "ms": 229,
   "size": 142,
   "err": "",
   "msg": ""
@@ -2733,124 +2733,124 @@
   "path": "/mobile/auth/devices",
   "tag": "Mobile auth",
   "status": 401,
-  "ms": 517,
+  "ms": 373,
   "size": 218,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:31.502Z\",\"path\":\"/api/v1/mobile/auth/devices\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in ag"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:35.025Z\",\"path\":\"/api/v1/mobile/auth/devices\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in ag"
  },
  {
   "path": "/mobile/home",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 485,
+  "ms": 355,
   "size": 210,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:31.988Z\",\"path\":\"/api/v1/mobile/home\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\",\"re"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:35.379Z\",\"path\":\"/api/v1/mobile/home\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\",\"re"
  },
  {
   "path": "/mobile/profile",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 487,
+  "ms": 350,
   "size": 213,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:32.475Z\",\"path\":\"/api/v1/mobile/profile\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\","
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:35.730Z\",\"path\":\"/api/v1/mobile/profile\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\","
  },
  {
   "path": "/mobile/accounts",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 474,
+  "ms": 358,
   "size": 214,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:32.949Z\",\"path\":\"/api/v1/mobile/accounts\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\""
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:36.087Z\",\"path\":\"/api/v1/mobile/accounts\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\""
  },
  {
   "path": "/mobile/loans",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 484,
+  "ms": 356,
   "size": 211,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:33.433Z\",\"path\":\"/api/v1/mobile/loans\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\",\"r"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:36.443Z\",\"path\":\"/api/v1/mobile/loans\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\",\"r"
  },
  {
   "path": "/mobile/loans/{loanType}/{caseNo}",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 489,
+  "ms": 372,
   "size": 215,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:33.922Z\",\"path\":\"/api/v1/mobile/loans/1/1\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:36.816Z\",\"path\":\"/api/v1/mobile/loans/1/1\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again"
  },
  {
   "path": "/mobile/loans/{loanType}/{caseNo}/schedule",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 522,
+  "ms": 357,
   "size": 224,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:34.444Z\",\"path\":\"/api/v1/mobile/loans/1/1/schedule\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:37.173Z\",\"path\":\"/api/v1/mobile/loans/1/1/schedule\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign"
  },
  {
   "path": "/mobile/loans/{loanType}/{caseNo}/payments",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 469,
+  "ms": 355,
   "size": 224,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:34.913Z\",\"path\":\"/api/v1/mobile/loans/1/1/payments\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:37.528Z\",\"path\":\"/api/v1/mobile/loans/1/1/payments\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign"
  },
  {
   "path": "/mobile/ledger",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 468,
+  "ms": 357,
   "size": 242,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:35.381Z\",\"path\":\"/api/v1/mobile/ledger?from=2026-12-01&to=2026-12-01\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"mes"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:37.885Z\",\"path\":\"/api/v1/mobile/ledger?from=2026-12-01&to=2026-12-01\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"mes"
  },
  {
   "path": "/mobile/statements/ledger",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 470,
+  "ms": 356,
   "size": 253,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:35.851Z\",\"path\":\"/api/v1/mobile/statements/ledger?from=2026-12-01&to=2026-12-01\",\"method\":\"GET\",\"error\":\"Unautho"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:38.241Z\",\"path\":\"/api/v1/mobile/statements/ledger?from=2026-12-01&to=2026-12-01\",\"method\":\"GET\",\"error\":\"Unautho"
  },
  {
   "path": "/mobile/notices",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 469,
+  "ms": 358,
   "size": 213,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:36.320Z\",\"path\":\"/api/v1/mobile/notices\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\","
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:38.599Z\",\"path\":\"/api/v1/mobile/notices\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign in again\","
  },
  {
   "path": "/mobile/calendar/upcoming",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 470,
+  "ms": 341,
   "size": 223,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:36.790Z\",\"path\":\"/api/v1/mobile/calendar/upcoming\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign "
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:38.940Z\",\"path\":\"/api/v1/mobile/calendar/upcoming\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please sign "
  },
  {
   "path": "/mobile/calendar",
   "tag": "Mobile member data",
   "status": 401,
-  "ms": 469,
+  "ms": 344,
   "size": 229,
   "err": "",
-  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-04T19:53:37.259Z\",\"path\":\"/api/v1/mobile/calendar?year=1&month=1\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please"
+  "msg": "{\"statusCode\":401,\"timestamp\":\"2026-12-16T17:34:39.284Z\",\"path\":\"/api/v1/mobile/calendar?year=1&month=1\",\"method\":\"GET\",\"error\":\"Unauthorized\",\"message\":\"Please"
  },
  {
   "path": "/admin/mobile/members",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 8,
+  "ms": 15,
   "size": 127,
   "err": "",
   "msg": ""
@@ -2859,17 +2859,17 @@
   "path": "/admin/mobile/members/{mbno}",
   "tag": "Mobile Control Center",
   "status": 404,
-  "ms": 15,
+  "ms": 23,
   "size": 211,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:37.282Z\",\"path\":\"/api/v1/admin/mobile/members/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member not found\""
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:39.321Z\",\"path\":\"/api/v1/admin/mobile/members/1\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member not found\""
  },
  {
   "path": "/admin/mobile/phone-quality",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 102,
-  "size": 596,
+  "ms": 228,
+  "size": 597,
   "err": "",
   "msg": ""
  },
@@ -2877,7 +2877,7 @@
   "path": "/admin/mobile/phone-quality/members",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 51,
+  "ms": 69,
   "size": 7399,
   "err": "",
   "msg": ""
@@ -2886,7 +2886,7 @@
   "path": "/admin/mobile/activation-requests",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 17,
+  "ms": 19,
   "size": 127,
   "err": "",
   "msg": ""
@@ -2895,7 +2895,7 @@
   "path": "/admin/mobile/features",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 60,
+  "ms": 67,
   "size": 2291,
   "err": "",
   "msg": ""
@@ -2904,8 +2904,8 @@
   "path": "/admin/mobile/audit",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 21,
-  "size": 15989,
+  "ms": 27,
+  "size": 29281,
   "err": "",
   "msg": ""
  },
@@ -2913,8 +2913,8 @@
   "path": "/admin/mobile/audit/export",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 31,
-  "size": 8795,
+  "ms": 29,
+  "size": 17617,
   "err": "",
   "msg": ""
  },
@@ -2922,7 +2922,7 @@
   "path": "/admin/mobile/monitors",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 70,
+  "ms": 101,
   "size": 311,
   "err": "",
   "msg": ""
@@ -2931,7 +2931,7 @@
   "path": "/admin/mobile/blocklist",
   "tag": "Mobile Control Center",
   "status": 200,
-  "ms": 10,
+  "ms": 15,
   "size": 127,
   "err": "",
   "msg": ""
@@ -2940,7 +2940,7 @@
   "path": "/system-update/status",
   "tag": "System Update",
   "status": 200,
-  "ms": 58,
+  "ms": 140,
   "size": 429,
   "err": "",
   "msg": ""
@@ -2949,16 +2949,16 @@
   "path": "/system-update/remote/check",
   "tag": "System Update",
   "status": 400,
-  "ms": 13,
+  "ms": 17,
   "size": 320,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:37.715Z\",\"path\":\"/api/v1/system-update/remote/check\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"No update t"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:40.033Z\",\"path\":\"/api/v1/system-update/remote/check\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"No update t"
  },
  {
   "path": "/system-update/remote/progress",
   "tag": "System Update",
   "status": 200,
-  "ms": 13,
+  "ms": 21,
   "size": 164,
   "err": "",
   "msg": ""
@@ -2967,8 +2967,8 @@
   "path": "/onboarding/status",
   "tag": "Onboarding",
   "status": 200,
-  "ms": 21,
-  "size": 358,
+  "ms": 25,
+  "size": 381,
   "err": "",
   "msg": ""
  },
@@ -2977,7 +2977,7 @@
   "tag": "Onboarding",
   "status": 200,
   "ms": 22,
-  "size": 417,
+  "size": 412,
   "err": "",
   "msg": ""
  },
@@ -2986,7 +2986,7 @@
   "tag": "Onboarding",
   "status": 200,
   "ms": 31,
-  "size": 2283,
+  "size": 3244,
   "err": "",
   "msg": ""
  },
@@ -2994,8 +2994,8 @@
   "path": "/onboarding/profile",
   "tag": "Onboarding",
   "status": 200,
-  "ms": 19,
-  "size": 305,
+  "ms": 17,
+  "size": 331,
   "err": "",
   "msg": ""
  },
@@ -3003,7 +3003,7 @@
   "path": "/onboarding/terms",
   "tag": "Onboarding",
   "status": 200,
-  "ms": 17,
+  "ms": 21,
   "size": 1259,
   "err": "",
   "msg": ""
@@ -3012,7 +3012,7 @@
   "path": "/member-status/summary",
   "tag": "Member Status",
   "status": 200,
-  "ms": 31,
+  "ms": 49,
   "size": 217,
   "err": "",
   "msg": ""
@@ -3024,22 +3024,22 @@
   "ms": 15,
   "size": 287,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:37.884Z\",\"path\":\"/api/v1/member-status/list?category=1&months=1&search=1&limit=1&offset=1\",\"method\":\"GET\",\"error"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:40.235Z\",\"path\":\"/api/v1/member-status/list?category=1&months=1&search=1&limit=1&offset=1\",\"method\":\"GET\",\"error"
  },
  {
   "path": "/member-status/{memberNo}/check",
   "tag": "Member Status",
   "status": 404,
-  "ms": 22,
+  "ms": 23,
   "size": 212,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:37.905Z\",\"path\":\"/api/v1/member-status/1/check\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:40.258Z\",\"path\":\"/api/v1/member-status/1/check\",\"method\":\"GET\",\"error\":\"Not Found\",\"message\":\"Member 1 not found"
  },
  {
   "path": "/member-status/{memberNo}/history",
   "tag": "Member Status",
   "status": 200,
-  "ms": 16,
+  "ms": 19,
   "size": 151,
   "err": "",
   "msg": ""
@@ -3048,7 +3048,7 @@
   "path": "/group-insurance/context",
   "tag": "Group Insurance",
   "status": 200,
-  "ms": 18,
+  "ms": 24,
   "size": 407,
   "err": "",
   "msg": ""
@@ -3057,34 +3057,34 @@
   "path": "/group-insurance/runs/{id}",
   "tag": "Group Insurance",
   "status": 404,
-  "ms": 14,
+  "ms": 18,
   "size": 234,
   "err": "",
-  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-04T19:53:37.954Z\",\"path\":\"/api/v1/group-insurance/runs/1?search=1&limit=1&offset=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"m"
+  "msg": "{\"statusCode\":404,\"timestamp\":\"2026-12-16T17:34:40.319Z\",\"path\":\"/api/v1/group-insurance/runs/1?search=1&limit=1&offset=1\",\"method\":\"GET\",\"error\":\"Not Found\",\"m"
  },
  {
   "path": "/notification-centre/summary",
   "tag": "Notification Centre",
   "status": 200,
-  "ms": 42,
-  "size": 629,
+  "ms": 33,
+  "size": 595,
   "err": "",
   "msg": ""
  },
  {
   "path": "/notification-centre/list",
   "tag": "Notification Centre",
-  "status": 200,
-  "ms": 29,
-  "size": 191,
+  "status": 400,
+  "ms": 16,
+  "size": 303,
   "err": "",
-  "msg": ""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:40.367Z\",\"path\":\"/api/v1/notification-centre/list?status=1&kind=1&severity=1&unreadOnly=1&search=1&limit=1&offse"
  },
  {
   "path": "/society-calendar/access",
   "tag": "Society Calendar",
   "status": 200,
-  "ms": 11,
+  "ms": 10,
   "size": 285,
   "err": "",
   "msg": ""
@@ -3093,7 +3093,7 @@
   "path": "/society-calendar/upcoming",
   "tag": "Society Calendar",
   "status": 200,
-  "ms": 16,
+  "ms": 15,
   "size": 127,
   "err": "",
   "msg": ""
@@ -3102,27 +3102,27 @@
   "path": "/society-calendar/month",
   "tag": "Society Calendar",
   "status": 400,
-  "ms": 9,
+  "ms": 11,
   "size": 256,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:38.061Z\",\"path\":\"/api/v1/society-calendar/month?year=2026-27&month=1&all=1\",\"method\":\"GET\",\"error\":\"Bad Request\""
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:40.404Z\",\"path\":\"/api/v1/society-calendar/month?year=2026-27&month=1&all=1\",\"method\":\"GET\",\"error\":\"Bad Request\""
  },
  {
   "path": "/society-calendar/holidays",
   "tag": "Society Calendar",
   "status": 400,
-  "ms": 9,
+  "ms": 12,
   "size": 251,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:38.070Z\",\"path\":\"/api/v1/society-calendar/holidays?year=2026-27&all=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"mes"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:40.416Z\",\"path\":\"/api/v1/society-calendar/holidays?year=2026-27&all=1\",\"method\":\"GET\",\"error\":\"Bad Request\",\"mes"
  },
  {
   "path": "/society-calendar/manage",
   "tag": "Society Calendar",
   "status": 400,
-  "ms": 11,
+  "ms": 10,
   "size": 243,
   "err": "",
-  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-04T19:53:38.081Z\",\"path\":\"/api/v1/society-calendar/manage?year=2026-27\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"y"
+  "msg": "{\"statusCode\":400,\"timestamp\":\"2026-12-16T17:34:40.426Z\",\"path\":\"/api/v1/society-calendar/manage?year=2026-27\",\"method\":\"GET\",\"error\":\"Bad Request\",\"message\":\"y"
  }
 ]

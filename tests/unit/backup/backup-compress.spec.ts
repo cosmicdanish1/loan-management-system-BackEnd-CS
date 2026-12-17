@@ -1,3 +1,5 @@
+// ES-1094: the backup code no longer falls back to a built-in key, so the tests supply one
+process.env.BACKUP_ENCRYPTION_KEY = process.env.BACKUP_ENCRYPTION_KEY || 'test-backup-key';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';

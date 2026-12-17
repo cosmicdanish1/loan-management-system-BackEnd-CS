@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { rdMemo } from './rd-memo';
 import { DataSource } from 'typeorm';
 import { RdRules, RD_RULE_DEFAULTS } from './rd-business-rules';
 
@@ -22,6 +23,10 @@ export class RdRulesService {
     constructor(private readonly dataSource: DataSource) { }
 
     async getRule<K extends keyof RdRules>(key: K): Promise<RdRules[K]> {
+        return rdMemo(`rule:${String(key)}`, () => this.readRule(key)); // ES-1040: once per preview batch
+    }
+
+    private async readRule<K extends keyof RdRules>(key: K): Promise<RdRules[K]> {
         const fallback = RD_RULE_DEFAULTS[key];
         try {
             const rows = await this.dataSource.query(

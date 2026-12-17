@@ -5,6 +5,7 @@ const build = (opts: {
   existing?: string[]; // members that already have demand for the month (ES-759)
   members?: any[];
   loans?: any[];
+  refused?: any[]; // loans left out because the instalment is not a sensible amount (ES-1070)
   failOn?: string;
 } = {}) => {
   const calls: Array<{ sql: string; params?: any[] }> = [];
@@ -20,6 +21,7 @@ const build = (opts: {
       if (sql.includes('LOCK TABLE')) return [];
       if (sql.includes('DISTINCT CAST(mbno')) return (opts.existing ?? []).map((m) => ({ mbno: m }));
       if (sql.includes('FROM member_master')) return opts.members ?? [];
+      if (sql.includes('FROM loan_master') && sql.includes('loancaseno')) return opts.refused ?? [];
       if (sql.includes('FROM loan_master')) return opts.loans ?? [];
       if (sql.includes('MAX(dmnd_srno)')) return [{ next_serial: '5' }];
       return [];
@@ -84,7 +86,7 @@ describe('DemandGenerationService generation', () => {
     expect(result.message).toBe('Successfully generated demand for 1 members for APR 2026.');
     const inserts = calls.filter(({ sql }) => sql.includes('INSERT INTO demand_master'));
     expect(inserts).toHaveLength(1);
-    expect(inserts[0].params).toEqual([4, 2026, '1001', '1', 5, 450.5]);
+    expect(inserts[0].params).toEqual([4, 2026, '1001', '1', 5, 450.5, 0, 0, 0, 450.5]);
   });
 
   it('scopes generation to the supplied member list', async () => {
@@ -105,5 +107,31 @@ describe('DemandGenerationService generation', () => {
     await expect(service.generateDemand(dto())).rejects.toThrow(/Failed to generate demand/);
     expect(qr.rollbackTransaction).toHaveBeenCalled();
     expect(qr.release).toHaveBeenCalled();
+  });
+});
+
+describe('ES-1070: generation splits by loan type and leaves out nonsense instalments', () => {
+  it('puts each loan type instalment in its own column and the total on the row', async () => {
+    const { service, calls } = build({
+      members: [{ mbno: 1001, officeno: '1' }],
+      loans: [{ mbno: '1001', kind: 'rln', total_emi: '1000' }, { mbno: '1001', kind: 'eln', total_emi: '250.5' }, { mbno: '1001', kind: 'aln', total_emi: '100' }],
+    });
+    await service.generateDemand(dto());
+    const ins = calls.find((c) => c.sql.includes('INSERT INTO demand_master'))!;
+    // [month, year, mbno, office, serial, rln, eln, aln, mln, total]
+    expect(ins.params!.slice(5)).toEqual([1000, 250.5, 100, 0, 1350.5]);
+  });
+
+  it('asks only for loans with an instalment up to the maximum and reports the refused ones', async () => {
+    const { service, calls } = build({
+      members: [{ mbno: 1001, officeno: '1' }],
+      loans: [{ mbno: '1001', kind: 'rln', total_emi: '500' }],
+      refused: [{ loancaseno: 889380, mbno: '1002', instal_amt: '99999999' }],
+    });
+    const r: any = await service.generateDemand(dto());
+    const q = calls.find((c) => c.sql.includes('FROM loan_master') && !c.sql.includes('loancaseno'))!;
+    expect(q.sql).toMatch(/instal_amt > 0 AND instal_amt <= 10000000/);
+    expect(r.refusedLoans).toEqual([{ loancaseno: '889380', mbno: '1002', instalment: 99999999 }]);
+    expect(r.message).toContain('889380');
   });
 });

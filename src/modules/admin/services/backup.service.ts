@@ -16,6 +16,7 @@ import * as zlib from 'zlib';
 import { Writable } from 'stream';
 import { LOG_TABLES_DUMP_ARG } from '../../shared/utils/backup-excludes';
 import { writeRestorableCopy } from '../../shared/utils/restore-filter';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { compressionOn, fileIsGzip, gunzipFile, gzipFile, gzipHead, gzipIsWhole, looksGzip, pipe } from '../../shared/utils/backup-compress';
 
 const execAsync = promisify(exec);
@@ -147,6 +148,7 @@ export class BackupService {
       await this.saveBackupMetadata(result);
 
       this.logger.log(`Database backup created successfully: ${finalName} (${stats.size} bytes)`);
+      AuditLogService.record('BACKUP_TAKEN', 'system', `Backup ${finalName} created (${stats.size} bytes)`);
       return result;
     } catch (error) {
       this.logger.error('Database backup failed:', error);
@@ -253,6 +255,7 @@ export class BackupService {
       };
 
       this.logger.log(`Database restored successfully from: ${backupFilename}`);
+      AuditLogService.record('BACKUP_RESTORED', 'system', `Database restored from ${backupFilename}`);
       return result;
     } catch (error) {
       this.logger.error('Database restore failed:', error);
@@ -403,7 +406,9 @@ export class BackupService {
   }
 
   private backupKey(): Buffer {
-    return crypto.createHash('sha256').update(process.env.BACKUP_ENCRYPTION_KEY || 'default_secret_key').digest();
+    const k = process.env.BACKUP_ENCRYPTION_KEY;
+    if (!k || !k.trim()) throw new Error('BACKUP_ENCRYPTION_KEY is not set in the server settings'); // ES-1094: no built-in fallback key
+    return crypto.createHash('sha256').update(k).digest();
   }
 
   private async verifyEncryptedBackup(file: string, size: number, deep: boolean): Promise<boolean> {
@@ -507,7 +512,7 @@ export class BackupService {
   }
 
   private async decryptBackupFile(inputPath: string, outputPath: string): Promise<void> {
-    const key = crypto.createHash('sha256').update(process.env.BACKUP_ENCRYPTION_KEY || 'default_secret_key').digest();
+    const key = this.backupKey();
     const fh = await fs.promises.open(inputPath, 'r');
     const iv = Buffer.alloc(16);
     try {

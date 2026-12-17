@@ -1,7 +1,7 @@
 {
  "suite": "03-loan",
- "ranAt": "2026-12-04T11:10:24.264Z",
- "seconds": 1.209,
+ "ranAt": "2026-12-16T17:35:52.120Z",
+ "seconds": 1.484,
  "total": 30,
  "failed": 0,
  "results": [
@@ -45,67 +45,67 @@
    "id": "LN-07",
    "title": "Negative principal: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.462Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.005Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-08",
    "title": "Zero tenure (divide by zero): rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.497Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.029Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-09",
    "title": "Negative tenure: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.526Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.045Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-10",
    "title": "Negative rate: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.550Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.071Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-11",
    "title": "String instead of numbers: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.573Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.086Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-12",
    "title": "Missing fields: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.604Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.106Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-13",
    "title": "Null fields: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.634Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.124Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-14",
    "title": "Huge principal 1e15: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.668Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.143Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-15",
    "title": "Tenure 100000 months (CPU / response size): rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.695Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.156Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-16",
    "title": "Rate 1e6 %: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.718Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.170Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-17",
    "title": "Fractional tenure 12.5: rejected with 400 (no 5xx, no NaN/Infinity, no nonsense 2xx)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:23.737Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:51.190Z\",\"path\":\"/api/v1/loans/calculate-emi\",\"method\":\"POST\",\"error\":\"Bad Request\",\"message"
   },
   {
    "id": "LN-18",
@@ -127,7 +127,7 @@
   },
   {
    "id": "LN-21",
-   "title": "Master, history and summary respond without 5xx for 1 sanctioned cases",
+   "title": "Master, history and summary respond without 5xx for 8 sanctioned cases",
    "ok": true,
    "detail": ""
   },
@@ -141,7 +141,7 @@
    "id": "LN-23",
    "title": "Early-closure quote is read-only and repeatable",
    "ok": true,
-   "detail": "201/201"
+   "detail": "200/200"
   },
   {
    "id": "LN-24",
@@ -153,19 +153,19 @@
    "id": "LN-25",
    "title": "Quote with wrong member for the case -> 4xx, not another member's data (ES-212 class)",
    "ok": true,
-   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-04T11:10:24.177Z\",\"path\":\"/api/v1/loans/early-closure/quote/2"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:52.012Z\",\"path\":\"/api/v1/loans/early-closure/quote/2"
   },
   {
    "id": "LN-26",
    "title": "Eligibility with negative amount / unknown loan type -> no 5xx",
    "ok": true,
-   "detail": "200 {\"success\":true,\"statusCode\":200,\"message\":\"Operation completed successfully\",\"data\":{\"ruleApplies\":"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:52.034Z\",\"path\":\"/api/v1/loans/eligibility/610031849"
   },
   {
    "id": "LN-27",
    "title": "Eligibility with out-of-range member number -> no 5xx",
    "ok": true,
-   "detail": "200 {\"success\":true,\"statusCode\":200,\"message\":\"Operation completed successfully\",\"data\":{\"ruleApplies\":"
+   "detail": "400 {\"statusCode\":400,\"timestamp\":\"2026-12-16T17:35:52.049Z\",\"path\":\"/api/v1/loans/eligibility/999999999"
   },
   {
    "id": "LN-28",

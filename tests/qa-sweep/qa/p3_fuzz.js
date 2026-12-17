@@ -24,10 +24,11 @@ function sample(s, kind) { // build a body for the schema with one mutation kind
   const jobs = [];
   for (const o of muts) {
     const danger = L.DANGER.test(o.path); const s = bodySchema(o); const p = L.fill(o, {}, '987654321');
+    // ES-1095: a dangerous endpoint (backup, year-end, import, ...) gets NO fuzz job at all. The malformed-json job used to be queued before this check and ran a real 66 s backup.
+    if (danger) continue;
     if (o.method === 'DELETE') { jobs.push([o, p, 'delete-missing', undefined]); jobs.push([o, L.fill(o, {}, "abc"), 'delete-badid', undefined]); continue; }
     jobs.push([o, p, 'malformed-json', { raw: '{"a":' }]);
-    jobs.push([o, p, 'array-body', danger ? null : { raw: '[1,2,3]' }]);
-    if (danger) continue;
+    jobs.push([o, p, 'array-body', { raw: '[1,2,3]' }]);
     jobs.push([o, p, 'empty-body', { body: {} }]);
     jobs.push([o, p, 'unknown-prop', { body: { __x: 1 } }]);
     jobs.push([o, p, 'wrong-ctype', { raw: 'a=b', headers: { 'Content-Type': 'text/plain' } }]);

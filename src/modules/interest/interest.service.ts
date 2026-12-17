@@ -19,7 +19,7 @@ import { FundsMaster } from '../admin/entities/funds-master.entity';
 import { validateDoubleEntry } from '../shared/utils/ledger-validation';
 import { generateVoucherNo } from '../shared/utils/voucher-utils';
 import { assertSbEnabled } from '../shared/utils/sb-feature';
-import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../shared/utils/posting-date';
+import { getWorkingDateText, systemDateText, assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../shared/utils/posting-date';
 import { formatDateForDB } from '../shared/utils/date-utils';
 
 /**
@@ -1251,7 +1251,18 @@ export class InterestService implements OnModuleInit {
     let voucherNumber = isPreview ? 'PREVIEW' : 'PER MEMBER';
     let failedNote = '';
     let insuranceNote = '';
+    let periodNote = '';
     if (isPreview) {
+      // ES-1040: say so when the preview is of a year that is already closed (the figures are then a what-if, not what was credited)
+      // or has not started yet on the Day-End working date
+      try {
+        const [closedRow] = await this.dataSource.query(
+          `SELECT COUNT(*)::int AS n FROM rd_financial_year_summary WHERE yearcode = $1 AND closed_at IS NOT NULL`, [yearcode]);
+        if (Number(closedRow?.n) > 0) periodNote = `NOTE: this financial year is already closed for ${closedRow.n} members; the figures are a what-if, not what was credited`;
+        const work = (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText();
+        const [st] = await this.dataSource.query(`SELECT to_char((start_date + interval '12 hours')::date, 'YYYY-MM-DD') AS s FROM yearend WHERE yearcode = $1`, [yearcode]);
+        if (st?.s && String(st.s) > String(work)) periodNote = [periodNote, `NOTE: this financial year starts on ${st.s}, after the working date ${work}; nothing is due yet`].filter(Boolean).join(' - ');
+      } catch { /* the note is only a help */ }
       for (let offset = 0; ; offset += 200) {
         const page = await this.rdClosing.previewFinancialYearClosing(yearcode, 200, offset);
         for (const p of page.members) {
@@ -1304,7 +1315,7 @@ export class InterestService implements OnModuleInit {
       fromDate: dto.fromDate,
       toDate: dto.toDate,
       interestRate: 0,
-      voucherNumber: [voucherNumber, failedNote, insuranceNote, dividendNote].filter(Boolean).join(' - '),
+      voucherNumber: [voucherNumber, periodNote, failedNote, insuranceNote, dividendNote].filter(Boolean).join(' - '),
       calculationDate,
       memberCalculations,
     };

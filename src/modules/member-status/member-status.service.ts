@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { AuditLogService } from '../../common/logging/audit.service';
 import { DataSource } from 'typeorm';
 
 /**
@@ -39,6 +40,8 @@ const DAY_MS = 86_400_000;
 
 @Injectable()
 export class MemberStatusService {
+    private readonly logger = new Logger('MemberStatusService');
+
   constructor(private readonly dataSource: DataSource) {}
 
   // member_balances.mbno is a float, member_master.mbno a numeric: always compare them as numerics.
@@ -176,6 +179,8 @@ export class MemberStatusService {
          VALUES ($1, 'MARK_INACTIVE', $2, $3, $4, $5, $6, $7)`,
         [memberNo, reason.trim(), info.retirementDate, info.rdBalance, info.loanBalance, info.warnings.length > 0, by]);
     });
+    this.logger.log(`Member ${memberNo} marked inactive by ${by}`);
+    AuditLogService.record('MEMBER_STATUS_CHANGED', String(by || 'system'), `Member ${memberNo} marked inactive: ${reason.trim().slice(0, 200)}`, { memberNo: String(memberNo) });
     return { memberNo, active: false };
   }
 
@@ -190,6 +195,8 @@ export class MemberStatusService {
          VALUES ($1, 'REACTIVATE', $2, $3, $4, $5, false, $6)`,
         [memberNo, reason.trim(), info.retirementDate, info.rdBalance, info.loanBalance, by]);
     });
+    this.logger.log(`Member ${memberNo} reactivated by ${by}`);
+    AuditLogService.record('MEMBER_STATUS_CHANGED', String(by || 'system'), `Member ${memberNo} reactivated: ${reason.trim().slice(0, 200)}`, { memberNo: String(memberNo) });
     return { memberNo, active: true };
   }
 

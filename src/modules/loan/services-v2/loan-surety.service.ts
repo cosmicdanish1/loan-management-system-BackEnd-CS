@@ -1,6 +1,7 @@
-import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { canonicalMemberNo, isRealSurety, normaliseSurety, requireCaseNo } from './case-no.util';
+import { logCaught } from '../../../common/logging/log-caught';
 import { getMemberStatus, suretyProblem } from '../loan-member-status';
 
 /**
@@ -13,6 +14,8 @@ import { getMemberStatus, suretyProblem } from '../loan-member-status';
  */
 @Injectable()
 export class LoanSuretyService {
+    private readonly logger = new Logger('LoanSuretyService');
+
     constructor(private readonly dataSource: DataSource) { }
 
     /**
@@ -63,8 +66,8 @@ export class LoanSuretyService {
             await queryRunner.startTransaction();
             started = true;
 
-            console.log(`[LoanSurety] 🔄 Changing sureties for loan case: ${caseNo}`);
-            console.log(`[LoanSurety] New Surety1: ${suretyData.surety1}, Surety2: ${suretyData.surety2 || 'none'}`);
+            this.logger.log(`🔄 Changing sureties for loan case: ${caseNo}`);
+            this.logger.log(`New Surety1: ${suretyData.surety1}, Surety2: ${suretyData.surety2 || 'none'}`);
 
             // 1. First, fetch the loan case to get member number and verify it exists
             const selectQuery = `
@@ -84,8 +87,8 @@ export class LoanSuretyService {
             const currentData = selectResult[0];
             const memberNo = String(currentData.mbno);
 
-            console.log(`[LoanSurety] Found loan case for member: ${memberNo}`);
-            console.log(`[LoanSurety] Current guarantors: G1=${currentData.g1mbno}, G2=${currentData.g2mbno}`);
+            this.logger.log(`Found loan case for member: ${memberNo}`);
+            this.logger.log(`Current guarantors: G1=${currentData.g1mbno}, G2=${currentData.g2mbno}`);
 
             // Validate we have a valid member number
             if (!memberNo || memberNo === 'undefined' || memberNo === 'null') {
@@ -117,8 +120,8 @@ export class LoanSuretyService {
                 caseNo
             ]);
 
-            console.log(`[LoanSurety] ✅ Updated loan_pending for member: ${memberNo}, case: ${caseNo}`);
-            console.log(`[LoanSurety] New guarantors: G1=${suretyData.surety1}, G2=${suretyData.surety2 || '0'}`);
+            this.logger.log(`✅ Updated loan_pending for member: ${memberNo}, case: ${caseNo}`);
+            this.logger.log(`New guarantors: G1=${suretyData.surety1}, G2=${suretyData.surety2 || '0'}`);
 
             // 3. Update suretymaster table if record exists
             // Note: suretymaster table has no 'id' column, only mbno as identifier
@@ -151,7 +154,7 @@ export class LoanSuretyService {
             }
 
             await queryRunner.commitTransaction();
-            console.log(`[LoanSurety] ✅ All surety changes committed successfully`);
+            this.logger.log(`✅ All surety changes committed successfully`);
 
             return {
                 success: true,
@@ -166,7 +169,7 @@ export class LoanSuretyService {
 
         } catch (error: any) {
             if (started) await queryRunner.rollbackTransaction();
-            console.error(`[LoanSurety] ❌ Error changing loan sureties:`, error);
+            logCaught(this.logger, `Error changing loan sureties`, error);
             if (error instanceof HttpException) throw error;
             throw new Error(`Failed to update loan sureties: ${error.message}`);
         } finally {
@@ -210,7 +213,7 @@ export class LoanSuretyService {
                 surety2Name: loan.surety2_name || ''
             };
         } catch (error) {
-            if (!(error instanceof HttpException)) console.error('[LoanSurety] Error getting loan sureties:', error);
+            if (!(error instanceof HttpException)) logCaught(this.logger, `Error getting loan sureties`, error);
             throw error;
         }
     }
@@ -226,7 +229,7 @@ export class LoanSuretyService {
             return { valid: true };
         } catch (error) {
             // a database failure is an error, not "invalid member" (ES-405)
-            console.error('[LoanSurety] Error validating surety:', error);
+            logCaught(this.logger, `Error validating surety`, error);
             throw error;
         }
     }
@@ -264,10 +267,10 @@ export class LoanSuretyService {
 
             const rows = await this.dataSource.query(query, [String(memberNo)]);
 
-            console.log(`[LoanSurety] Found ${rows.length} loan case(s) for member ${memberNo}`);
+            this.logger.log(`Found ${rows.length} loan case(s) for member ${memberNo}`);
             return rows;
         } catch (error) {
-            console.error('[LoanSurety] Error fetching surety cases:', error);
+            logCaught(this.logger, `Error fetching surety cases`, error);
             throw error;
         }
     }

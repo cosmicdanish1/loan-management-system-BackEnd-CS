@@ -1,0 +1,131 @@
+{
+  "startedAt": "2026-12-16T18:25:47.782Z",
+  "stages": [
+    {
+      "concurrency": 100,
+      "elapsedMs": 1412,
+      "requests": 100,
+      "p50Ms": 877,
+      "p95Ms": 1024,
+      "p99Ms": 1040,
+      "maxMs": 1040,
+      "statuses": {
+        "200": 51,
+        "201": 16,
+        "403": 33
+      },
+      "byRoute": {
+        "health": {
+          "200": 17
+        },
+        "dashboard-notices": {
+          "200": 17
+        },
+        "members-lookup": {
+          "403": 17
+        },
+        "loan-cases": {
+          "200": 17
+        },
+        "balance-sheet": {
+          "403": 16
+        },
+        "calculate-emi": {
+          "201": 16
+        }
+      },
+      "failedHealthProbes": 0,
+      "distinctAuthenticatedUsers": 18
+    },
+    {
+      "concurrency": 500,
+      "elapsedMs": 3575,
+      "requests": 500,
+      "p50Ms": 2069,
+      "p95Ms": 3205,
+      "p99Ms": 3359,
+      "maxMs": 3371,
+      "statuses": {
+        "0": 105,
+        "200": 228,
+        "201": 16,
+        "403": 151
+      },
+      "byRoute": {
+        "health": {
+          "0": 8,
+          "200": 76
+        },
+        "dashboard-notices": {
+          "0": 8,
+          "200": 76
+        },
+        "members-lookup": {
+          "0": 7,
+          "403": 76
+        },
+        "loan-cases": {
+          "0": 7,
+          "200": 76
+        },
+        "balance-sheet": {
+          "0": 8,
+          "403": 75
+        },
+        "calculate-emi": {
+          "0": 67,
+          "201": 16
+        }
+      },
+      "failedHealthProbes": 0,
+      "distinctAuthenticatedUsers": 18
+    },
+    {
+      "concurrency": 1000,
+      "elapsedMs": 6131,
+      "requests": 1000,
+      "p50Ms": 2332,
+      "p95Ms": 5216,
+      "p99Ms": 5465,
+      "maxMs": 5497,
+      "statuses": {
+        "0": 391,
+        "200": 327,
+        "201": 65,
+        "403": 217
+      },
+      "byRoute": {
+        "health": {
+          "0": 58,
+          "200": 109
+        },
+        "dashboard-notices": {
+          "0": 58,
+          "200": 109
+        },
+        "members-lookup": {
+          "0": 58,
+          "403": 109
+        },
+        "loan-cases": {
+          "0": 58,
+          "200": 109
+        },
+        "balance-sheet": {
+          "0": 58,
+          "403": 108
+        },
+        "calculate-emi": {
+          "0": 101,
+          "201": 65
+        }
+      },
+      "failedHealthProbes": 0,
+      "distinctAuthenticatedUsers": 18
+    }
+  ],
+  "createdUsers": 100,
+  "loggedInUsers": 18,
+  "credentialsFile": "F:\\company\\main project\\backend\\tests\\qa\\results\\loadtest-users-mxqgo52q.json",
+  "finalHealth": true
+}

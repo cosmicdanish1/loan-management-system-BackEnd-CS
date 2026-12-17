@@ -5,7 +5,7 @@ import { NotificationService } from '../services/notification.service';
 import { NotificationChannel } from '../entities/notification-log.entity';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 
-// ES-765: sending and the EMI / maturity jobs reach members, so they need the right of the Communication Hub or Notification Centre window.
+// ES-765 / ES-956: every route here, reads and sends, needs the Communication Hub or Notification Centre right (the class-level decorator is ignored: ES-907). Sending and the EMI / maturity jobs reach members, so they need the right of the Communication Hub or Notification Centre window.
 const NOTIFY_RIGHTS = ['COMMUNICATION_HUB', 'NOTIFICATION_CENTRE'];
 
 @ApiTags('Notifications')
@@ -14,6 +14,7 @@ export class NotificationController {
     constructor(private readonly notificationService: NotificationService) {}
 
     @ApiOperation({ summary: 'List recent notification log entries (default last 100)' })
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Get('history')
     async getHistory(@Query('limit') limit?: string, @Query('offset') offset?: string) {
         // ES-360: a limit that is not a number used to reach the SQL as NaN; it is now checked and clamped to 1..1000 (default 100)
@@ -26,31 +27,35 @@ export class NotificationController {
     }
 
     @ApiOperation({ summary: 'Notification counts/stats (sent, failed, pending)' })
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Get('stats')
     async getStats() {
         return this.notificationService.getStats();
     }
 
     @ApiOperation({ summary: 'Configured/available notification channels and their status (SMS/email/etc.)' })
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Get('channel-status')
     async getChannelStatus() {
         return this.notificationService.getChannelStatus();
     }
 
     @ApiOperation({ summary: 'Queue a manual notification to a member for later sending' })
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('queue-manual')
     async queueManual(@Body() data: QueueManualDto) {
         return this.notificationService.sendManualNotification(data);
     }
 
     @ApiOperation({ summary: 'Queue a manual notification to a member (use send-one/send-batch to deliver it)' })
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('send-manual')
     async sendManual(@Body() data: QueueManualDto) {
         return this.notificationService.sendManualNotification(data);
     }
 
     @ApiOperation({ summary: 'Send a single queued notification by its log id' })
-    @RequireMenuAction(...NOTIFY_RIGHTS)
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('send-one/:id')
     async sendOne(@Param('id', ParseIntPipe) id: number, @Body() data?: { channel?: NotificationChannel }) {
         if (id < 1) throw new BadRequestException('id must be a positive whole number');
@@ -66,6 +71,7 @@ export class NotificationController {
     @ApiOperation({ summary: 'Send a batch of queued notifications by their ids' })
     // 4.4 fix: a missing/malformed body crashed with 500 "ids is not iterable" /
     // "parameterValue.value is not iterable" — confirmed live with {} body.
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('send-batch')
     async sendBatch(@Body() data: { ids: number[]; channel?: NotificationChannel }) {
         const ids = NotificationController.cleanIds(data?.ids);
@@ -76,13 +82,14 @@ export class NotificationController {
     }
 
     @ApiOperation({ summary: 'Cancel a batch of queued notifications by their ids' })
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('cancel-batch')
     async cancelBatch(@Body() data: { ids: number[] }) {
         return this.notificationService.cancelNotifications(NotificationController.cleanIds(data?.ids));
     }
 
     @ApiOperation({ summary: 'Manually run the EMI-due check and queue EMI reminder alerts' })
-    @RequireMenuAction(...NOTIFY_RIGHTS)
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('trigger-emi-check')
     async triggerEmiCheck() {
         await this.notificationService.scheduleEmiAlerts();
@@ -90,7 +97,7 @@ export class NotificationController {
     }
 
     @ApiOperation({ summary: 'Manually run the deposit-maturity check and queue maturity alerts' })
-    @RequireMenuAction(...NOTIFY_RIGHTS)
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('trigger-maturity-check')
     async triggerMaturityCheck() {
         await this.notificationService.scheduleDepositMaturityAlerts();
@@ -101,6 +108,7 @@ export class NotificationController {
     // 4.4 fix: a missing amount crashed with 500 "Cannot read properties of
     // undefined (reading 'toLocaleString')" inside the service — confirmed live
     // with {} body.
+    @RequireMenuAction(...NOTIFY_RIGHTS) // ES-956: every notification route, reads included
     @Post('queue-transaction-alert')
     async queueTransactionAlert(@Body() data: QueueTransactionAlertDto) {
         const queued = await this.notificationService.queueTransactionAlert(data);

@@ -1,15 +1,15 @@
 {
  "suite": "08-savings",
- "ranAt": "2026-12-04T11:18:23.867Z",
- "seconds": 0.3,
+ "ranAt": "2026-12-16T17:37:07.107Z",
+ "seconds": 0.135,
  "total": 2,
- "failed": 1,
+ "failed": 2,
  "results": [
   {
    "id": "SB-00",
    "title": "QA member created",
-   "ok": true,
-   "detail": "201"
+   "ok": false,
+   "detail": "401"
   },
   {
    "id": "SB-01",

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  InternalServerErrorException,
   Controller,
   Post,
   Get,
@@ -75,7 +76,13 @@ export class BackupController {
     },
   })
   async createBackup(@Body() options: BackupOptions): Promise<BackupResult> {
-    return this.backupService.createBackup(options);
+    const result = await this.backupService.createBackup(options);
+    // ES-1094: a failed backup used to come back as HTTP 200 with success:false, so the window said "Backup done". It is now an error.
+    if (!result.success) {
+      if (/allowed backup destination|destinationPath/i.test(result.message || "")) throw new BadRequestException(result.message);
+      throw new InternalServerErrorException(result.message || "Backup failed");
+    }
+    return result;
   }
 
   @RequireMenuAction('DATABASE_BACKUP') // ES-364: every /backup route needs the Database BackUp right (administrators have it)

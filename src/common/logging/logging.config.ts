@@ -27,6 +27,8 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   HashPasswordService: 'auth',
 
   // Transaction domain
+  TransactionApi: 'transactions', // per-call activity line from domain-activity.ts
+  DemandImportService: 'transactions',
   VoucherService: 'transactions',
   PassTransactionService: 'transactions',
   JournalTransferService: 'transactions',
@@ -39,6 +41,7 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   DemandReportService: 'transactions',
 
   // Loan domain
+  LoanApi: 'loan', // per-call activity line from domain-activity.ts
   LoanApplicationService: 'loan',
   LoanEligibilityService: 'loan',
   LoanSanctionService: 'loan',
@@ -46,17 +49,30 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   LoanSuretyService: 'loan',
   LoanQueryService: 'loan',
   LoanMonthEndService: 'loan',
+  LoanPaymentFlagService: 'loan',
+  LoanPositionService: 'loan',
+  LoanEarlyClosureHoldService: 'loan',
+  LoanReagreementService: 'loan',
+  ReagreementDocumentService: 'loan',
+  LoanRepaymentHoldService: 'loan',
 
   // Member domain
+  MemberApi: 'member', // per-call activity line from domain-activity.ts
+  MemberStatusService: 'member',
+  MemberCompleteDetailService: 'member',
+  SignatureService: 'member',
   MemberCrudService: 'member',
   MemberLookupService: 'member',
   MemberBalanceService: 'member',
   MemberAdminService: 'member',
   MemberFundsService: 'member',
   MemberLedgerService: 'member',
-  SignatureService: 'member',
 
   // Interest domain
+  InterestApi: 'interest', // per-call activity line from domain-activity.ts (rd/* and interest/*)
+  LicenseApi: 'license', // per-call activity line from domain-activity.ts
+  BackupApi: 'backup',
+  AdminApi: 'admin', // per-call activity line from domain-activity.ts (admin/*)
   InterestService: 'interest',
   InterestRateUpdateService: 'interest',
   DepositService: 'interest',

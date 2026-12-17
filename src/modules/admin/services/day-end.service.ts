@@ -34,6 +34,7 @@ import {
 } from '../dto';
 import { BackupService } from './backup.service';
 import { takeHeadSnapshot, readHeadSnapshot } from './day-end-snapshot';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { captureLoanMonthEndAtDayEnd } from '../../loan/services-v2/loan-month-end.service';
 
 /** YYYY-MM-DD of the local calendar day (ES-1030). toISOString() gives the UTC day, which is the day before for IST midnight. */
@@ -672,6 +673,7 @@ export class DayEndService implements OnModuleInit {
       // Everything succeeded — commit the whole unit atomically
       await queryRunner.commitTransaction();
       this.logger.log(`Day-end process ${processId} completed successfully`);
+      AuditLogService.record('DAY_END_RUN', 'system', `Day-end process ${processId} completed${process?.processDate ? ' for ' + localDateText(new Date(process.processDate)) : ''}`);
       try {
         AlertBridge.get()?.dayEndDone({
           date: localDateText(new Date(process.processDate)),

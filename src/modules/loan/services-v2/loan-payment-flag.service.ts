@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 
 /**
@@ -72,6 +72,8 @@ const monthIndex = (d: Date) => d.getFullYear() * 12 + d.getMonth();
 
 @Injectable()
 export class LoanPaymentFlagService {
+    private readonly logger = new Logger('LoanPaymentFlagService');
+
     constructor(private readonly dataSource: DataSource) { }
 
     // ───────────────────────── pure rule ─────────────────────────

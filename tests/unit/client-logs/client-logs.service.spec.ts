@@ -40,16 +40,17 @@ describe('client-logs/ClientLogsService', () => {
     await svc.writeClientLogs('PC1', [e({ message: 'Authorization: Bearer abc.def' })]);
     expect(file('PC1')).not.toContain('abc.def');
   });
-  it('maps error and warn levels, everything else becomes info, in service_log', async () => {
-    await svc.writeClientLogs('PC1', [e({ level: 'error' }), e({ level: 'warn' }), e({ level: 'debug' })]);
-    expect(record.mock.calls.map((c) => c[0].level)).toEqual(['error', 'warn', 'info']);
+  it('maps error and warn levels, everything else becomes info, in service_log (ES-1091: an info line is kept only when it carries a request id)', async () => {
+    await svc.writeClientLogs('PC1', [e({ level: 'error' }), e({ level: 'warn' }), e({ level: 'debug', data: { requestId: 'req-1' } }), e({ level: 'info' })]);
+    expect(record.mock.calls.map((c) => c[0].level)).toEqual(['error', 'warn', 'info']); // the plain info line stays in the per-PC file only
+    expect(file('PC1').trim().split('\n')).toHaveLength(4);
   });
   it('stores the hostname in the service_log metadata', async () => {
-    await svc.writeClientLogs('PC1', [e({ data: { a: 1 } })]);
+    await svc.writeClientLogs('PC1', [e({ level: 'warn', data: { a: 1 } })]); // ES-1091: only warnings, errors and request-id lines reach service_log
     expect(record.mock.calls[0][0].metadata).toMatchObject({ hostname: 'PC1', a: 1 });
   });
   it('wraps primitive data under metadata.data', async () => {
-    await svc.writeClientLogs('PC1', [e({ data: 'str' })]);
+    await svc.writeClientLogs('PC1', [e({ level: 'warn', data: 'str' })]);
     expect(record.mock.calls[0][0].metadata.data).toBe('str');
   });
   it('handles an empty batch', async () => {

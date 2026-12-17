@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { loanHeadOpeningSql } from '../loan-opening-balance';
 import { DataSource } from 'typeorm';
 import { postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
@@ -51,6 +51,8 @@ const creditKind = (vchr: string): string => {
 
 @Injectable()
 export class LoanPositionService {
+    private readonly logger = new Logger('LoanPositionService');
+
     private _flags?: LoanPaymentFlagService;
     private get flags(): LoanPaymentFlagService {
         return this._flags ??= new LoanPaymentFlagService(this.dataSource);

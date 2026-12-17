@@ -7,7 +7,11 @@ for (const [p, o] of Object.entries(swagger.paths)) for (const [m, d] of Object.
   ops.push({ method: m.toUpperCase(), path: p, tag: (d.tags || ['-'])[0], params: d.parameters || [], hasBody: !!d.requestBody, summary: d.summary || '', op: d });
 // routes that run real business jobs / destroy state: never fire mutating probes at these
 const DANGER = /data-correction|trigger|send|notif|alert|heartbeat|onboarding|remove-dup|initialize|fix-|recalc|health.alerts|day-?end|restore|backup|clos(e|ing)|wipe|reset|truncate|migrat|generate|license|financial-year|dividend|disburs|approve|pass|reject|payment|post-|ledger-posting|import|sync|build-tree|consolidat|calculate|accrue|apply|run|execute|logout|2fa|password|users|roles|rights/i;
+// ES-1095: calls that must never be sent by a sweep or fuzz run (they run a real backup, restore, year closing or interest posting).
+// Set QA_ALLOW_NEVER=1 only for a deliberate run.
+const NEVER = /backup|restore|wipe|truncate|year-?end|financial-year.*clos|rd.*year.*clos|update-saving-interest/i;
 async function call(method, p, { token, body, headers = {}, raw, timeout = 30000 } = {}) {
+  if (method !== 'GET' && NEVER.test(p) && process.env.QA_ALLOW_NEVER !== '1') return { status: -1, ms: 0, text: 'BLOCKED by qa lib NEVER list (ES-1095): ' + p, blocked: true };
   const t0 = Date.now();
   const h = { ...headers };
   if (token) h.Authorization = 'Bearer ' + token;
@@ -38,4 +42,4 @@ function fill(opx, vals, dflt) {
   return p + (q.length ? '?' + q.join('&') : '');
 }
 const save = (name, data) => fs.writeFileSync(path.join(OUT, name), JSON.stringify(data, null, 1));
-module.exports = { BASE, ops, DANGER, call, login, pool, fill, save, OUT };
+module.exports = { BASE, ops, DANGER, NEVER, call, login, pool, fill, save, OUT };

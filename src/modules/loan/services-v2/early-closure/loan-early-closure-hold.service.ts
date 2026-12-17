@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { loanPaymentObservers } from '../../../shared/utils/loan-payment-hooks';
 import { assertOneOpenLoanType } from '../loan-case-pick';
 import { DataSource, QueryRunner } from 'typeorm';
 import { SequenceGeneratorService } from '../../../shared/services';
@@ -58,6 +59,8 @@ export class LoanEarlyClosureHoldService {
     ) {
         // the awaited EMI arrives through the ordinary repayment path (Loan Repayment, Import Demand, Demand Posting)
         this.loanRepayment.afterPaymentHooks.push((mbno, caseNo) => this.onLoanPayment(mbno, caseNo));
+        // ES-1034: Demand Posting does not go through LoanRepaymentService, so it reaches this hold through the shared observer list
+        loanPaymentObservers.push((mbno, caseNo) => this.onLoanPayment(mbno, caseNo));
     }
 
     // ------------------------------------------------------------------ settings / helpers
@@ -94,6 +97,8 @@ export class LoanEarlyClosureHoldService {
             passed_at TIMESTAMP,
             cancelled_at TIMESTAMP
         )`);
+        // ES-1054: why the automatic pass could not post, so the screen can show it (it used to be only a log line)
+        await runner.query(`ALTER TABLE loan_early_closure_holds ADD COLUMN IF NOT EXISTS last_auto_pass_error TEXT, ADD COLUMN IF NOT EXISTS last_auto_pass_at TIMESTAMP`);
         await runner.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_early_closure_hold_pending
             ON loan_early_closure_holds (mbno, loancaseno, loantype) WHERE status = 'PENDING'`);
         this.tableReady = true;
@@ -158,7 +163,8 @@ export class LoanEarlyClosureHoldService {
         await this.ensureTable();
         return this.dataSource.query(
             `SELECT id, voucher_no AS "voucherNo", mbno, loancaseno, loantype, next_month AS "nextMonth",
-                    quoted_on::text AS "quotedOn", expected_month::text AS "expectedMonth", final_amount AS "finalAmount", created_by AS "createdBy"
+                    quoted_on::text AS "quotedOn", expected_month::text AS "expectedMonth", final_amount AS "finalAmount", created_by AS "createdBy",
+                    last_auto_pass_error AS "lastAutoPassError", last_auto_pass_at AS "lastAutoPassAt"
                FROM loan_early_closure_holds WHERE status = 'PENDING' ORDER BY id`,
         );
     }
@@ -316,9 +322,20 @@ export class LoanEarlyClosureHoldService {
 
         // ES-615: posted on the voucher's own date (set when it was raised from the working date). If that day has been
         // closed since, it is refused with a clear message.
-        const today = header?.voucherDate && !isNaN(new Date(header.voucherDate).getTime())
+        let today = header?.voucherDate && !isNaN(new Date(header.voucherDate).getTime())
             ? new Date(header.voucherDate)
             : postingDateAsDate((await resolvePostingDate(qr, 'LOAN_EARLY_CLOSURE')).date);
+        // ES-1054: a closure that waits for next month's EMI is raised on one day and can only be passed on a later one, by
+        // which time Day-End has closed the day it was raised on. It is posted on the open working date of the Pass and the
+        // voucher is re-dated to it, so the voucher, the loan and the ledger all show the day the money was really settled.
+        if (hold.next_month) {
+            const working = postingDateAsDate((await resolvePostingDate(qr, 'LOAN_EARLY_CLOSURE')).date);
+            if (formatDateForDB(working) !== formatDateForDB(today)) {
+                await qr.query(`UPDATE vouchers SET "voucherDate" = $1 WHERE "voucherNumber" = $2`, [working, voucherNo]);
+                if (header) header.voucherDate = working;
+                today = working;
+            }
+        }
         const todayLabel = formatDateForDB(today);
         try {
             await assertPostingDateOpen(qr, today);
@@ -420,11 +437,20 @@ export class LoanEarlyClosureHoldService {
      * (auto-pass on) or leave it for the notification (auto-pass off). Never throws into the payment that triggered it.
      */
     async onLoanPayment(mbno: string, loancaseno: string): Promise<{ passed: boolean; voucherNo?: string; reason?: string }> {
+        let waitingVoucher: string | undefined;
         try {
             await this.ensureTable();
             const pending = await this.getPendingForLoan(mbno, loancaseno);
             if (!pending || !pending.next_month) return { passed: false };
-            if (!(await this.isAutoPassOn())) return { passed: false, voucherNo: pending.voucher_no, reason: 'auto-pass is off; the employee is notified' };
+            waitingVoucher = pending.voucher_no;
+            if (!(await this.isAutoPassOn())) {
+                // ES-1034: nobody was told. Leave a visible note on the hold (Past Transaction shows it) that the awaited EMI is in.
+                await this.dataSource.query(
+                    `UPDATE loan_early_closure_holds SET last_auto_pass_error = $2, last_auto_pass_at = NOW() WHERE voucher_no = $1 AND status = 'PENDING'`,
+                    [pending.voucher_no, 'The EMI this closure was waiting for has been received. Auto-pass is off: pass the voucher by hand.'],
+                ).catch(() => undefined);
+                return { passed: false, voucherNo: pending.voucher_no, reason: 'auto-pass is off; the employee is notified' };
+            }
             // Pass through the real Pass service so every guard (open day, locks, voucher status) applies.
             const passer = LoanEarlyClosureHoldService.passTransactionProvider?.();
             if (!passer) return { passed: false, voucherNo: pending.voucher_no, reason: 'pass service unavailable' };
@@ -432,6 +458,13 @@ export class LoanEarlyClosureHoldService {
             return { passed: true, voucherNo: pending.voucher_no };
         } catch (e: any) {
             this.logger.warn(`Auto-pass of the early closure on loan ${loancaseno} did not run: ${e?.message || e}`);
+            // ES-1054: keep the reason on the hold so Past Transaction can show why it is still waiting
+            if (waitingVoucher) {
+                await this.dataSource.query(
+                    `UPDATE loan_early_closure_holds SET last_auto_pass_error = $2, last_auto_pass_at = NOW() WHERE voucher_no = $1 AND status = 'PENDING'`,
+                    [waitingVoucher, String(e?.message || e).slice(0, 500)],
+                ).catch(() => undefined);
+            }
             return { passed: false, reason: String(e?.message || e) };
         }
     }

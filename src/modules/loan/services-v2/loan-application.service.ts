@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, HttpException } from '@nestjs/common';
+import { Injectable, BadRequestException, HttpException, Logger } from '@nestjs/common';
 import { parseSafeDate, parseBusinessDate, assertSaneClientDate } from '../../shared/utils/date-utils';
 import { resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
 import { DataSource } from 'typeorm';
@@ -6,6 +6,8 @@ import { SequenceGeneratorService } from '../../shared/services';
 import { SystemConfigService } from '../../admin/services/system-config.service';
 import { LoanEligibilityService } from './loan-eligibility.service';
 import { requireCaseNo, canonicalMemberNo } from './case-no.util';
+import { AuditLogService } from '../../../common/logging/audit.service';
+import { logCaught } from '../../../common/logging/log-caught';
 import {
     ensureRetireOverrideColumns, getMemberStatus, suretyProblem, retiredBorrowerError,
     assertMayOverrideRetired, validateOverrideReason,
@@ -19,6 +21,8 @@ import {
  */
 @Injectable()
 export class LoanApplicationService {
+    private readonly logger = new Logger('LoanApplicationService');
+
     constructor(
         private readonly dataSource: DataSource,
         private readonly sequenceGenerator: SequenceGeneratorService,
@@ -58,7 +62,7 @@ export class LoanApplicationService {
 
             const loanCases = await this.dataSource.query(query, [memberNo]);
 
-            console.log(`[LoanApplication] Found ${loanCases.length} editable pending cases for member ${memberNo}`);
+            this.logger.log(`Found ${loanCases.length} editable pending cases for member ${memberNo}`);
 
             return loanCases.map((loan: any) => ({
                 memberNo,
@@ -70,7 +74,7 @@ export class LoanApplicationService {
                 sanctioned: loan.flg_sanctioned === 'Y',
             }));
         } catch (error) {
-            console.error('[LoanApplication] Error getting member loan cases:', error);
+            logCaught(this.logger, `Error getting member loan cases`, error);
             throw error; // ES-402: a failure must not look like "no cases"
         }
     }
@@ -81,7 +85,8 @@ export class LoanApplicationService {
      * are committed atomically or rolled back together.
      */
     async saveLoanApplication(loanData: any, actor?: { id?: number | string; username?: string; role?: string }) {
-        console.log('[LoanApplication] Saving loan application:', loanData);
+        // Only identifiers and the amount: the body also holds nominee names, addresses and FDR details (personal data).
+        this.logger.log(`Saving loan application: member ${loanData?.mbno ?? loanData?.memberNo ?? '-'}, type ${loanData?.loanType ?? loanData?.loantype ?? '-'}, amount ${loanData?.loanAmount ?? loanData?.amount ?? '-'}, case ${loanData?.loanCaseNo ?? loanData?.caseNo ?? 'new'}`);
 
         // --- 1. Loan type normalisation (moved ahead of the eligibility
         // checks below — both need the normalised RLN/ALN/ELN code, not
@@ -239,7 +244,7 @@ export class LoanApplicationService {
 
             let result: any[];
             if (isUpdate) {
-                console.log(`[LoanApplication] Updating existing loan_pending case: ${loanCaseNo}`);
+                this.logger.log(`Updating existing loan_pending case: ${loanCaseNo}`);
                 result = await queryRunner.query(`
                     UPDATE loan_pending SET
                         loantype    = $1,
@@ -255,7 +260,7 @@ export class LoanApplicationService {
                 `, [mappedLoanType, amount, appDate, installments, purpose, formNumber,
                     g1mbno, g2mbno, String(loanCaseNo)]);
             } else {
-                console.log(`[LoanApplication] Inserting new loan_pending case: ${loanCaseNo}`);
+                this.logger.log(`Inserting new loan_pending case: ${loanCaseNo}`);
                 result = await queryRunner.query(`
                     INSERT INTO loan_pending (
                         mbno, loantype, loancaseno, applied_amt, sanctioned_amt, app_date,
@@ -320,7 +325,7 @@ export class LoanApplicationService {
                          (n.relation || '').slice(0, 25)]
                     );
                 }
-                console.log(`[LoanApplication] ✅ Saved ${validNominees.length} nominee(s) for case: ${loanCaseNo}`);
+                this.logger.log(`✅ Saved ${validNominees.length} nominee(s) for case: ${loanCaseNo}`);
             }
 
             // Save FDR/Loan-Against-Deposit rows — replace existing
@@ -353,11 +358,12 @@ export class LoanApplicationService {
                          parseFloat(f.inttPaid) || 0]
                     );
                 }
-                console.log(`[LoanApplication] ✅ Saved ${validFdr.length} FDR row(s) for case: ${loanCaseNo}`);
+                this.logger.log(`✅ Saved ${validFdr.length} FDR row(s) for case: ${loanCaseNo}`);
             }
 
             await queryRunner.commitTransaction();
-            console.log(`[LoanApplication] ✅ Loan application ${isUpdate ? 'updated' : 'saved'}. Case No: ${loanCaseNo}`);
+            this.logger.log(`Loan application ${isUpdate ? 'updated' : 'saved'}. Case No: ${loanCaseNo}`);
+            AuditLogService.record('LOAN_APPLIED', String(actor?.username ?? 'system'), `Loan application ${isUpdate ? 'updated' : 'saved'}: case ${loanCaseNo}`, { memberNo: String(loanData?.mbno ?? loanData?.memberNo ?? ''), amount: Number(loanData?.loanAmount ?? loanData?.amount ?? 0) || undefined });
 
             return {
                 success: true,
@@ -370,7 +376,7 @@ export class LoanApplicationService {
             };
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
-            console.error('[LoanApplication] ❌ Transaction rolled back:', error.message);
+            logCaught(this.logger, 'Transaction rolled back', error);
             if (error instanceof HttpException) throw error;
             throw new Error('Failed to save loan application: ' + error.message);
         } finally {
@@ -419,7 +425,7 @@ export class LoanApplicationService {
                 applicationKind: loan.application_kind || 'NEW',
             }));
         } catch (error) {
-            console.error('[LoanApplication] Error getting loan cases:', error);
+            logCaught(this.logger, `Error getting loan cases`, error);
             throw error; // ES-402
         }
     }
@@ -453,7 +459,7 @@ export class LoanApplicationService {
                 applicationDate: loan.app_date
             }));
         } catch (error) {
-            console.error('[LoanApplication] Error getting member pending loans:', error);
+            logCaught(this.logger, `Error getting member pending loans`, error);
             throw error; // ES-402
         }
     }
@@ -462,7 +468,7 @@ export class LoanApplicationService {
      * Validate loan eligibility (Dynamic Business Rules)
      */
     private async validateLoanEligibility(memberNo: string, amount: number, installments: number, loanType: string): Promise<void> {
-        console.log(`[LoanApplication] Validating eligibility for ${loanType} loan...`);
+        this.logger.log(`Validating eligibility for ${loanType} loan...`);
 
         // 1. Determine which rules to use based on loan type
         // Legacy codes: ALN = Emergency Loan, RLN = Regular Loan, ELN = Loan Against RD
@@ -496,7 +502,7 @@ export class LoanApplicationService {
                 cardMaxAmt = Number(cardRows[0]?.max_amt) || 0;
                 cardMaxInst = Number(cardRows[0]?.max_inst) || 0;
             } catch (e: any) {
-                console.warn(`[LoanApplication] Could not read the ${cardType} limits from Business Rules, using older defaults: ${e.message}`);
+                this.logger.warn(`Could not read the ${cardType} limits from Business Rules, using older defaults: ${e.message}`);
             }
         }
         // ES-802: the same limit the sanction uses (the type's card, else the general RULE_LOAN_R_MAX_LIMIT)
@@ -519,11 +525,7 @@ export class LoanApplicationService {
         const result = await this.dataSource.query(query, [memberNo]);
         const totalOutstanding = Number(result[0]?.total || 0);
 
-        console.log(`[LoanApplication] Loan type: ${loanType}, Balance column: ${balanceCol}`);
-        console.log(`[LoanApplication] Current outstanding (from member_balances): ₹${totalOutstanding.toLocaleString()}`);
-        console.log(`[LoanApplication] Applied amount: ₹${amount.toLocaleString()}`);
-        console.log(`[LoanApplication] Total would be: ₹${(totalOutstanding + amount).toLocaleString()}`);
-        console.log(`[LoanApplication] Maximum limit: ₹${maxLoanLimit.toLocaleString()}`);
+        this.logger.log(`Eligibility figures (${loanType}, column ${balanceCol}): outstanding ₹${totalOutstanding.toLocaleString()} + applied ₹${amount.toLocaleString()} = ₹${(totalOutstanding + amount).toLocaleString()} against limit ₹${maxLoanLimit.toLocaleString()}`);
 
         // A Loan Against RD is limited by the member's RD and the per-member ceiling, checked by
         // LoanEligibilityService.checkLoanAgainstRd(); the balance read above is the regular-loan
@@ -542,6 +544,6 @@ export class LoanApplicationService {
             );
         }
 
-        console.log(`[LoanApplication] Eligibility check passed for member ${memberNo}`);
+        this.logger.log(`Eligibility check passed for member ${memberNo}`);
     }
 }
