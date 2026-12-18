@@ -64,3 +64,23 @@ export function redactSqlParams<T>(params: T): T {
   if (!Array.isArray(params)) return params;
   return params.map((p) => (typeof p === 'string' && /^%.*%$/.test(p) ? '%[REDACTED]%' : p)) as unknown as T;
 }
+
+/** Routes whose request/response bodies hold members' personal data (names, addresses, dates of birth, report rows).
+ *  The access log keeps only the SHAPE of those bodies, never the values (ES-1145). */
+const PERSONAL_DATA_ROUTES = /^\/(?:api\/v\d+\/)?(?:members?(?:-|\/|\?|$)|member-|mobile|admin\/mobile|search|reports|jotting-report|print-voucher|notice|communication|onboarding)/i;
+export function isPersonalDataRoute(url: unknown): boolean {
+  return PERSONAL_DATA_ROUTES.test(String(url ?? '').split('?')[0]);
+}
+
+/** Field names with the kind and size of each value: enough to see what was sent or returned, nothing a person typed. */
+export function bodyShape(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') return `[text:${value.length}]`;
+  if (typeof value === 'number' || typeof value === 'boolean') return typeof value;
+  if (typeof value !== 'object') return typeof value;
+  if (depth > 3) return '[nested]';
+  if (Array.isArray(value)) return { _array: value.length, first: value.length ? bodyShape(value[0], depth + 1) : undefined };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = bodyShape(v, depth + 1);
+  return out;
+}

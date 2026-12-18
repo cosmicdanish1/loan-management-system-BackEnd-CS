@@ -24,6 +24,9 @@ export async function ensureRdVoucherEffects(runner: SqlRunner): Promise<void> {
         created_at timestamp NOT NULL DEFAULT now()
     )`);
     await runner.query(`CREATE INDEX IF NOT EXISTS idx_rd_voucher_effects_voucher ON rd_voucher_effects (voucher_no)`);
+    // ES-1109: a reversed voucher goes back to PENDING and can be passed again; the undone effects are kept (undone_at) so Pass can put them back
+    await runner.query(`ALTER TABLE rd_voucher_effects ADD COLUMN IF NOT EXISTS undone_at timestamp`);
+    await runner.query(`ALTER TABLE rd_voucher_effects ADD COLUMN IF NOT EXISTS event_snapshot jsonb`);
     ensured = true;
 }
 /** test hook */
@@ -43,8 +46,10 @@ export async function undoRdVoucherEffects(runner: SqlRunner, voucherNo: string,
     if (remarks !== RD_COUNTER_REMARKS && remarks !== RD_WITHDRAWAL_REMARKS) return { restored: 0 };
     await ensureRdVoucherEffects(runner);
     const effects: Array<{ kind: RdEffectKind; installment_id: number | null; event_id: number | null; amount: string }> =
-        await runner.query(`SELECT kind, installment_id, event_id, amount FROM rd_voucher_effects WHERE voucher_no = $1 ORDER BY id`, [voucherNo]);
+        await runner.query(`SELECT kind, installment_id, event_id, amount FROM rd_voucher_effects WHERE voucher_no = $1 AND undone_at IS NULL ORDER BY id`, [voucherNo]);
     let restored = 0;
+    const markUndone = (kind: RdEffectKind, installmentId: number | null) => runner.query(
+        `UPDATE rd_voucher_effects SET undone_at = now() WHERE voucher_no = $1 AND kind = $2 AND installment_id IS NOT DISTINCT FROM $3 AND undone_at IS NULL`, [voucherNo, kind, installmentId]);
 
     if (remarks === RD_COUNTER_REMARKS) {
         // vouchers passed before this tracking existed: the month row that still carries this receipt number
@@ -68,6 +73,7 @@ export async function undoRdVoucherEffects(runner: SqlRunner, voucherNo: string,
                         narration = LEFT(COALESCE(narration, '') || $3, 255) WHERE id = $4`,
                 [newPaid, voucherNo, ` | Payment of ${it.amount} reversed (${voucherNo})`, it.id],
             );
+            if (effects.some((e) => e.kind === 'PAID' && Number(e.installment_id) === it.id)) await markUndone('PAID', it.id);
             restored++;
         }
         return { restored };
@@ -88,6 +94,7 @@ export async function undoRdVoucherEffects(runner: SqlRunner, voucherNo: string,
                         narration = LEFT(COALESCE(narration, '') || $2, 255) WHERE id = $3`,
                 [Number(e.amount), ` | Withdrawal of ${e.amount} reversed (${voucherNo})`, e.installment_id],
             );
+            await markUndone('WITHDRAWN_INST', e.installment_id);
             restored++;
         } else if (e.kind === 'WITHDRAWN_POT' && e.event_id) {
             const last = await runner.query(
@@ -97,9 +104,44 @@ export async function undoRdVoucherEffects(runner: SqlRunner, voucherNo: string,
             if (Number(last[0].id) !== Number(e.event_id)) {
                 throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed: a later RD balance event exists for this member, so the opening-balance withdrawal cannot be taken out of the middle of the history. Please contact support.`);
             }
+            // keep the row so a re-pass can write it back (ES-1109)
+            await runner.query(`UPDATE rd_voucher_effects SET event_snapshot = (SELECT to_jsonb(b) FROM rd_balance_events b WHERE b.id = $1), undone_at = now() WHERE voucher_no = $2 AND kind = 'WITHDRAWN_POT' AND event_id = $1 AND undone_at IS NULL`, [e.event_id, voucherNo]);
             await runner.query(`DELETE FROM rd_balance_events WHERE id = $1`, [e.event_id]);
             restored++;
         }
     }
     return { restored };
+}
+
+/**
+ * ES-1109: Pass of a voucher that was reversed before puts back exactly what Reverse took out (the instalment month PAID, the
+ * withdrawn amount on the month, the opening-balance withdrawal event). A voucher passed for the first time has no undone effect, so this does nothing.
+ */
+export async function reapplyRdVoucherEffects(runner: SqlRunner, voucherNo: string, remarks: string): Promise<{ reapplied: number }> {
+    if (remarks !== RD_COUNTER_REMARKS && remarks !== RD_WITHDRAWAL_REMARKS) return { reapplied: 0 };
+    await ensureRdVoucherEffects(runner);
+    const effects: Array<{ id: number; kind: RdEffectKind; installment_id: number | null; event_id: number | null; amount: string; event_snapshot: any }> =
+        await runner.query(`SELECT id, kind, installment_id, event_id, amount, event_snapshot FROM rd_voucher_effects WHERE voucher_no = $1 AND undone_at IS NOT NULL ORDER BY id`, [voucherNo]);
+    let reapplied = 0;
+    for (const e of effects) {
+        const amount = Number(e.amount);
+        if (e.kind === 'PAID' && e.installment_id) {
+            const done = await runner.query(
+                `UPDATE rd_installment_ledger SET paid_amount = paid_amount + $1, receipt_no = $2, narration = LEFT(COALESCE(narration, '') || $3, 255) WHERE id = $4 RETURNING id`,
+                [amount, voucherNo, ` | Payment of ${amount} passed again (${voucherNo})`, e.installment_id]);
+            if (!done?.length) throw new BadRequestException(`Voucher ${voucherNo} cannot be passed again: the instalment month it paid no longer exists. Reject it and enter the payment again.`);
+        } else if (e.kind === 'WITHDRAWN_INST' && e.installment_id) {
+            const done = await runner.query(
+                `UPDATE rd_installment_ledger SET withdrawn_amount = withdrawn_amount + $1, narration = LEFT(COALESCE(narration, '') || $2, 255) WHERE id = $3 RETURNING id`,
+                [amount, ` | Withdrawal of ${amount} passed again (${voucherNo})`, e.installment_id]);
+            if (!done?.length) throw new BadRequestException(`Voucher ${voucherNo} cannot be passed again: the instalment month it withdrew from no longer exists. Reject it and enter the withdrawal again.`);
+        } else if (e.kind === 'WITHDRAWN_POT' && e.event_snapshot) {
+            await runner.query(`INSERT INTO rd_balance_events SELECT * FROM jsonb_populate_record(NULL::rd_balance_events, $1::jsonb) ON CONFLICT DO NOTHING`, [JSON.stringify(e.event_snapshot)]);
+        } else {
+            continue;
+        }
+        await runner.query(`UPDATE rd_voucher_effects SET undone_at = NULL WHERE id = $1`, [e.id]);
+        reapplied++;
+    }
+    return { reapplied };
 }

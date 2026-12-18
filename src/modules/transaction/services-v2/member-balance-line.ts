@@ -82,6 +82,21 @@ export async function applyMemberBalanceLine(
         throw new BadRequestException(
             `Voucher ${voucherNo}: member ${mbno} holds only ₹${before.toFixed(2)} of ${label}, so ₹${amount.toFixed(2)} cannot be paid out. Reject the voucher or correct the amount.`);
     }
+    if (balCol.type === 'LIABILITY' && side === 'DR' && ['L1002', 'L1045'].includes(String(headCode).trim().toUpperCase())) {
+        // ES-1106: MD (L1002) and MD1 (L1045) share one balance column, but they are two heads in the ledger. MD1 money must not
+        // cover an MD payout (or the other way round), or the head goes to a debit balance. The head's own ledger net is checked.
+        const head = String(headCode).trim().toUpperCase();
+        const net = await runner.query(
+            `SELECT COALESCE(SUM(CASE WHEN UPPER(TRIM(trans_type)) IN ('CR','R') THEN trans_amt::numeric ELSE -trans_amt::numeric END), 0)::float AS net FROM ledger WHERE TRIM(code) = $1 AND mbno::numeric = $2::numeric`,
+            [head, mbno]);
+        // the voucher's own ledger row is already written when this runs, so the net is what the head holds AFTER the payout
+        const headNetAfter = Number(net?.[0]?.net ?? 0);
+        const headNet = headNetAfter + amount;
+        if (headNetAfter < -0.005) {
+            throw new BadRequestException(
+                `Voucher ${voucherNo}: member ${mbno} holds only ₹${Math.max(0, headNet).toFixed(2)} on ${head === 'L1002' ? 'MD (L1002)' : 'MD1 (L1045)'}, so ₹${amount.toFixed(2)} cannot be paid out of it. The other MD head cannot cover it. Reject the voucher or correct the amount.`);
+        }
+    }
     if (p.enforceCover && balCol.type === 'LIABILITY' && side === 'DR') {
         // ES-838: while the member has an open regular loan, the share / CD that covers it stays
         const need = await requiredCover(runner, mbno, balCol.col, parseFloat(rows[0].rln) || 0);

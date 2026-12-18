@@ -350,7 +350,11 @@ export class LoanReagreementService {
             errors.push({ field: 'loan', code: 'LEDGER', message: `The loan's position could not be worked out: ${e.message}` });
             return { quote: empty(), calc: null, oldLoan, closure: null };
         }
-        const outstanding = round2(num(closure.outstandingPrincipal));
+        // ES-1127: the early-closure quote rounds the principal to the society's rupee rule, but the new loan must carry the exact
+        // balance (19225.33, not 19225.00) or the ledger and loan_master differ by the paise. A rounding-sized gap uses the real balance.
+        const rounded = round2(num(closure.outstandingPrincipal));
+        const exactBalance = round2(num(oldLoan.balance));
+        const outstanding = Math.abs(exactBalance - rounded) < 1 ? exactBalance : rounded;
         if (outstanding <= 0) errors.push({ field: 'loan', code: 'NO_PRINCIPAL', message: 'Outstanding principal is zero; nothing to re-agree' });
         if (rules.minOutstanding > 0 && outstanding < rules.minOutstanding) errors.push({ field: 'loan', code: 'BELOW_MIN_OUTSTANDING', message: `Outstanding principal is below the minimum of Rs. ${rules.minOutstanding}` });
         const paidInstallments = Math.max(0, Math.trunc(num(closure.paidInstallments)));

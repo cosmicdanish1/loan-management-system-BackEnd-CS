@@ -34,7 +34,9 @@ export function isoDate(raw: any, name: string, optional = false): string | unde
         throw new BadRequestException(`${name} is required`);
     }
     const s = String(raw).trim().slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) {
+    // ES-1104: a day that does not exist (2026-02-31) is refused too; Date.parse rolls it over into March
+    const real = /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
+    if (!real) {
         throw new BadRequestException(`${name} must be a date like 2026-04-01`);
     }
     return s;

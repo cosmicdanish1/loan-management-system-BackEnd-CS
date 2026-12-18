@@ -3,6 +3,7 @@ import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/po
 import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
 import { SequenceGeneratorService } from '../../shared/services';
 import { DataSource } from 'typeorm';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { PostCDTransactionDto } from '../dto/compulsory-deposit.dto';
 
 /** The member's Compulsory Deposit head; the audit ledger row of each member credit is written on it (ES-420) */
@@ -219,6 +220,7 @@ export class CompulsoryDepositService {
             await insertLedger(headCode, isCharge ? 'CR' : 'DR', 0, 'OTH', round2(headerTotal), 0, isCharge ? 'Bulk CD Charge (Credit Head)' : 'Bulk CD Post (Debit Head)');
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('INTEREST_POSTED', username, `CD ${isCharge ? 'charge' : 'interest'} posted, voucher ${voucherNo}`, { amount: round2(headerTotal) });
             return { success: true, message: `Successfully posted CD ${isCharge ? 'charge' : 'interest'}. Voucher No: ${voucherNo}`, voucherNo };
 
         } catch (error) {

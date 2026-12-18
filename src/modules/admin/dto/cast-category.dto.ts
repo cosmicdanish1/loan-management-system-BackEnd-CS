@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsString, IsNumber, IsOptional, MaxLength, IsNotEmpty, Min, Matches } from 'class-validator';
+import { IsString, IsNumber, IsOptional, MaxLength, IsNotEmpty, Min, Max, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateCastCategoryDto {
@@ -7,6 +7,7 @@ export class CreateCastCategoryDto {
     @ApiProperty({ description: 'Unique category ID' })
     @IsNumber()
     @Min(0)
+    @Max(32767, { message: 'id must be 32767 or less' }) // ES-1119
     id: number;
 
     @ApiProperty({ description: 'Name of the caste category', maxLength: 30 })

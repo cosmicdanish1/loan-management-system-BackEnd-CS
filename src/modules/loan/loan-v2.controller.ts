@@ -431,7 +431,7 @@ export class LoanV2Controller {
     ) {
         return this.loanRepaymentService.calculateEarlyClosure(
             caseNo,
-            parseSafeDate(body?.closureDate),
+            body?.closureDate ? parseSafeDate(body.closureDate) : await this.earlyClosureHold.defaultClosureDate(), // ES-1124
             body?.adjustment ?? 0,
             body?.applyRdShare ?? true,
             body?.mbno,

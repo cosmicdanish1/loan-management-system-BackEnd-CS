@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { UserLevelMaster, MenuMaster, UserLevelDefaultRights } from '../../auth/entities';
 import { UpdateDefaultRightsDto } from '../dto/role-management.dto';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { MENU_ACTION_MAP, RENAMED_MENUS } from '../../auth/menu-action-map';
 
 @Injectable()
@@ -162,7 +163,7 @@ export class RoleManagementService {
         if (name.length > 30) throw new BadRequestException('Level name can be at most 30 characters.');
         if (!/^[A-Za-z0-9 _-]+$/.test(name)) throw new BadRequestException('Level name can contain only letters, digits, space, underscore and hyphen.');
         const norm = name.replace(/_/g, ' ').toUpperCase();
-        return this.dataSource.transaction(async (manager) => {
+        const created = await this.dataSource.transaction(async (manager) => {
             await manager.query(`SELECT pg_advisory_xact_lock(hashtext('userlevelmaster.id'))`);
             const all = await manager.find(UserLevelMaster);
             if (all.some((l) => String(l.userlevel).replace(/_/g, ' ').toUpperCase() === norm)) {
@@ -171,6 +172,8 @@ export class RoleManagementService {
             const nextId = all.length ? Math.max(...all.map((l) => Number(l.userlevelid))) + 1 : 0;
             return manager.save(UserLevelMaster, manager.create(UserLevelMaster, { userlevelid: nextId, userlevel: name.toUpperCase() }));
         });
+        AuditLogService.record('ROLE_CREATED', 'system', `User level ${name.toUpperCase()} created`);
+        return created;
     }
 
     async findAllMenus() {

@@ -240,8 +240,8 @@ export class BackupScheduleService implements OnModuleInit {
     try {
       await this.ds.query(
         `INSERT INTO backup_log (file_name, file_path, file_size, backup_type, status, duration_ms, error_message, created_at)
-         SELECT $1, $2, $3, 'full', $4, $5, $6, now()
-         WHERE NOT EXISTS (SELECT 1 FROM backup_log WHERE file_name = $1 AND $4 = 'success')`,
+         SELECT $1::varchar, $2::varchar, $3::bigint, 'full', $4::varchar, $5::int, $6::text, now()
+         WHERE NOT EXISTS (SELECT 1 FROM backup_log WHERE file_name = $1::varchar AND $4::varchar = 'success')`,
         [file, filePath, size, status, Math.round(durationMs), error],
       );
     } catch (e: any) {

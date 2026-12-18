@@ -9,13 +9,24 @@ interface LogFileInfo {
   path: string;
   size: number;
   mtimeMs: number;
-  /** Only .gz (already-rotated, closed) files are ever eligible for deletion —
-   *  today's active .log file is still being appended to by winston, so
-   *  touching it here would corrupt an in-progress write. */
+  /** Only closed files are ever eligible for deletion: zipped rotations, backups of a client log, numbered winston
+   *  rotations that are not the newest of their day (ES-1149), and earlier days' files nobody writes any more.
+   *  The file winston is appending to right now is never touched. */
   deletable: boolean;
+  /** What kind of log this is: the cap removes db-queries first and keeps audit and error for last. */
+  kind: 'db-queries' | 'audit' | 'error' | 'other';
 }
 
+/** A file nobody has written to for this long is closed (the open file is written within seconds when busy). */
+const CLOSED_AFTER_MS = 30 * 60 * 1000;
+
+const kindOf = (name: string): LogFileInfo['kind'] =>
+  name.startsWith('db-queries') ? 'db-queries' : name.startsWith('audit') ? 'audit' : name.startsWith('error') ? 'error' : 'other';
+
 const DATE_IN_FILENAME = /(\d{4})-(\d{2})-(\d{2})/;
+
+const localDateStamp = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /**
  * Runs hourly, two jobs in one sweep:
@@ -40,6 +51,11 @@ export class LogRetentionService {
   private readonly logDir: string;
   private readonly maxAgeMs: number;
   private readonly maxTotalBytes: number;
+  /** ES-1150: the SQL log is by far the biggest and the least useful after a few days: shorter life and its own budget. */
+  private readonly dbQueriesMaxAgeMs: number;
+  private readonly dbQueriesMaxBytes: number;
+  /** Audit trail is kept longer than ordinary logs. */
+  private readonly auditMaxAgeMs: number;
 
   constructor(private readonly configService: ConfigService) {
     this.logDir = this.configService.get('LOG_FILE_PATH', './logs');
@@ -47,6 +63,12 @@ export class LogRetentionService {
     this.maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
     const maxTotalGb = Number(this.configService.get('LOG_MAX_TOTAL_GB', '5'));
     this.maxTotalBytes = (maxTotalGb > 0 ? maxTotalGb : 5) * 1024 ** 3;
+    const dbDays = Number(this.configService.get('LOG_DB_QUERIES_MAX_AGE_DAYS', '3'));
+    this.dbQueriesMaxAgeMs = (dbDays > 0 ? dbDays : 3) * 24 * 60 * 60 * 1000;
+    const dbGb = Number(this.configService.get('LOG_DB_QUERIES_MAX_GB', '1'));
+    this.dbQueriesMaxBytes = (dbGb > 0 ? dbGb : 1) * 1024 ** 3;
+    const auditDays = Number(this.configService.get('LOG_AUDIT_MAX_AGE_DAYS', '365'));
+    this.auditMaxAgeMs = Math.max(maxAgeDays, auditDays > 0 ? auditDays : 365) * 24 * 60 * 60 * 1000;
   }
 
   @Cron('7 * * * *') // hourly
@@ -65,7 +87,8 @@ export class LogRetentionService {
     const touchedDirs = new Set<string>();
 
     for (const f of files) {
-      if (f.deletable && now - f.mtimeMs > this.maxAgeMs) {
+      const limit = f.kind === 'db-queries' ? Math.min(this.dbQueriesMaxAgeMs, this.maxAgeMs) : f.kind === 'audit' ? this.auditMaxAgeMs : this.maxAgeMs;
+      if (f.deletable && now - f.mtimeMs > limit) {
         if (this.deleteFile(f)) {
           freedBytes += f.size;
           deletedCount++;
@@ -76,11 +99,29 @@ export class LogRetentionService {
 
     // Total-size cap: age alone cannot protect the PC's disk (a busy day writes hundreds of MB), so once the whole
     // logs folder passes LOG_MAX_TOTAL_GB the oldest closed files go first, whatever their age.
-    const survivors = files.filter((f) => fs.existsSync(f.path));
+    let survivors = files.filter((f) => fs.existsSync(f.path));
     let total = survivors.reduce((sum, f) => sum + f.size, 0);
+
+    // The SQL log has its own, smaller budget so it can never push audit and error logs out (ES-1149 / ES-1150).
+    let dbBytes = survivors.filter((f) => f.kind === 'db-queries').reduce((sum, f) => sum + f.size, 0);
+    if (dbBytes > this.dbQueriesMaxBytes) {
+      let dbDeleted = 0;
+      for (const f of survivors.filter((x) => x.kind === 'db-queries' && x.deletable).sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+        if (dbBytes <= this.dbQueriesMaxBytes) break;
+        if (this.deleteFile(f)) {
+          dbBytes -= f.size; total -= f.size; freedBytes += f.size; deletedCount++; dbDeleted++;
+          touchedDirs.add(path.dirname(f.path));
+        }
+      }
+      if (dbDeleted > 0) this.logger.warn(`SQL log passed ${(this.dbQueriesMaxBytes / 1024 ** 3).toFixed(1)}GB (LOG_DB_QUERIES_MAX_GB): deleted ${dbDeleted} oldest closed SQL log file(s).`);
+      survivors = survivors.filter((f) => fs.existsSync(f.path));
+    }
+
     const overLimit = total > this.maxTotalBytes;
     if (overLimit) {
-      const oldestFirst = survivors.filter((f) => f.deletable).sort((a, b) => a.mtimeMs - b.mtimeMs);
+      // Whole-folder cap: SQL log first, then ordinary logs, audit and error last; oldest first inside each group.
+      const rank = (k: LogFileInfo['kind']) => (k === 'db-queries' ? 0 : k === 'other' ? 1 : 2);
+      const oldestFirst = survivors.filter((f) => f.deletable).sort((a, b) => rank(a.kind) - rank(b.kind) || a.mtimeMs - b.mtimeMs);
       let capDeleted = 0;
       for (const f of oldestFirst) {
         if (total <= this.maxTotalBytes) break;
@@ -154,11 +195,17 @@ export class LogRetentionService {
         const dest = path.join(destDir, e.name);
         if (fs.existsSync(dest)) continue;
 
+        // winston is still finishing the zip of a file this young: moving it now is what produced the ENOENT errors
+        try {
+          if (Date.now() - fs.statSync(src).mtimeMs < 2 * 60 * 1000) continue;
+        } catch { continue; }
+
         try {
           fs.mkdirSync(destDir, { recursive: true });
           fs.renameSync(src, dest);
           moved++;
         } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // gone meanwhile (winston finished its own clean-up)
           this.logger.error(`Failed to move ${src} -> ${dest}: ${(err as Error).message}`);
         }
       }
@@ -175,6 +222,8 @@ export class LogRetentionService {
     } catch {
       return results;
     }
+    const today = localDateStamp(new Date());
+    const files: Array<{ name: string; full: string; size: number; mtimeMs: number }> = [];
     for (const e of entries) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
@@ -183,13 +232,36 @@ export class LogRetentionService {
       }
       try {
         const stat = fs.statSync(full);
-        // Zipped rotations are deletable. So are the numbered backups of a per-PC client log (clients/<host>.log.1..3):
-        // those are closed files, unlike winston's own size-rotated "<name>.log.N", which can still be the open file.
-        const closedClientBackup = path.basename(dir) === 'clients' && /\.log\.\d+$/.test(e.name);
-        results.push({ path: full, size: stat.size, mtimeMs: stat.mtimeMs, deletable: e.name.endsWith('.gz') || closedClientBackup });
+        files.push({ name: e.name, full, size: stat.size, mtimeMs: stat.mtimeMs });
       } catch {
         /* file disappeared between readdir and stat (e.g. mid-rotation), skip */
       }
+    }
+    // Highest rotation number of each day's file is the one winston may still be appending to.
+    const highest = new Map<string, number>();
+    for (const f of files) {
+      const m = f.name.match(/^(.*\.log)\.(\d+)$/);
+      if (m) highest.set(m[1], Math.max(highest.get(m[1]) ?? 0, Number(m[2])));
+    }
+    const names = new Set(files.map((f) => f.name));
+    const now = Date.now();
+    for (const f of files) {
+      const closedClientBackup = path.basename(dir) === 'clients' && /\.log\.\d+$/.test(f.name);
+      const quiet = now - f.mtimeMs > CLOSED_AFTER_MS;
+      const numbered = f.name.match(/^(.*\.log)\.(\d+)$/);
+      // ES-1149: a numbered raw rotation (name.log.7) that is not the newest of its day and has been quiet is closed.
+      // The raw copy of a file that already has its .gz is a duplicate. An earlier day's plain .log is closed too.
+      const closedRaw =
+        quiet && !!numbered && path.basename(dir) !== 'clients' && (Number(numbered[2]) < (highest.get(numbered[1]) ?? 0) || names.has(f.name + '.gz'));
+      const dated = f.name.match(DATE_IN_FILENAME);
+      const closedOldDay = quiet && !!dated && /\.log(?:\.\d+)?$/.test(f.name) && path.basename(dir) !== 'clients' && `${dated[1]}-${dated[2]}-${dated[3]}` < today;
+      results.push({
+        path: f.full,
+        size: f.size,
+        mtimeMs: f.mtimeMs,
+        kind: kindOf(f.name),
+        deletable: f.name.endsWith('.gz') || closedClientBackup || closedRaw || closedOldDay,
+      });
     }
     return results;
   }

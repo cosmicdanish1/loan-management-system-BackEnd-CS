@@ -83,12 +83,12 @@ describe('ShortRecoveryService adjust', () => {
   });
 
   it('rejects an amount larger than the shortfall', async () => {
-    const { service } = build({ demand: { dmnd_srno: 1, totaldemand: 1000, balance_for_month: 100 } });
+    const { service } = build({ demand: { dmnd_srno: 1, totaldemand: 1000, balance_for_month: 100, demand_posted: 'Y' } });
     await expect(service.adjust('2026-4-1001', 'paid', 150)).rejects.toThrow(/cannot exceed/);
   });
 
   it('zeros the shortfall and records the adjustment in the same transaction', async () => {
-    const { service, calls, saved } = build({ demand: { dmnd_srno: 77, totaldemand: 1000, balance_for_month: 300 } });
+    const { service, calls, saved } = build({ demand: { dmnd_srno: 77, totaldemand: 1000, balance_for_month: 300, demand_posted: 'Y' } });
 
     await expect(service.adjust('2026-4-1001', 'counter payment', 300)).resolves.toEqual({ success: true });
 
@@ -99,7 +99,7 @@ describe('ShortRecoveryService adjust', () => {
 
   it('rolls the demand update back when the audit row cannot be saved', async () => {
     const { service, qr } = build({
-      demand: { dmnd_srno: 77, totaldemand: 1000, balance_for_month: 300 },
+      demand: { dmnd_srno: 77, totaldemand: 1000, balance_for_month: 300, demand_posted: 'Y' },
       saveFails: true,
     });
     await expect(service.adjust('2026-4-1001', 'counter payment', 100)).rejects.toThrow(/Failed to adjust/);
@@ -107,7 +107,7 @@ describe('ShortRecoveryService adjust', () => {
   });
 
   it('keeps the audit row traceable when the legacy demand serial is zero', async () => {
-    const { service, saved } = build({ demand: { dmnd_srno: 0, totaldemand: 1000, balance_for_month: 300 } });
+    const { service, saved } = build({ demand: { dmnd_srno: 0, totaldemand: 1000, balance_for_month: 300, demand_posted: 'Y' } });
     await service.adjust('2026-4-1001', 'counter payment', 100);
     expect(saved[0].demandId).not.toBe(0);
   });

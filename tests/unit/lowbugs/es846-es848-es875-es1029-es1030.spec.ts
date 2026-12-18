@@ -65,7 +65,7 @@ describe('ES-875 Modify Short Recovery', () => {
         if (/FROM getworkingdate/.test(sql) && /SELECT working_date/.test(sql)) return [{ d: '2026-12-10' }];
         if (/FROM getworkingdate/.test(sql)) return over.closedDay ? [{ x: 1 }] : [];
         if (/FROM yearend/.test(sql)) return [];
-        if (/FROM demand_master/.test(sql)) return [{ dmnd_srno: 5, totaldemand: 100, balance_for_month: 40 }];
+        if (/FROM demand_master/.test(sql)) return [{ dmnd_srno: 5, totaldemand: 100, balance_for_month: 40, demand_posted: 'Y' }];
         return [];
       }),
       manager: { save: jest.fn(async (_e: any, row: any) => { saved.push(row); return row; }) },

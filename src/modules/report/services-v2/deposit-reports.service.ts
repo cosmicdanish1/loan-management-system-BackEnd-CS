@@ -499,14 +499,14 @@ export class DepositReportsService {
             SELECT
               trans_date AS "transDate",
               receipt_vchr_no AS "vchrNo",
-              COALESCE(SUM(CASE WHEN code='L1001' AND trans_type='DR' THEN trans_amt END), 0) AS "SH_Dr_Amt",
-              COALESCE(SUM(CASE WHEN code='L1001' AND trans_type='CR' THEN trans_amt END), 0) AS "SH_Cr_Amt",
-              COALESCE(SUM(CASE WHEN code='L1004' AND trans_type='DR' THEN trans_amt END), 0) AS "FD_Dr_Amt",
-              COALESCE(SUM(CASE WHEN code='L1004' AND trans_type='CR' THEN trans_amt END), 0) AS "FD_Cr_Amt",
-              COALESCE(SUM(CASE WHEN code='L1002' AND trans_type='DR'  THEN trans_amt END), 0) AS "FRS_Dr_Amt",
-              COALESCE(SUM(CASE WHEN code='L1002' AND trans_type='CR'  THEN trans_amt END), 0) AS "FRS_Cr_Amt",
-              COALESCE(SUM(CASE WHEN code='L1045' AND trans_type='CR'  THEN trans_amt END), 0) AS "FRS_Cr_Amt1",
-              COALESCE(SUM(CASE WHEN code='L1045' AND trans_type='DR'  THEN trans_amt END), 0) AS "FRS_Dr_Amt1",
+              COALESCE(SUM(CASE WHEN code='L1001' AND trans_type IN ('DR','P') THEN trans_amt END), 0) AS "SH_Dr_Amt",
+              COALESCE(SUM(CASE WHEN code='L1001' AND trans_type IN ('CR','R') THEN trans_amt END), 0) AS "SH_Cr_Amt",
+              COALESCE(SUM(CASE WHEN code='L1004' AND trans_type IN ('DR','P') THEN trans_amt END), 0) AS "FD_Dr_Amt",
+              COALESCE(SUM(CASE WHEN code='L1004' AND trans_type IN ('CR','R') THEN trans_amt END), 0) AS "FD_Cr_Amt",
+              COALESCE(SUM(CASE WHEN code='L1002' AND trans_type IN ('DR','P')  THEN trans_amt END), 0) AS "FRS_Dr_Amt",
+              COALESCE(SUM(CASE WHEN code='L1002' AND trans_type IN ('CR','R')  THEN trans_amt END), 0) AS "FRS_Cr_Amt",
+              COALESCE(SUM(CASE WHEN code='L1045' AND trans_type IN ('CR','R')  THEN trans_amt END), 0) AS "FRS_Cr_Amt1",
+              COALESCE(SUM(CASE WHEN code='L1045' AND trans_type IN ('DR','P')  THEN trans_amt END), 0) AS "FRS_Dr_Amt1",
               MAX(ledgerid) AS "maxLedgerId"
             FROM ledger
             WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
@@ -521,15 +521,15 @@ export class DepositReportsService {
             SELECT
               trans_date AS "transDate",
               receipt_vchr_no AS "vchrNo",
-              COALESCE(SUM(CASE WHEN acc_type='RLN' AND trans_type='DR'         THEN trans_amt END), 0) AS "RLN_Dr_Amt",
-              COALESCE(SUM(CASE WHEN acc_type='RLN' AND trans_type='CR'         THEN trans_amt END), 0) AS "RLN_Cr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='RLN' AND trans_type IN ('DR','P')         THEN trans_amt END), 0) AS "RLN_Dr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='RLN' AND trans_type IN ('CR','R')         THEN trans_amt END), 0) AS "RLN_Cr_Amt",
               -- the printed Emergency Loan columns carry ALN and Loan Against RD (ELN) together; ELN is also given on its own
-              COALESCE(SUM(CASE WHEN acc_type IN ('ALN','ELN') AND trans_type='DR' THEN trans_amt END), 0) AS "ALN_Dr_Amt",
-              COALESCE(SUM(CASE WHEN acc_type IN ('ALN','ELN') AND trans_type='CR' THEN trans_amt END), 0) AS "ALN_Cr_Amt",
-              COALESCE(SUM(CASE WHEN acc_type='ALN' AND trans_type='DR' THEN trans_amt END), 0) AS "ALN_Only_Dr_Amt",
-              COALESCE(SUM(CASE WHEN acc_type='ALN' AND trans_type='CR' THEN trans_amt END), 0) AS "ALN_Only_Cr_Amt",
-              COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type='DR' THEN trans_amt END), 0) AS "ELN_Dr_Amt",
-              COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type='CR' THEN trans_amt END), 0) AS "ELN_Cr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type IN ('ALN','ELN') AND trans_type IN ('DR','P') THEN trans_amt END), 0) AS "ALN_Dr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type IN ('ALN','ELN') AND trans_type IN ('CR','R') THEN trans_amt END), 0) AS "ALN_Cr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ALN' AND trans_type IN ('DR','P') THEN trans_amt END), 0) AS "ALN_Only_Dr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ALN' AND trans_type IN ('CR','R') THEN trans_amt END), 0) AS "ALN_Only_Cr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type IN ('DR','P') THEN trans_amt END), 0) AS "ELN_Dr_Amt",
+              COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type IN ('CR','R') THEN trans_amt END), 0) AS "ELN_Cr_Amt",
               MAX(ledgerid) AS "maxLedgerId"
             FROM ledger
             WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END

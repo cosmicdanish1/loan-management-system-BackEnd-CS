@@ -39,6 +39,7 @@ import {
 import { RoleGuard } from './guards';
 import { UserRole, UserPermission, User } from './entities/user.entity';
 import { AlertBridge } from '../alerts/alert-bridge';
+import { AuditLogService } from '../../common/logging/audit.service';
 import { clientInfoOf } from '../alerts/client-info';
 
 @ApiTags('Authentication')
@@ -117,6 +118,7 @@ export class AuthController {
   async logout(@CurrentUser() user: User, @Request() req): Promise<{ message: string }> {
     const rawToken = req.headers.authorization?.replace(/^Bearer\s+/i, '');
     const result = await this.authService.logout(user.id, rawToken);
+    AuditLogService.record('LOGOUT', String((user as any).username ?? user.id), 'Signed out', { clientIP: clientInfoOf(req)?.ip });
     try {
       AlertBridge.get()?.logout({ userId: user.id, username: (user as any).username, client: clientInfoOf(req) });
     } catch { /* alerting must never affect logout */ }

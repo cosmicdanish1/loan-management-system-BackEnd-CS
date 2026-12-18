@@ -27,7 +27,7 @@ const build = (o: Opts = {}) => {
   const answer = async (sql: string, params?: any[]) => {
     calls.push({ sql, params });
     const code = String(params?.[0] ?? '');
-    if (sql.includes('SELECT parent_code, headtype FROM headmaster WHERE code = $1')) return heads[code] ? [{ parent_code: heads[code]!.parent, headtype: heads[code]!.type ?? 'OTH' }] : [];
+    if (sql.includes('SELECT parent_code, headtype, pflag FROM headmaster WHERE code = $1')) return heads[code] ? [{ parent_code: heads[code]!.parent, headtype: heads[code]!.type ?? 'OTH', pflag: heads[code]!.pflag ?? '' }] : [];
     if (sql.includes('SELECT 1 FROM headmaster WHERE code = $1')) return heads[code] ? [{ 1: 1 }] : [];
     if (sql.includes('WITH RECURSIVE up')) {
       // does walking up from parent ($1) reach the head being saved ($2)?

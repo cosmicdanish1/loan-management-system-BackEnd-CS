@@ -75,8 +75,11 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   AdminApi: 'admin', // per-call activity line from domain-activity.ts (admin/*)
   ReportApi: 'reports', // per-call activity lines for report windows
   NotificationApi: 'notification',
-  MobileAuthApi: 'auth', // member mobile app sign-in calls
-  MobileApi: 'api',
+  MobileAuthApi: 'mobile', // member mobile app: its own file since ES-1152
+  MobileApi: 'mobile',
+  AuthApi: 'auth', // staff login, /auth/me, user list
+  SearchApi: 'api',
+  ClientLogsApi: 'client',
   HashPasswordsService: 'auth',
   SearchService: 'api',
   InterestService: 'interest',
@@ -133,6 +136,8 @@ export const DOMAIN_FILES = [
   'day-end', 'reports', 'admin', 'backup', 'license', 'notification',
   // Cross-cutting domains: every DB query, every API call, every frontend event.
   'db-queries', 'api', 'client',
+  // Member mobile app (ES-1152)
+  'mobile',
 ];
 
 const redactFormat = winston.format((info) => {

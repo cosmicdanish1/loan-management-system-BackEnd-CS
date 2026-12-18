@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { payModeOf } from '../../../shared/utils/pay-mode';
 import { DataSource, QueryRunner } from 'typeorm';
 import { SequenceGeneratorService } from '../../../shared/services';
 import { isDebitNormal } from '../../../shared/utils/balance-direction';
@@ -134,7 +135,7 @@ export class LoanRepaymentHoldService {
         if (!mbno || !caseNo) throw new BadRequestException('mbno and loan case number are required.');
         // ES-1026: the receipt number is stored in a 30-character column; refuse a longer one now, not at Pass with a 500
         if (String(dto.receiptNo ?? '').trim().length > 30) throw new BadRequestException('Receipt number can be at most 30 characters.');
-        const mode: 'CASH' | 'BANK' = dto.paymentMode === 'BANK' ? 'BANK' : 'CASH';
+        const mode: 'CASH' | 'BANK' = payModeOf(dto.paymentMode); // ES-1103: only CASH or BANK, anything else is refused
         if (mode === 'BANK') await assertBankHead(this.dataSource, dto.bankCode); // ES-818
 
         const loanRows = await this.dataSource.query(

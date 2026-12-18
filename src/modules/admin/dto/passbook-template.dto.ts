@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsBoolean, IsArray, ValidateNested, IsNumber, IsOptional } from 'class-validator';
+import { IsString, IsNotEmpty, IsBoolean, IsArray, ValidateNested, IsNumber, IsOptional, MaxLength, Min, Max, Matches } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 
 export class PassbookFieldDto {
@@ -8,10 +8,14 @@ export class PassbookFieldDto {
 
     @Type(() => Number)
     @IsNumber()
+    @Min(0)
+    @Max(1000)
     rowPos: number;
 
     @Type(() => Number)
     @IsNumber()
+    @Min(0)
+    @Max(1000)
     colPos: number;
 
     @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
@@ -58,10 +62,13 @@ export class PassbookPagePositionDto {
 export class CreatePassbookTemplateDto {
     @IsString()
     @IsNotEmpty()
+    @MaxLength(50) // ES-1119
     templateName: string;
 
     @IsString()
     @IsNotEmpty()
+    @MaxLength(20)
+    @Matches(/^[A-Za-z0-9_ -]+$/, { message: 'accountType may contain letters, digits, space, - and _ only' })
     accountType: string;
 
     @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })

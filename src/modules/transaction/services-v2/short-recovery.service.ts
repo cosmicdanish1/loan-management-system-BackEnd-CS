@@ -29,7 +29,8 @@ export class ShortRecoveryService {
 
         if (!monthNum || !yearNum) return [];
         const params: any[] = [monthNum, yearNum];
-        const conditions = ['dm.balance_for_month > 0', 'dm.demand_for_month = $1', 'dm.demand_for_year = $2'];
+        // ES-1117: a shortfall only exists for a month that was POSTED; an unposted demand has recovered nothing yet and is not a shortfall
+        const conditions = ['dm.balance_for_month > 0', "dm.demand_posted = 'Y'", 'dm.demand_for_month = $1', 'dm.demand_for_year = $2'];
         if (wing) {
             params.push(wing);
             conditions.push(`mm.wingno::text = $${params.length}`);
@@ -80,7 +81,7 @@ export class ShortRecoveryService {
             const [year, month, memberNo] = String(demandId).split('-');
             if (!year || !month || !memberNo || !Number.isInteger(Number(year)) || !Number.isInteger(Number(month))) throw new BadRequestException('Invalid demand identifier');
             const demandRows = await queryRunner.query(
-                `SELECT dmnd_srno, totaldemand, balance_for_month
+                `SELECT dmnd_srno, totaldemand, balance_for_month, demand_posted
                  FROM demand_master
                  WHERE demand_for_year = $1 AND demand_for_month = $2 AND mbno = $3
                  FOR UPDATE`,
@@ -88,6 +89,9 @@ export class ShortRecoveryService {
             );
             const demand = demandRows[0];
             if (!demand) throw new NotFoundException('Demand not found');
+            if (String(demand.demand_posted ?? '').trim().toUpperCase() !== 'Y') {
+                throw new BadRequestException('This demand has not been posted yet, so nothing was recovered and there is no shortfall to write off.');
+            }
             if (Number(amount) > Number(demand.balance_for_month)) {
                 throw new BadRequestException('Adjustment amount cannot exceed the shortfall');
             }

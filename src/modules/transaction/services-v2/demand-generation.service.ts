@@ -14,6 +14,7 @@ export interface DemandGenerationDto {
     memberNos?: string[];
 }
 
+import { AuditLogService } from '../../../common/logging/audit.service';
 /** ES-1070: an instalment above this is a data error, not a demand (same maximum the demand import accepts). */
 const MAX_GENERATED_EMI = 10000000;
 
@@ -92,7 +93,9 @@ export class DemandGenerationService {
             const activeLoans = await queryRunner.query(`
                 SELECT mbno,
                        CASE UPPER(COALESCE(loantype,'')) WHEN 'ELN' THEN 'eln' WHEN 'ALN' THEN 'aln' WHEN 'MLN' THEN 'mln' ELSE 'rln' END AS kind,
-                       SUM(instal_amt) AS total_emi
+                       -- ES-1115: a loan is never asked for more than it still owes, and its interest is demanded with it
+                       SUM(LEAST(instal_amt, balance)) AS total_emi,
+                       SUM(CASE WHEN COALESCE(intt_amount, 0) > 0 THEN intt_amount ELSE 0 END) AS total_intt
                 FROM loan_master
                 WHERE balance > 0 AND instal_amt > 0 AND instal_amt <= ${MAX_GENERATED_EMI}
                 GROUP BY mbno, 2
@@ -104,13 +107,16 @@ export class DemandGenerationService {
             // pg can return numeric member IDs as strings while a grouped
             // query may return the same IDs as numbers. Normalize both sides
             // so every selected member receives its calculated demand.
-            const loanMap = new Map<string, { rln: number; eln: number; aln: number; mln: number; total: number }>();
+            const loanMap = new Map<string, { rln: number; eln: number; aln: number; mln: number; total: number; intt: Record<string, number> }>();
             for (const l of activeLoans) {
                 const key = String(l.mbno);
-                const cur = loanMap.get(key) ?? { rln: 0, eln: 0, aln: 0, mln: 0, total: 0 };
+                const cur = loanMap.get(key) ?? { rln: 0, eln: 0, aln: 0, mln: 0, total: 0, intt: { rln: 0, eln: 0, aln: 0, mln: 0 } };
                 const amt = Math.round((parseFloat(l.total_emi) || 0) * 100) / 100;
-                cur[(l.kind || 'rln') as 'rln' | 'eln' | 'aln' | 'mln'] += amt;
-                cur.total = Math.round((cur.total + amt) * 100) / 100;
+                const intt = amt > 0 ? Math.round((parseFloat(l.total_intt) || 0) * 100) / 100 : 0;
+                const kind = (l.kind || 'rln') as 'rln' | 'eln' | 'aln' | 'mln';
+                cur[kind] += amt;
+                cur.intt[kind] += intt;
+                cur.total = Math.round((cur.total + amt + intt) * 100) / 100;
                 loanMap.set(key, cur);
             }
 
@@ -129,6 +135,7 @@ export class DemandGenerationService {
                         balance: totalDemand,
                         totalDemand: totalDemand,
                         rln: emi!.rln, eln: emi!.eln, aln: emi!.aln, mln: emi!.mln,
+                        rlnIntt: emi!.intt.rln, elnIntt: emi!.intt.eln, alnIntt: emi!.intt.aln, mlnIntt: emi!.intt.mln,
                     });
                 }
             }
@@ -149,9 +156,10 @@ export class DemandGenerationService {
                            demand_for_month, demand_for_year, mbno, officeno, dmnd_srno,
                            demand_posted, sd, passflag, receipt_vchr_no,
                            rln_installment_amount, eln_installment_amount, aln_installment_amount, mln_installment_amount,
+                           rln_interest, eln_interest, aln_interest, mln_interest,
                            totaldemand, balance_for_month
-                         ) VALUES ($1,$2,$3,$4,$5,'N','N','N','',$6,$7,$8,$9,$10,$10)`,
-                        [d.month, d.year, d.memberNo, d.officeNo, nextSerial++, d.rln, d.eln, d.aln, d.mln, d.totalDemand]
+                         ) VALUES ($1,$2,$3,$4,$5,'N','N','N','',$6,$7,$8,$9,$11,$12,$13,$14,$10,$10)`,
+                        [d.month, d.year, d.memberNo, d.officeNo, nextSerial++, d.rln, d.eln, d.aln, d.mln, d.totalDemand, d.rlnIntt, d.elnIntt, d.alnIntt, d.mlnIntt]
                     );
                 }
             }
@@ -162,6 +170,7 @@ export class DemandGenerationService {
             }
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('DEMAND_GENERATED', 'system', `Demand generated for ${dto.month} ${dto.year}: ${demands.length} member(s)`);
 
             return {
                 success: true,

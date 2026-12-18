@@ -5,6 +5,7 @@ import { toDateOnlyString } from '../rd-date-math';
 import { SequenceGeneratorService } from '../../shared/services';
 import { postRdCdReceipt, RD_CD_HEAD } from '../rd-cd-receipt';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { assertTwoDecimals } from '../../shared/utils/money';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -283,6 +284,7 @@ export class RdRepaymentService {
             });
 
             await qr.commitTransaction();
+            AuditLogService.record('RD_INSTALMENT_PAID', recordedBy, `RD instalment ${installmentMonth}/${installmentYear} paid, voucher ${voucherNo}`, { memberNo: String(mbno), amount: Number(amount) });
             return {
                 installmentMonth, installmentYear, dueDate: dueDateStr,
                 expectedAmount: monthExpected, paidAmount: monthPaid, paidDate: paidDateStr,

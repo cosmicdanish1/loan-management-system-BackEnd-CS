@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { parseSafeDate } from '../../shared/utils/date-utils';
 import { CREDIT_TYPES_SQL, DEBIT_TYPES_SQL, isDebitType, cashOpeningSql } from './ledger-types';
@@ -308,6 +308,8 @@ export class CashBookReportsService {
             `SELECT head_name FROM headmaster WHERE code = $1`,
             [head_code]
         );
+        // ES-1104: a head code that does not exist is a 404, not a report headed "Unknown Head"
+        if (headResult.length === 0) throw new NotFoundException(`Head ${head_code} does not exist`);
         const headName = headResult[0]?.head_name || 'Unknown Head';
 
         // Get total count

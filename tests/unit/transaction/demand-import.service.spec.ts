@@ -75,6 +75,10 @@ const build = (opts: { members?: any[]; existing?: boolean; posted?: boolean; fa
         const tails = (params?.[1] ?? []).map(Number);
         return members.filter((m) => tails.includes(Number(m.mbno) % pow));
       }
+      // ES-1114/ES-1134: the loan balances the preview checks the amounts against (plenty of both kinds unless a test says otherwise)
+      if (sql.includes('FROM loan_master') && sql.includes('GROUP BY')) {
+        return (params?.[0] ?? []).flatMap((m: string) => [{ mbno: m, kind: 'RLN', bal: 1e9 }, { mbno: m, kind: 'ALN', bal: 1e9 }]);
+      }
       // name suggestions
       if (sql.includes('LIKE ANY($1')) {
         const words: string[] = (params?.[0] ?? []).map((p: string) => p.slice(1, -1));

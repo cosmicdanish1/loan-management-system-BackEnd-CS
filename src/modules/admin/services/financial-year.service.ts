@@ -7,6 +7,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { FinancialYear } from '../entities/financial-year.entity';
 import { PL_YEAR_END_EXCLUDED_HEAD_CODES, RESERVE_FUND_HEAD_CODE, FY_DATE } from '../../utilities/carry-forward.sql';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { buildHeadBalancesSelect } from '../../utilities/head-balances.sql';
 
 /**
@@ -365,6 +366,7 @@ export class FinancialYearService {
             `, [baseTrfid, yearCode, yearCode]);
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('BALANCE_TRANSFER', username, `Year-end balance carry-forward for FY ${yearCode} written`);
 
             const headCount = headBalances.length;
             this.logger.log(`Year-end transfer complete: ${headCount} heads, ${memberEntriesWritten} member balance entries archived`);
@@ -478,6 +480,7 @@ export class FinancialYearService {
             );
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('BALANCE_TRANSFER', username, `Balance transfer ${fromAccount} to ${toAccount}, voucher ${voucherNo}`, { amount: Number(amount) });
             return { success: true, message: `Balance of ${amount} transferred from ${fromAccount} to ${toAccount} successfully.` };
         } catch (error: any) {
             await queryRunner.rollbackTransaction();
@@ -761,6 +764,7 @@ export class FinancialYearService {
             );
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('FINANCIAL_YEAR_CLOSED', username, `P&L Year End completed for FY ${yearCode}, profit ${profit}, new FY ${newYearCode}`);
 
             return {
                 success: true,

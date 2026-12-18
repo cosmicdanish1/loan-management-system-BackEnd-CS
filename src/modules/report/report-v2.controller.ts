@@ -82,6 +82,10 @@ export class ReportV2Controller {
     async getDetailLedger(@Body() dto: { head_code: string; from_date: string; to_date: string; limit?: number; offset?: number }) {
         // ES-1024: no limit used to mean the whole head (66 MB); the service now caps it, and limit/offset are checked here
         const page = pageWindow(dto?.limit, dto?.offset, DETAIL_LEDGER_MAX_ROWS);
+        // ES-1104: real dates and From not after To, like the sibling reports
+        const from = isoDate(dto?.from_date, 'from_date');
+        const to = isoDate(dto?.to_date, 'to_date');
+        if (from! > to!) throw new BadRequestException('From date cannot be after To date');
         return this.cashBookReports.getDetailLedger({ ...dto, limit: page.limit, offset: page.offset });
     }
 
@@ -493,6 +497,7 @@ export class ReportV2Controller {
         @Query('includeZeroClosing') includeZeroClosing?: string,
         @Query('includeZeroTransaction') includeZeroTransaction?: string,
     ) {
+        asOnDate = isoDate(asOnDate, 'asOnDate', true); // ES-1104: an impossible day is a clear 400, not a database error
         return this.financialStatements.getBalanceSheet(
             asOnDate,
             includeZeroClosing !== 'false',

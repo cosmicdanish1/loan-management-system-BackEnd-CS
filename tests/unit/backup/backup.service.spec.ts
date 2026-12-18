@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as util from 'util';
-import { NotFoundException, BadRequestException } from '@nestjs/common';
+import { NotFoundException, BadRequestException, InternalServerErrorException } from '@nestjs/common';
 
 // pg_dump / psql are never run: exec is replaced and its promisified form records every command.
 const mockExecAsync = jest.fn();
@@ -55,9 +55,9 @@ describe('admin BackupService (real files in a temp folder, no pg_dump)', () => 
       expect((await svc.createDatabaseBackup()).filename).toMatch(/^backup_\d{4}-\d{2}-\d{2}T.*\.sql\.gz$/);
     });
 
-    it('a failing pg_dump becomes a 400 and leaves no metadata', async () => {
+    it('a failing pg_dump becomes a plain 500 (reason in the log only, ES-1140) and leaves no metadata', async () => {
       mockExecAsync.mockRejectedValue(new Error('pg_dump: not found'));
-      await expect(svc.createDatabaseBackup('x')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(svc.createDatabaseBackup('x')).rejects.toBeInstanceOf(InternalServerErrorException);
       expect(fs.readdirSync(dir).filter((f) => f.endsWith('.meta'))).toHaveLength(0);
     });
 

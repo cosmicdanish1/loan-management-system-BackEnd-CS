@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsString, IsNumber, IsOptional, MaxLength, IsNotEmpty, Min, Matches } from 'class-validator';
+import { IsString, IsNumber, IsOptional, MaxLength, IsNotEmpty, Min, Max, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateDesignationDto {
@@ -22,6 +22,7 @@ export class CreateDesignationDto {
     @IsOptional()
     @IsNumber()
     @Min(0)
+    @Max(32767, { message: 'level must be 32767 or less' }) // ES-1119: a clear 400 instead of a database error
     level?: number;
 }
 
@@ -47,5 +48,6 @@ export class UpdateDesignationDto {
     @IsOptional()
     @IsNumber()
     @Min(0)
+    @Max(32767, { message: 'level must be 32767 or less' }) // ES-1119: a clear 400 instead of a database error
     level?: number;
 }

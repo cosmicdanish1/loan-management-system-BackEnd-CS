@@ -24,6 +24,7 @@ import { resolvePostingDate, assertPostingDateOpen } from '../../shared/utils/po
 import { logCaught } from '../../../common/logging/log-caught';
 import { AuditLogService } from '../../../common/logging/audit.service';
 import { lockNextId } from '../../shared/utils/ledger-lock';
+import { hasAtMostTwoDecimals } from '../../shared/utils/money';
 
 /**
  * Member CRUD Service - Handles Create, Read, Update, Delete operations for members.
@@ -387,6 +388,14 @@ export class MemberCrudService {
             if (blank(v)) continue;
             if (!Number.isFinite(Number(v))) problems.push({ field, label, code: 'FIELD_NUMBER', message: `${label} must be a number.` });
             else if (Number(v) < 0) problems.push({ field, label, code: 'FIELD_MIN', message: `${label} cannot be less than 0.`, params: { min: 0 } });
+        }
+        // ES-1112 / ES-1126: money typed by a person is a number or numeric text (not an array / true) with whole paise at most;
+        // the master field, the voucher, the ledger and the balance then always agree. Changed values only, so old rows still save.
+        for (const [field, label] of [['compulsory_deposit', 'Compulsory deposit'], ['share_amount', 'Share amount'], ['insureamt', 'Insurance amount']] as const) {
+            const v = d?.[field];
+            if (blank(v)) continue;
+            if (typeof v !== 'number' && typeof v !== 'string') { bad(field, label, 'FIELD_NUMBER', `${label} must be a number.`); continue; }
+            if (Number.isFinite(Number(v)) && changed(field) && !hasAtMostTwoDecimals(Number(v))) bad(field, label, 'FIELD_DECIMALS', `${label} can have at most 2 decimal places (paise).`);
         }
         for (const [field, label] of [['dob', 'Date of birth'], ['dor', 'Retirement date'], ['memb_date', 'Membership date'], ['date_of_appt', 'Date of joining service']] as const) {
             const v = d?.[field];
@@ -759,6 +768,8 @@ export class MemberCrudService {
                 // Insert new member - use shared sequence generator
                 // The date the screen puts in the greyed Declaration Date box (legacy: the Day-End WORKING date). Day End > Date settings
                 // can switch this window to the system date. It is filled only when a nominee is named and no date was given.
+                // ES-1111: a new member with no Active flag is Active (a NULL flag hid the member from every dropdown)
+                if (memberData.isactive === undefined || memberData.isactive === null || String(memberData.isactive).trim() === '') memberData.isactive = 'Y';
                 const workDay = (await resolvePostingDate(this.dataSource, 'MEMBER_MASTER')).date;
                 if (String(memberData.nominee_name ?? '').trim() && !String(memberData.declare_date ?? '').trim()) memberData.declare_date = workDay;
 

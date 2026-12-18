@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RoleGuard } from '../auth/guards/role.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../auth/entities/user.entity';
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { MemberStatusService, StatusCategory } from './member-status.service';
 
 @ApiTags('Member Status')
@@ -14,12 +15,14 @@ import { MemberStatusService, StatusCategory } from './member-status.service';
 export class MemberStatusController {
   constructor(private readonly service: MemberStatusService) {}
 
+  @RequireMenuAction('MEMBER_STATUS') // ES-1110
   @Get('summary')
   @ApiOperation({ summary: 'Counts: ready to mark inactive / retired with RD left / retiring soon' })
   async summary(@Query('months', new BoundedIntQueryPipe('months', 12, 1, 120)) months: number) {
     return { success: true, data: await this.service.summary(months) };
   }
 
+  @RequireMenuAction('MEMBER_STATUS') // ES-1110
   @Get('list')
   @ApiOperation({ summary: 'Members for one category (ready | retired-rd | upcoming)' })
   async list(
@@ -37,12 +40,14 @@ export class MemberStatusController {
     };
   }
 
+  @RequireMenuAction('MEMBER_STATUS') // ES-1110
   @Get(':memberNo/check')
   @ApiOperation({ summary: 'Active/inactive status of one member and any warnings' })
   async check(@Param('memberNo') memberNo: string) {
     return { success: true, data: await this.service.check(memberNo) };
   }
 
+  @RequireMenuAction('MEMBER_STATUS') // ES-1110
   @Get(':memberNo/history')
   @ApiOperation({ summary: 'Mark-inactive / re-activate history of one member' })
   async history(@Param('memberNo') memberNo: string) {

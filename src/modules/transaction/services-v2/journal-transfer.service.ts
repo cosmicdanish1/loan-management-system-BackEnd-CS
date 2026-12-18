@@ -5,6 +5,8 @@ import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { lockNextId } from '../../shared/utils/ledger-lock';
 import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
 import { memberBalanceColumn } from '../../shared/utils/member-balance-columns';
+import { AuditLogService } from '../../../common/logging/audit.service';
+import { assertRdDebitsKeepLien } from '../../shared/utils/rd-lien-guard';
 
 /** Account type stamped on a journal line, by head code (same tags the legacy / migrated ledger uses). */
 const JOURNAL_ACC_TYPE: Record<string, string> = {
@@ -179,6 +181,15 @@ export class JournalTransferService {
                 }
             }
 
+            // ES-1105: RD/CD that secures a Loan Against RD (and the minimum balance) cannot be debited here
+            const rdDebits = new Map<string, number>();
+            for (const r of postingRows) {
+                if (r.mbno && (r.code || '').toString().trim().toUpperCase() === 'L1004' && Number(r.debit || 0) > 0) {
+                    rdDebits.set(String(r.mbno), (rdDebits.get(String(r.mbno)) || 0) + Number(r.debit));
+                }
+            }
+            await assertRdDebitsKeepLien(queryRunner, rdDebits);
+
             // The journal is dated by the client's Date setting for this window (Day End > Date settings): the Day-End
             // WORKING date by default, or the real date of the day. Never the date a screen sends. A closed day or a
             // closed financial year is refused here too.
@@ -248,6 +259,7 @@ export class JournalTransferService {
             }
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('JOURNAL_TRANSFER', username, `Journal voucher ${voucherNo} created (pending), ${postingRows.length} entries`, { amount: Number(totalDebit) });
             this.logger.log(`Journal voucher ${voucherNo} created (PENDING) — ${postingRows.length} entries, Total: ${totalDebit}`);
 
             return {

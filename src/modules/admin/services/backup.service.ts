@@ -3,6 +3,7 @@ import {
   BadRequestException,
   HttpException,
   NotFoundException,
+  InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -53,7 +54,8 @@ export class BackupService {
   private readonly dbConfig: any;
 
   constructor(private configService: ConfigService) {
-    this.backupDir = this.configService.get('BACKUP_DIR', './backups');
+    // ES-1121: BACKUP_PATH is the setting the .env and the other backup module use; BACKUP_DIR stays as an older name
+    this.backupDir = this.configService.get('BACKUP_PATH') || this.configService.get('BACKUP_DIR') || './backups';
     this.dbConfig = {
       host: this.configService.get('DB_HOST'),
       port: this.configService.get('DB_PORT'),
@@ -81,7 +83,10 @@ export class BackupService {
 
   /** Verifies a backup by its file name (used by the verify endpoint; the name is checked like every other). */
   async verifyBackupByName(filename: string, deep = false): Promise<boolean> {
-    return this.verifyBackupIntegrity(this.resolveBackupFile(filename), deep);
+    const file = this.resolveBackupFile(filename);
+    // ES-1140: a file name that is not there is the caller's mistake (404), not a corrupted backup and not an ERROR line
+    if (!fs.existsSync(file)) throw new NotFoundException(`Backup file ${filename} not found`);
+    return this.verifyBackupIntegrity(file, deep);
   }
 
   async createDatabaseBackup(backupName?: string): Promise<BackupResult> {
@@ -90,6 +95,7 @@ export class BackupService {
       throw new BadRequestException('Backup name may contain only letters, digits, - and _ (up to 60 characters)');
     }
     const startedAt = Date.now();
+    let partialFiles: string[] = [];
     try {
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const filename = backupName
@@ -99,6 +105,7 @@ export class BackupService {
       const compress = compressionOn();
       const finalName = compress ? `${filename}.gz` : filename;
       const backupPath = path.join(this.backupDir, finalName);
+      partialFiles = [plainPath, backupPath];
 
       this.logger.log(`Creating database backup: ${finalName}`);
 
@@ -151,9 +158,18 @@ export class BackupService {
       AuditLogService.record('BACKUP_TAKEN', 'system', `Backup ${finalName} created (${stats.size} bytes)`);
       return result;
     } catch (error) {
-      this.logger.error('Database backup failed:', error);
-      throw new BadRequestException(`Backup failed: ${error.message}`);
+      // ES-1140: a failed dump leaves no half file on the disk
+      for (const f of partialFiles) await fs.promises.unlink(f).catch(() => undefined);
+      // the log gets the first lines of the reason, not the whole pg_dump stderr (it was 89 KB a line); the client gets a safe text
+      this.logger.error(`Database backup failed: ${BackupService.shortReason(error)}`);
+      throw new InternalServerErrorException('The backup failed. The reason is in the server log.');
     }
+  }
+
+  /** First line of an error, at most 300 characters, with the command line left out (it holds the database settings). */
+  static shortReason(error: any): string {
+    const text = String(error?.stderr || error?.message || error || '').split('\n').find((l) => l.trim() && !/^Command failed/i.test(l.trim())) || String(error?.message || error || '');
+    return text.replace(/PGPASSWORD=\S+/g, 'PGPASSWORD=***').slice(0, 300);
   }
 
   /** ES-1015: one restore at a time (two parallel psql --single-transaction runs would fight over the same database). */

@@ -138,7 +138,7 @@ describe('UtilitiesService.assertVoucherInput (Receipt and Payment Voucher Creat
 describe('UtilitiesService.savePaymentVoucher (Voucher Creation stages the debit rows only)', () => {
   const input = (over: any = {}) => ({
     memberNo: 610031566, voucherNo: '', transDate: '2026-11-22', paymentType: 'payment', narration: 'Advance tax',
-    rows: [{ code: 'A1045', name: 'ADVANCE TAX', amount: 500 }, { code: 'A1047', name: 'EMERGENCY LOAN', amount: 40, rdSrNo: '9' }], ...over,
+    rows: [{ code: 'A1045', name: 'ADVANCE TAX', amount: 500 }, { code: 'L1004', name: 'COMPULSORY DEPOSIT', amount: 40, rdSrNo: '9' }], ...over,
   });
 
   it('writes one debit line per head, unsigned, and no cash or bank line', async () => {
@@ -158,7 +158,7 @@ describe('UtilitiesService.savePaymentVoucher (Voucher Creation stages the debit
     await svc.savePaymentVoucher(input(), 'cashier');
     const lines = inserts(calls, 'transactions');
     expect(lines[0].params?.[3]).toBe('OTH');   // A1045 advance tax
-    expect(lines[1].params?.[3]).toBe('ALN');   // A1047 emergency loan
+    expect(lines[1].params?.[3]).toBe('CD');   // L1004 compulsory deposit
     expect(lines[1].params?.[9]).toBe(9);       // RD Sr.No -> account number
   });
 
@@ -177,6 +177,15 @@ describe('UtilitiesService.savePaymentVoucher (Voucher Creation stages the debit
     await svc.savePaymentVoucher(input({ paymentType: 'general', memberNo: 610031566 }), 'cashier');
     expect(inserts(calls, 'transactions')[0].params?.[2]).toBe(0);
     expect(inserts(calls, 'vouchers')[0].params?.[5]).toBeNull();
+  });
+
+  it('ES-1108: a loan head (A1002 / A1047) is refused: no loan record would be created, nothing is staged', async () => {
+    for (const code of ['A1002', 'A1047']) {
+      const { svc, calls, qr } = build();
+      await expect(svc.savePaymentVoucher(input({ rows: [{ code, name: 'LOAN', amount: 5 }] }), 'cashier')).rejects.toThrow(/cannot be paid out by a payment voucher/);
+      expect(inserts(calls, 'transactions')).toHaveLength(0);
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+    }
   });
 
   it('refuses a voucher with no usable row and rolls back', async () => {

@@ -14,7 +14,7 @@ import { ClsServiceManager } from 'nestjs-cls';
 import { ServiceLogService } from '../logging/service-log.service';
 import { safeStringify } from '../logging/safe-stringify';
 import { logDomainActivity, reasonOf } from '../logging/domain-activity';
-import { redactQuery, redactUrl } from '../logging/redact';
+import { bodyShape, isPersonalDataRoute, redactQuery, redactUrl } from '../logging/redact';
 import { QueryFailedError } from 'typeorm';
 import { GlobalExceptionFilter } from '../filters/global-exception.filter';
 
@@ -83,8 +83,11 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     // Tell GlobalExceptionFilter this request already has an access-log line, so it only adds one for calls that
     // were rejected before reaching an interceptor (guard 401/403, unknown route) and never writes a duplicate.
     (req as any).accessLogged = true;
-    const requestBody = clipBody(req.body);
-    const response = isFile ? '[file stream]' : clipBody(responseBody);
+    // Personal-data routes keep only field names and sizes. Other reads keep a short preview: a technician needs to see
+    // what a failing screen got back, but not a whole list of members.
+    const personal = isPersonalDataRoute(req.originalUrl);
+    const requestBody = personal ? bodyShape(req.body) : clipBody(req.body);
+    const response = isFile ? '[file stream]' : personal ? bodyShape(responseBody) : clipBody(responseBody);
 
     const entry = {
       requestId: req.requestId,

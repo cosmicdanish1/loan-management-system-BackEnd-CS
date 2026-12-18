@@ -44,7 +44,7 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
     const t = mk({ card: { max_amt: 1000000, max_inst: 120 } });
     expect((await t.svc.saveLoanApplication(app())).loanCaseNo).toBe('1001');
     // ES-804: a given case number is only for editing an application that already exists
-    const open = { loancaseno: '55', mbno: '5', flg_sanctioned: 'N', flg_paid: 'N' };
+    const open = { loancaseno: '55', mbno: '5', loantype: 'RLN', flg_sanctioned: 'N', flg_paid: 'N' };
     expect((await mk({ card: { max_amt: 1000000, max_inst: 120 }, pending: [open] }).svc.saveLoanApplication(app({ loanCaseNo: '55' }))).loanCaseNo).toBe('55');
   });
   it('ES-804: a given case number that is not an open application is refused', async () => {
@@ -65,7 +65,7 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
     expect(t.qr.query.mock.calls[lock][1]).toEqual(['loan_application:77']);
   });
   it('ES-808: editing an existing case does not run the open-application check', async () => {
-    const open = { loancaseno: '55', mbno: '5', flg_sanctioned: 'N', flg_paid: 'N' };
+    const open = { loancaseno: '55', mbno: '5', loantype: 'RLN', flg_sanctioned: 'N', flg_paid: 'N' };
     const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, pending: [open], openApps: [{ open_case: 1, loancaseno: '55' }] });
     await expect(t.svc.saveLoanApplication(app({ loanCaseNo: '55' }))).resolves.toBeDefined();
   });
@@ -137,7 +137,7 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
     expect((insertParams(t)[5] as Date).getTime()).toBe(midnight(systemDateText()));
   });
   it('editing a pending case keeps its original application date', async () => {
-    const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, working: '2026-11-14', pending: [{ loancaseno: '55', mbno: '5' }] });
+    const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, working: '2026-11-14', pending: [{ loancaseno: '55', mbno: '5', loantype: 'RLN' }] });
     await t.svc.saveLoanApplication(app({ loanCaseNo: '55' }));
     const upd = t.qr.query.mock.calls.find((c: any[]) => /UPDATE loan_pending/.test(c[0]));
     expect(upd[0]).toContain('app_date    = COALESCE(app_date, $3)');
@@ -168,7 +168,7 @@ describe('loan/LoanApplicationService.saveLoanApplication', () => {
     expect(t.qr.query.mock.calls.some((c: any[]) => /UPDATE loan_pending/.test(c[0]))).toBe(false);
   });
   it('re-posting an existing case of the same member updates it', async () => {
-    const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, pending: [{ loancaseno: '55', mbno: '5' }] });
+    const t = mk({ card: { max_amt: 1000000, max_inst: 120 }, pending: [{ loancaseno: '55', mbno: '5', loantype: 'RLN' }] });
     const r = await t.svc.saveLoanApplication(app({ loanCaseNo: '55' }));
     expect(r.message).toBe('Loan application updated successfully');
   });

@@ -82,17 +82,20 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       message = 'This request took too long and was stopped. Narrow the date range or try again later.';
       extra = { code: 'REQUEST_TOO_SLOW' };
     } else if (exception instanceof QueryFailedError) {
-      status = HttpStatus.BAD_REQUEST;
-      message = 'Database operation failed';
+      // ES-1151: a rejected value (duplicate, missing reference, wrong type) is the caller's problem (4xx); anything
+      // else the database says (corrupt page, missing column, lost connection) is a server fault and answers 500.
+      status = GlobalExceptionFilter.statusForQueryError(exception);
       error = 'Database Error';
-
-      // Handle specific database errors
-      if (exception.message.includes('duplicate key')) {
+      if (status === HttpStatus.CONFLICT) {
         message = 'Record already exists';
-        status = HttpStatus.CONFLICT;
       } else if (exception.message.includes('foreign key')) {
         message = 'Referenced record not found';
-        status = HttpStatus.BAD_REQUEST;
+      } else if (status >= 500) {
+        const rid = GlobalExceptionFilter.requestIdOf(request);
+        message = `Something went wrong on the server while handling this request${rid ? ` (reference ${rid})` : ''}. Please try again. If it keeps happening, tell support.`;
+        error = 'Internal Server Error';
+      } else {
+        message = 'Database operation failed';
       }
     } else if (exception instanceof Error) {
       message = exception.message;
@@ -148,9 +151,18 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
   /** The status a database error is answered with (shared with the access log so both lines agree). */
   static statusForQueryError(e: QueryFailedError): number {
-    if (/statement timeout/i.test(e.message)) return HttpStatus.GATEWAY_TIMEOUT;
-    if (e.message.includes("duplicate key")) return HttpStatus.CONFLICT;
-    return HttpStatus.BAD_REQUEST;
+    const msg = String(e.message ?? '');
+    const code = String((e as any).driverError?.code ?? (e as any).code ?? '');
+    if (/statement timeout/i.test(msg) || code === '57014') return HttpStatus.GATEWAY_TIMEOUT;
+    if (msg.includes('duplicate key') || code === '23505') return HttpStatus.CONFLICT;
+    // Values the database refused because of what was sent: foreign key, not-null, check, wrong type, too long, out of range
+    if (
+      /foreign key|null value in column|invalid input syntax|value too long|out of range|violates check constraint|invalid byte sequence/i.test(msg) ||
+      /^(23503|23502|23514|22\w{3})$/.test(code)
+    ) {
+      return HttpStatus.BAD_REQUEST;
+    }
+    return HttpStatus.INTERNAL_SERVER_ERROR;
   }
 
   /** Calls rejected before they reach the access-log interceptor (guard 401/403, unknown route, body-parser errors)

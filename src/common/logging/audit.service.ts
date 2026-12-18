@@ -37,7 +37,8 @@ export type AuditAction =
   | 'BALANCE_TRANSFER'
   | 'CONFIG_CHANGED'
   | 'MEMBER_OFFICE_CHANGED'
-  | 'MEMBER_BALANCE_CHANGED';
+  | 'MEMBER_BALANCE_CHANGED'
+  | 'RD_INSTALMENT_PAID';
 
 /** Route each audit action to the service partition it belongs to. */
 const ACTION_DOMAIN: Record<AuditAction, string> = {
@@ -74,6 +75,7 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
   CONFIG_CHANGED: 'admin',
   MEMBER_OFFICE_CHANGED: 'member',
   MEMBER_BALANCE_CHANGED: 'member',
+  RD_INSTALMENT_PAID: 'interest',
   BACKUP_RESTORED: 'backup',
   LICENSE_ACTIVATED: 'license',
 };

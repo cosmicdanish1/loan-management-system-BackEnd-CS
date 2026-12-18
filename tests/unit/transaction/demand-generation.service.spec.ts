@@ -86,7 +86,7 @@ describe('DemandGenerationService generation', () => {
     expect(result.message).toBe('Successfully generated demand for 1 members for APR 2026.');
     const inserts = calls.filter(({ sql }) => sql.includes('INSERT INTO demand_master'));
     expect(inserts).toHaveLength(1);
-    expect(inserts[0].params).toEqual([4, 2026, '1001', '1', 5, 450.5, 0, 0, 0, 450.5]);
+    expect(inserts[0].params).toEqual([4, 2026, '1001', '1', 5, 450.5, 0, 0, 0, 450.5, 0, 0, 0, 0]);
   });
 
   it('scopes generation to the supplied member list', async () => {
@@ -118,8 +118,8 @@ describe('ES-1070: generation splits by loan type and leaves out nonsense instal
     });
     await service.generateDemand(dto());
     const ins = calls.find((c) => c.sql.includes('INSERT INTO demand_master'))!;
-    // [month, year, mbno, office, serial, rln, eln, aln, mln, total]
-    expect(ins.params!.slice(5)).toEqual([1000, 250.5, 100, 0, 1350.5]);
+    // [month, year, mbno, office, serial, rln, eln, aln, mln, total, rlnIntt, elnIntt, alnIntt, mlnIntt]
+    expect(ins.params!.slice(5)).toEqual([1000, 250.5, 100, 0, 1350.5, 0, 0, 0, 0]);
   });
 
   it('asks only for loans with an instalment up to the maximum and reports the refused ones', async () => {

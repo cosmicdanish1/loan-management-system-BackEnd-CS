@@ -25,6 +25,8 @@ const build = (rows: Line[], opening: any, heads: any[] = []) => {
       .mockReturnValueOnce(entriesQuery)
       .mockReturnValueOnce(openingQuery)
       .mockReturnValue(query({ rows: [] })),
+    // ES-1116: the opening comes from the shared cash-opening SQL (head opening + cash before the day)
+    query: jest.fn(async () => { if (opening instanceof Error) throw opening; return [opening ?? { balance: 0 }]; }),
     create: jest.fn((value) => value),
     save: jest.fn(async (value) => value),
   };
@@ -53,9 +55,9 @@ describe('CashBookService report', () => {
 
     expect(report.totalReceipts).toBeCloseTo(125.5);
     expect(report.totalPayments).toBeCloseTo(40);
-    expect(report.netBalance).toBeCloseTo(85.5);
+    expect(report.netBalance).toBeCloseTo(-60); // ES-1116: the cash head A1001 only: DR 40 - CR 100
     expect(report.openingBalance).toBe(1000);
-    expect(report.closingBalance).toBeCloseTo(1085.5);
+    expect(report.closingBalance).toBeCloseTo(940);
     expect(report.entries).toEqual([
       { code: 'A1001', headName: 'Cash in Hand', receipt: 100, payment: 40 },
       { code: 'L1001', headName: 'Savings', receipt: 25.5, payment: 0 },

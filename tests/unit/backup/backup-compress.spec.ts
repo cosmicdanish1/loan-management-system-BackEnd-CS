@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
 import * as crypto from 'crypto';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, InternalServerErrorException } from '@nestjs/common';
 
 // pg_dump and psql are never run: exec is replaced and every command is recorded.
 const mockExecAsync = jest.fn();
@@ -93,7 +93,7 @@ describe('backup compression', () => {
     });
     it('an empty dump is a failed backup, and nothing is left behind', async () => {
       dumpWith('');
-      await expect(svc.createDatabaseBackup('manual')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(svc.createDatabaseBackup('manual')).rejects.toBeInstanceOf(InternalServerErrorException);
       expect(fs.readdirSync(dir).filter((f) => !f.endsWith('.meta'))).toEqual([]);
     });
     it('the backup is listed with its .sql.gz name', async () => {

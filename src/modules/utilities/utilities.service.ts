@@ -1527,6 +1527,12 @@ export class UtilitiesService {
       await assertPostingDateOpen(queryRunner, transDate); // ES-458
       const rows = (data.rows || []).filter(r => r.code && Number(r.amount) > 0);
       if (rows.length === 0) throw new BadRequestException('Add at least one row with a head and an amount.');
+      // ES-1108: a loan head is maintained only by the loan screens (disbursement, repayment, re-agreement). A payment voucher
+      // on A1002 / A1047 would pay cash out and create a member loan balance with no loan record.
+      const loanRows = rows.filter(r => ['A1002', 'A1047'].includes(String(r.code).trim().toUpperCase()));
+      if (loanRows.length > 0) {
+        throw new BadRequestException(`Loan head ${[...new Set(loanRows.map(r => String(r.code).trim().toUpperCase()))].join(', ')} cannot be paid out by a payment voucher because no loan record would be created. Use the loan screens (loan disbursement, loan payment, re-agreement). Nothing was created.`);
+      }
       const total = Math.round(rows.reduce((s, r) => s + Number(r.amount), 0) * 100) / 100;
       const memberNo = data.paymentType === 'general' ? 0 : (data.memberNo || 0);
       const narration = data.narration || '';
@@ -1989,7 +1995,7 @@ export class UtilitiesService {
       }
     }
     {
-      const current = await this.dataSource.query(`SELECT parent_code, headtype FROM headmaster WHERE code = $1`, [data.code]);
+      const current = await this.dataSource.query(`SELECT parent_code, headtype, pflag FROM headmaster WHERE code = $1`, [data.code]);
       // ES-636: "Add" must never overwrite a head that already exists (it used to update it silently)
       if (data.isNew === true && current.length > 0) {
         throw new ConflictException(`Head ${data.code} already exists. Open it to change it.`);
@@ -2015,6 +2021,26 @@ export class UtilitiesService {
         if (loop.length > 0) throw new BadRequestException(`${parent} is below ${data.code}, so ${data.code} cannot be placed under it.`);
       }
       data.parentCode = parent;
+      // ES-1118: the P Flag is the section of the code (L liabilities, A assets, I income, E expenditure); P&L Year End sums by it
+      if (data.pflag && ['A', 'L', 'I', 'E'].includes(data.code[0]) && data.pflag !== data.code[0]
+          && (current.length === 0 || text(current[0].pflag).toUpperCase() !== data.pflag)) {
+        throw new BadRequestException(`P Flag ${data.pflag} does not match head ${data.code}: a head starting with ${data.code[0]} must have P Flag ${data.code[0]}.`);
+      }
+      // ES-1118: a system head type can be held by one head only (a second one could never be deleted afterwards)
+      if (['CINH', 'RLN', 'ALN', 'SHR', 'CD', 'MD', 'MD1'].includes(data.headType) && (current.length === 0 || text(current[0].headtype).toUpperCase() !== data.headType)) {
+        const holder = await this.dataSource.query(`SELECT code FROM headmaster WHERE UPPER(TRIM(headtype)) = $1 AND code <> $2 LIMIT 1`, [data.headType, data.code]);
+        if (holder.length > 0) {
+          throw new ConflictException(`Head type ${data.headType} is a system type already held by head ${String(holder[0].code).trim()}; it cannot be given to a second head.`);
+        }
+      }
+      // ES-1118: the tree position is 12 digits when given
+      if (data.hposition !== undefined && data.hposition !== null && String(data.hposition).trim() !== '' && !/^\d{1,12}$/.test(String(data.hposition).trim())) {
+        throw new BadRequestException('Tree position must be digits only (up to 12).');
+      }
+      // ES-1119: the opening balance has to fit the column (numeric 15,2)
+      if (data.opBal !== undefined && data.opBal !== null && data.opBal !== '' && Math.abs(Number(data.opBal)) >= 1e13) {
+        throw new BadRequestException('Opening balance is out of range (at most 9,99,99,99,99,999.99).');
+      }
       // Head type tells the system what the head is for (CINH cash, BANK bank, RLN regular loan, SHR share ...). Legacy default is OTH.
       if (!data.headType) data.headType = current.length > 0 ? text(current[0].headtype) || 'OTH' : 'OTH';
       // the section flag follows the code letter when the caller sends none

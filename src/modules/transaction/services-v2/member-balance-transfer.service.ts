@@ -1,8 +1,10 @@
 import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { activeLienByMember, readRdMinBalance, freeRdAmount } from '../../shared/utils/rd-lien-guard';
 import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
 import { DataSource } from 'typeorm';
 import { isDebitNormal } from '../../shared/utils/balance-direction';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 
 export interface TransferEntry {
@@ -112,6 +114,14 @@ export class MemberBalanceTransferService {
         const only = onlyMbnos && onlyMbnos.length > 0 ? Array.from(new Set(onlyMbnos.map(String))) : undefined;
 
         const dbBal = await this.headBalances(runner, debitHead, heads.debitNormal.db, balanceAsOn, only);
+        // ES-1105: RD/CD that secures a Loan Against RD (and the minimum balance) is not moved: only the free part is transferred
+        if (debitHead.trim().toUpperCase() === 'L1004') {
+            const liens = await activeLienByMember(runner, [...dbBal.keys()]);
+            if (liens.size > 0) {
+                const minBalance = await readRdMinBalance(runner);
+                for (const [m, locked] of liens) dbBal.set(m, Math.min(dbBal.get(m) ?? 0, freeRdAmount(dbBal.get(m) ?? 0, locked, minBalance)));
+            }
+        }
         // Only a member with something to move: a balance that is zero or on the wrong side is left alone (ES-693)
         const candidates = [...dbBal.entries()].filter(([, b]) => b > 0.004).map(([m]) => m);
         if (candidates.length === 0) return [];
@@ -275,6 +285,7 @@ export class MemberBalanceTransferService {
             }
 
             await queryRunner.commitTransaction();
+            AuditLogService.record('BALANCE_TRANSFER', postedBy, `Member balance transfer ${debitHead} to ${creditHead} staged as voucher ${voucherNo} for ${freshEntries.length} members`);
             this.logger.log(`Member balance transfer staged: ${freshEntries.length} members, voucher ${voucherNo} (PENDING)`);
 
             return {

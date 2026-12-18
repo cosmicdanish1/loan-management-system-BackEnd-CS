@@ -37,9 +37,17 @@ describe('common/GlobalExceptionFilter', () => {
     const r = run(qfe('violates foreign key constraint'));
     expect(r.status).toBe(400); expect(r.body.message).toBe('Referenced record not found');
   });
-  it('maps another SQL failure to 400 "Database Error"', () => {
-    const r = run(qfe('column x does not exist'));
-    expect(r.status).toBe(400); expect(r.body.error).toBe('Database Error');
+  it('maps an unexpected SQL failure (missing column, corrupt page) to 500, not 400 (ES-1151)', () => {
+    for (const m of ['column x does not exist', 'invalid page in block 2812 of relation "base/26408/81633"']) {
+      const r = run(qfe(m), { requestId: 'web-1' });
+      expect(r.status).toBe(500); expect(r.body.error).toBe('Internal Server Error');
+      expect(r.body.message).toContain('web-1');
+    }
+  });
+  it('keeps 4xx for values the database refused (null, wrong type, too long)', () => {
+    for (const m of ['null value in column "name" violates not-null constraint', 'invalid input syntax for type integer: "abc"', 'value too long for type character varying(10)']) {
+      expect(run(qfe(m)).status).toBe(400);
+    }
   });
   it('does not leak the SQL text of a database error to the caller', () => {
     const r = run(qfe('column "secret_col" of relation "ledger" does not exist'));

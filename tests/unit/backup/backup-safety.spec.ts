@@ -44,7 +44,7 @@ describe('admin BackupService safety (ES-374, ES-426, ES-303)', () => {
       for (const n of bad) await expect(svc.verifyBackupByName(n)).rejects.toBeInstanceOf(BadRequestException);
       file('ok.sql');
       expect(await svc.verifyBackupByName('ok.sql')).toBe(true);
-      expect(await svc.verifyBackupByName('missing.sql')).toBe(false);
+      await expect(svc.verifyBackupByName('missing.sql')).rejects.toBeInstanceOf(NotFoundException); // ES-1121
     });
     it('non-string names are refused', async () => {
       for (const n of [undefined, null, 5, {}, ['a.sql']]) await expect(svc.deleteBackup(n as any)).rejects.toBeInstanceOf(BadRequestException);

@@ -1,4 +1,5 @@
-import { RD_COUNTER_REMARKS, RD_WITHDRAWAL_REMARKS, undoRdVoucherEffects } from '../../rd/rd-voucher-effects';
+import { RD_COUNTER_REMARKS, RD_WITHDRAWAL_REMARKS, undoRdVoucherEffects, reapplyRdVoucherEffects } from '../../rd/rd-voucher-effects';
+import { assertRdDebitsKeepLien } from '../../shared/utils/rd-lien-guard';
 import { AuditLogService } from '../../../common/logging/audit.service';
 import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
@@ -1248,6 +1249,16 @@ export class PassTransactionService {
                             }
                         }
                     }
+                    // ES-1105: the lien and the minimum balance are checked again at Pass (a lien may have been placed since)
+                    {
+                        const rdDebits = new Map<string, number>();
+                        for (const d of details) {
+                            if (String(d.code).trim() === 'L1004' && d.mbno && (d.trans_type === 'DR' || d.trans_type === 'D')) {
+                                rdDebits.set(String(d.mbno), (rdDebits.get(String(d.mbno)) || 0) + parseMoney(d.trans_amt));
+                            }
+                        }
+                        await assertRdDebitsKeepLien(queryRunner, rdDebits);
+                    }
                     await takeLedgerIds(); // ES-497
                     for (const detail of details) {
                         const amt = parseMoney(detail.trans_amt);
@@ -1376,6 +1387,12 @@ export class PassTransactionService {
                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                     `, [headCode, detail.narration || header.description, rcash, rtransfer, pcash, ptransfer, postDate, voucherNo, postedBy]);
                 }
+            }
+
+            // ES-1109: an RD/CD counter payment or withdrawal that was reversed and is passed again gets its instalment month /
+            // balance event back (what Reverse removed); a first pass has nothing undone and does nothing here.
+            if (header.remarks === RD_COUNTER_REMARKS || header.remarks === RD_WITHDRAWAL_REMARKS) {
+                await reapplyRdVoucherEffects(queryRunner, voucherNo, header.remarks);
             }
 
             // A passed demand receipt (D voucher) also marks the member's demand for that month as posted

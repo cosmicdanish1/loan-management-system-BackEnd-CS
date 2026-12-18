@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { payModeOf } from '../../../shared/utils/pay-mode';
 import { loanPaymentObservers } from '../../../shared/utils/loan-payment-hooks';
 import { assertOneOpenLoanType } from '../loan-case-pick';
 import { DataSource, QueryRunner } from 'typeorm';
@@ -170,13 +171,18 @@ export class LoanEarlyClosureHoldService {
     }
 
     // ------------------------------------------------------------------ create (loan window -> Past Transaction)
+    /** ES-1124: the date a quote is made for when the screen sends none: the same posting date the hold and the voucher use. */
+    async defaultClosureDate(): Promise<Date> {
+        return postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_EARLY_CLOSURE')).date);
+    }
+
     async create(dto: CreateClosureHoldDto, createdBy: string) {
         await this.ensureTable();
         const mbno = String(dto.mbno || '').trim();
         const caseNo = String(dto.loancaseno || '').trim();
         if (!mbno || !caseNo) throw new BadRequestException('mbno and loan case number are required.');
         const nextMonth = dto.nextMonth === true;
-        const mode: 'CASH' | 'BANK' = dto.paymentMode === 'BANK' ? 'BANK' : 'CASH';
+        const mode: 'CASH' | 'BANK' = payModeOf(dto.paymentMode); // ES-1103: only CASH or BANK, anything else is refused
         if (mode === 'BANK') await assertBankHead(this.dataSource, dto.bankCode); // ES-818
 
         const loanRows = await this.dataSource.query(

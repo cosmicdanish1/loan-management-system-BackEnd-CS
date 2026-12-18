@@ -129,7 +129,7 @@ export class RdFinancialYearClosingController {
         const override: AuthorityOverride | undefined =
             body.overrideEligible === undefined
                 ? undefined
-                : { eligible: body.overrideEligible, reason: body.overrideReason || 'No reason given', by: closedBy };
+                : { eligible: body.overrideEligible, reason: String(body.overrideReason ?? '').trim(), by: closedBy }; // ES-1107: no invented reason; the service refuses an empty one
         return this.service.closeMemberYear(mbno, yearcode, closedBy, override);
     }
 

@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { clipQueryText, sqlLogDecision, sqlLogLimit } from './sql-log-budget';
 import { redactSqlParams } from './redact';
 import { DataSource } from 'typeorm';
 import { ServiceLogService } from './service-log.service';
@@ -61,6 +62,9 @@ function extractRows(result: unknown): { rows: unknown; rowCount?: number } {
   return { rows: result };
 }
 
+/** True once the patched runner writes a result line per query (so TypeORM's own start line would be a duplicate). */
+export let queryResultLoggingActive = false;
+
 export async function patchQueryResultLogging(
   dataSource: DataSource,
   serviceLog: ServiceLogService,
@@ -80,6 +84,7 @@ export async function patchQueryResultLogging(
     return;
   }
   patched = true;
+  queryResultLoggingActive = true;
   proto.__queryResultLoggingPatched = true;
 
   const originalQuery = proto.query;
@@ -93,9 +98,13 @@ export async function patchQueryResultLogging(
       const { rows, rowCount } = extractRows(result);
 
       // service_log's own INSERT/purge statements are skipped in the file too: they only echo the logger itself.
-      if (!touchesServiceLog(query)) {
+      const decision = touchesServiceLog(query) ? 'skip' : sqlLogDecision(query);
+      if (decision === 'log-and-note') {
+        logger.debug(safeStringify({ type: 'sql_limit', note: `More than ${sqlLogLimit()} read queries in this request: the rest are not written (writes and errors always are)` }));
+      }
+      if (decision !== 'skip') {
         logger.debug(
-          safeStringify({ type: 'query_result', query, params: redactSqlParams(parameters), duration, rowCount, result: clipRows(rows) }),
+          safeStringify({ type: 'query_result', query: clipQueryText(query), params: redactSqlParams(parameters), duration, rowCount, result: clipRows(rows) }),
         );
       }
 
@@ -115,7 +124,7 @@ export async function patchQueryResultLogging(
       const message = err instanceof Error ? err.message : String(err);
 
       logger.error(
-        safeStringify({ type: 'query_result_error', query, params: redactSqlParams(parameters), duration, error: message }),
+        safeStringify({ type: 'query_result_error', query: clipQueryText(query), params: redactSqlParams(parameters), duration, error: message }),
       );
 
       if (WRITE_TO_DB && !touchesServiceLog(query)) {

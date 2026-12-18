@@ -16,6 +16,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { LoanReagreementService, ReagreementContext } from './services-v2/reagreement/loan-reagreement.service';
 
 /**
@@ -39,12 +40,14 @@ export class LoanReagreementController {
         };
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get('member/:mbno/loans')
     @ApiOperation({ summary: 'Active loans of a member that can be re-agreed' })
     activeLoans(@Param('mbno') mbno: string) {
         return this.service.activeLoans(mbno);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get('eligibility/:caseNo')
     @ApiOperation({ summary: 'Is this loan eligible for a re-agreement (hard checks + Business Rules)?' })
     eligibility(@Param('caseNo') caseNo: string, @Query('mbno') mbno: string, @Query('loantype') loantype?: string) {
@@ -81,30 +84,35 @@ export class LoanReagreementController {
         }, this.ctx(req));
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get('open')
     @ApiOperation({ summary: 'Open (not yet passed or cancelled) re-agreements' })
     listOpen(@Query('mbno') mbno?: string) {
         return this.service.listOpen(mbno);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get('history/:mbno/:caseNo')
     @ApiOperation({ summary: 'Chain of cases and re-agreements around a loan case' })
     history(@Param('mbno') mbno: string, @Param('caseNo') caseNo: string, @Query('loantype') loantype?: string) {
         return this.service.history(mbno, caseNo, loantype);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get('by-case/:caseNo')
     @ApiOperation({ summary: 'Re-agreement that created (or is creating) a new loan case' })
     byCase(@Param('caseNo') caseNo: string, @Query('mbno') mbno?: string) {
         return this.service.getByNewCase(caseNo, mbno);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get(':id')
     @ApiOperation({ summary: 'One re-agreement' })
     getOne(@Param('id') id: string) {
         return this.service.getById(id);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get(':id/log')
     @ApiOperation({ summary: 'Event log of a re-agreement' })
     log(@Param('id') id: string) {
@@ -118,6 +126,7 @@ export class LoanReagreementController {
         return this.service.cancel(id, body?.reason || '', this.ctx(req));
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get(':id/draft')
     @ApiOperation({ summary: 'Watermarked DRAFT agreement for signing before pass (generated, not stored)' })
     async draft(@Param('id') id: string, @Query('format') format: string = 'pdf', @Res() res: Response) {
@@ -125,6 +134,7 @@ export class LoanReagreementController {
         this.send(res, format, d.text, d.pdf, d.png, `RE-AGREEMENT-DRAFT-${id}`);
     }
 
+    @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1123
     @Get(':id/document')
     @ApiOperation({ summary: 'The saved (issued) agreement as text, PDF or image' })
     async document(@Param('id') id: string, @Req() req: Request, @Res() res: Response,

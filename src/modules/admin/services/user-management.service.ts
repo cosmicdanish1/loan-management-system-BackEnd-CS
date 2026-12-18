@@ -586,6 +586,8 @@ export class UserManagementService implements OnModuleInit {
       const next = updateUserDto.isActive ? 'E' : 'D';
       // legacy keeps the date the account was last enabled / disabled
       if (next !== userMaster.enableDisable) userMaster.dateOfDisableEnable = await this.recordDate();
+      // ES-1130: disabling ends every session that exists at that moment; enabling again must not bring those tokens back
+      if (next === 'D' && userMaster.enableDisable !== 'D') userMaster.forceLogoutAt = UserManagementService.sessionCutoff();
       userMaster.enableDisable = next;
     }
     if (updateUserDto.allowPassTransactions !== undefined) userMaster.passTransactionFlag = updateUserDto.allowPassTransactions ? 'Y' : 'N';

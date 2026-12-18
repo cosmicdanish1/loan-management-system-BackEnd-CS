@@ -1,11 +1,15 @@
 import { Logger as NestLogger } from '@nestjs/common';
 import { Logger as TypeOrmLogger, QueryRunner } from 'typeorm';
 import { redactSqlParams } from './redact';
+import { queryResultLoggingActive } from './query-result-logger';
 
 export class TypeOrmWinstonLogger implements TypeOrmLogger {
   private readonly logger = new NestLogger('TypeORM');
 
   logQuery(query: string, parameters?: any[], _queryRunner?: QueryRunner): void {
+    // The patched runner writes one result line per query (statement, params, rows, time); a second start line for the
+    // same statement only doubled the file (ES-1150).
+    if (queryResultLoggingActive) return;
     const params = parameters && parameters.length ? redactSqlParams(parameters) : undefined;
     this.logger.debug(
       JSON.stringify({ query, params, type: 'query' }),

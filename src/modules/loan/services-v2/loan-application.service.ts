@@ -203,7 +203,7 @@ export class LoanApplicationService {
             // Decide INSERT vs UPDATE based on whether this case already exists in loan_pending
             // locked, so two saves of the same case can not interleave (ES-316)
             const existing = await queryRunner.query(
-                `SELECT loancaseno, mbno, flg_sanctioned, flg_paid FROM loan_pending WHERE loancaseno::text = $1 FOR UPDATE`,
+                `SELECT loancaseno, mbno, loantype, flg_sanctioned, flg_paid FROM loan_pending WHERE loancaseno::text = $1 FOR UPDATE`,
                 [String(loanCaseNo)]
             );
             const isUpdate = existing.length > 0;
@@ -239,6 +239,20 @@ export class LoanApplicationService {
                 // and once sanctioned (or paid out) the application terms are fixed
                 if (existing[0].flg_sanctioned === 'Y' || existing[0].flg_paid === 'Y') {
                     throw new BadRequestException(`Loan case ${loanCaseNo} is already sanctioned and can no longer be edited.`);
+                }
+                // ES-1122: editing must not get round the one-open-application-per-type rule (ES-808) by changing the loan type
+                if (String(existing[0].loantype ?? '').trim().toUpperCase() !== mappedLoanType) {
+                    await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`loan_application:${String(loanData.memberNo).trim()}`]);
+                    const clash = await queryRunner.query(
+                        `SELECT loancaseno FROM loan_pending
+                          WHERE mbno::text = $1 AND UPPER(loantype) = $2 AND flg_paid = 'N' AND COALESCE(application_kind, 'NEW') = 'NEW' AND loancaseno::text <> $3
+                          ORDER BY loancaseno DESC LIMIT 1`,
+                        [String(loanData.memberNo).trim(), mappedLoanType, String(loanCaseNo)],
+                    );
+                    if (clash.length > 0) {
+                        throw new BadRequestException(
+                            `Member ${String(loanData.memberNo).trim()} already has an open ${mappedLoanType} application (case ${clash[0].loancaseno}). The loan type of case ${loanCaseNo} cannot be changed to it.`);
+                    }
                 }
             }
 

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Ledger } from './entities/ledger.entity';
@@ -6,7 +6,7 @@ import { Transactions } from './entities/transactions.entity';
 import { MemberMaster } from '../member/entities/member-master.entity';
 import { InterestMaster } from '../interest/entities/interest-master.entity';
 import { HeadMaster } from '../print-voucher/entities/head-master.entity';
-import { isCreditType, isDebitType, CREDIT_TYPES_SQL, DEBIT_TYPES_SQL } from '../report/services-v2/ledger-types';
+import { isCreditType, isDebitType, isRealDate, cashOpeningSql } from '../report/services-v2/ledger-types';
 import { ReportHeadOrderService } from '../report-head-order/report-head-order.service';
 import {
   GetCashBookDto,
@@ -41,24 +41,19 @@ export class CashBookService {
   ) { }
 
   async getCashBookReport(dto: GetCashBookDto): Promise<CashBookSummaryDto> {
+    // ES-1116: a day that does not exist (2026-02-30) is refused, not reported under that label
+    if (!isRealDate(dto.date)) throw new BadRequestException('The date is not a real calendar date (use YYYY-MM-DD).');
+    const dayText = String(dto.date).trim().slice(0, 10);
     try {
       const reportDate = new Date(dto.date);
-      const startOfDay = new Date(reportDate);
-      startOfDay.setHours(0, 0, 0, 0);
-
-      const endOfDay = new Date(reportDate);
-      endOfDay.setHours(23, 59, 59, 999);
-
       // Get transactions from ledger for the selected date
       // ES-47: raw rows — the Ledger entity's key (trans_no) is not unique, so getMany() merged rows
       // that share a trans_no and dropped them from the report.
       const ledgerEntries = (await this.ledgerRepository
         .createQueryBuilder('l')
         .select(['l.code AS code', 'l.trans_type AS trans_type', 'l.trans_amt AS trans_amt'])
-        .where('l.trans_date >= :startDate AND l.trans_date <= :endDate', {
-          startDate: startOfDay,
-          endDate: endOfDay
-        })
+        // ES-1116: the report day is compared as a calendar date, not as 00:00-23:59 of the server's time zone
+        .where('l.trans_date::date = :dayText::date', { dayText })
         .orderBy('l.code', 'ASC')
         .getRawMany()) as LedgerLine[];
 
@@ -80,7 +75,8 @@ export class CashBookService {
       );
 
       // Calculate opening balance (balance before the selected date)
-      const openingBalance = await this.calculateOpeningBalance(reportDate);
+      // ES-1116: the same figure Day Book / Day-End start from: head opening + every cash movement BEFORE the day
+      const openingBalance = await this.calculateOpeningBalance(dayText);
 
       // Calculate totals
       const totalReceipts = ledgerEntries
@@ -91,7 +87,11 @@ export class CashBookService {
         .filter(l => isDebitType(l.trans_type))
         .reduce((sum, l) => sum + this.amountOf(l), 0);
 
-      const netBalance = totalReceipts - totalPayments;
+      // ES-1116: the cash position moves by the day's CASH head (A1001) only: DR - CR. (Receipts minus payments over all heads is
+      // about 0 for a balanced ledger, so the closing never moved.)
+      const netBalance = Math.round(ledgerEntries
+        .filter(l => String(l.code ?? '').trim() === 'A1001')
+        .reduce((sum, l) => sum + (isDebitType(l.trans_type) ? this.amountOf(l) : isCreditType(l.trans_type) ? -this.amountOf(l) : 0), 0) * 100) / 100;
       const closingBalance = openingBalance + netBalance;
 
       return {
@@ -144,20 +144,10 @@ export class CashBookService {
     return Array.from(grouped.values()).sort((a, b) => a.code.localeCompare(b.code));
   }
 
-  private async calculateOpeningBalance(date: Date): Promise<number> {
+  private async calculateOpeningBalance(dayText: string): Promise<number> {
     try {
-      const result = await this.ledgerRepository
-        .createQueryBuilder('l')
-        .select(`
-          COALESCE(SUM(CASE WHEN l.trans_type IN ${DEBIT_TYPES_SQL} THEN l.trans_amt ELSE 0 END), 0) -
-          COALESCE(SUM(CASE WHEN l.trans_type IN ${CREDIT_TYPES_SQL} THEN l.trans_amt ELSE 0 END), 0)
-        `, 'balance')
-        // ES-1024: the opening is the CASH position (head A1001, DR minus CR), not the net of every head in the ledger
-        .where('l.trans_date < :date', { date })
-        .andWhere("TRIM(l.code) = 'A1001'")
-        .getRawOne();
-
-      return Number(result?.balance || 0);
+      const rows = await this.ledgerRepository.query(cashOpeningSql('$1'), [dayText]);
+      return Number(rows?.[0]?.balance || 0);
     } catch (error) {
       // a wrong opening balance would make every closing balance wrong: fail the report, never report zero
       this.logger.error('Error calculating opening balance:', error);

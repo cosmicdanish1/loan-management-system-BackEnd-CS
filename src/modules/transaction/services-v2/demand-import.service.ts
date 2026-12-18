@@ -550,6 +550,33 @@ export class DemandImportService implements OnModuleInit {
             });
         }
 
+        // ES-1114 / ES-1134: rows that could only be posted wrongly are Errors in the preview, not Valid rows
+        const loanBalance = new Map<string, number>();
+        const idsToCheck = [...new Set(rows.filter((r) => r.status === 'Valid' && r.memberId).map((r) => r.memberId))];
+        if (idsToCheck.length > 0) {
+            const bal = await this.dataSource.query(
+                `SELECT mbno::text AS mbno, UPPER(COALESCE(loantype, 'RLN')) AS kind, COALESCE(SUM(balance), 0)::float AS bal FROM loan_master WHERE balance > 0 AND mbno::text = ANY($1) GROUP BY 1, 2`,
+                [idsToCheck]);
+            for (const b of bal || []) loanBalance.set(`${b.mbno}|${b.kind}`, Number(b.bal) || 0);
+        }
+        for (const r of rows) {
+            if (r.status !== 'Valid' || !r.memberId) continue;
+            const problems: string[] = [];
+            const anyAmount = [r.rlnAmount, r.alnAmount, r.cdAmount, r.mdAmount, r.md1Amount, r.interest, r.totalDemand].some((a) => Number(a) > 0);
+            if (!anyAmount) problems.push('The row has no amount to recover');
+            if (Number(r.interest) > 0 && !(Number(r.rlnAmount) > 0) && !(Number(r.alnAmount) > 0)) {
+                problems.push('INTT (interest) is given without an R/LOAN or E/LOAN amount, so it cannot be tied to a loan');
+            }
+            const rlnHeld = loanBalance.get(`${r.memberId}|RLN`) ?? 0;
+            const alnHeld = loanBalance.get(`${r.memberId}|ALN`) ?? 0;
+            if (Number(r.rlnAmount) > rlnHeld + 0.005) problems.push(`R/LOAN ₹${r.rlnAmount} is more than the member's regular loan balance ₹${rlnHeld.toFixed(2)}`);
+            if (Number(r.alnAmount) > alnHeld + 0.005) problems.push(`E/LOAN ₹${r.alnAmount} is more than the member's emergency loan balance ₹${alnHeld.toFixed(2)}`);
+            if (problems.length > 0) {
+                r.status = 'Error';
+                r.remarks = [r.remarks, ...problems].filter(Boolean).join('; ');
+            }
+        }
+
         const warnings: string[] = [];
         if (month && year && fileMonths.size > 0) {
             const chosen = `${year}-${String(month).padStart(2, '0')}`;
