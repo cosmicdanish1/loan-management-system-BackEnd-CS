@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { stripNul } from './redact';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
@@ -25,7 +26,7 @@ function redactValue<T>(value: T): T {
  *  value is cleaned as text. */
 export function walkRedact(v: unknown, depth: number): unknown {
   if (v === null || v === undefined) return v;
-  if (typeof v === 'string') return redactText(v);
+  if (typeof v === 'string') return redactText(stripNul(v));
   if (typeof v !== 'object') return v;
   if (depth > 12) return '[truncated]';
   if (Array.isArray(v)) return v.map((x) => walkRedact(x, depth + 1));

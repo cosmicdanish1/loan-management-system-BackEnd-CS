@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { logCaught } from '../../common/logging/log-caught';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -35,11 +36,12 @@ function joinName(...parts: Array<string | null | undefined>): string {
 
 @Injectable()
 export class SearchService {
+  private readonly logger = new Logger(SearchService.name);
+
   constructor(
     @InjectDataSource()
     private dataSource: DataSource,
   ) {
-    console.log('🔧 [SEARCH] SearchService initialized with DataSource');
   }
 
   /**
@@ -49,15 +51,9 @@ export class SearchService {
     try {
       query = String(query ?? '');
       limit = safeLimit(limit);
-      console.log(`🔍 [SEARCH] Starting global search`);
-      console.log(`🔍 [SEARCH] Query: "${query}"`);
-      console.log(`🔍 [SEARCH] Type: ${type}`);
-      console.log(`🔍 [SEARCH] Limit: ${limit}`);
-      
       const results: SearchResult[] = [];
       // ES-1010: % _ and \ typed by the user are escaped so they mean themselves and are not LIKE wildcards
       const searchTerm = `%${query.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`;
-      console.log(`🔍 [SEARCH] Search term: ${searchTerm}`);
 
       if (type === 'all' || type === 'member') {
         const memberResults = await this.searchMembers(searchTerm, limit);
@@ -81,20 +77,13 @@ export class SearchService {
         .sort((a, b) => (b.relevance || 0) - (a.relevance || 0))
         .slice(0, limit);
 
-      console.log(`✅ [SEARCH] Found ${sortedResults.length} total results`);
-      console.log(`✅ [SEARCH] Results preview:`, sortedResults.slice(0, 3).map(r => ({ id: r.id, title: r.title, type: r.type })));
+      // Never log the typed text or the matched names: they are personal data
+      this.logger.debug(`Global search type=${type} limit=${limit} -> ${sortedResults.length} results`);
       
       return sortedResults;
 
     } catch (error) {
-      console.error('❌ [SEARCH] Error in global search:', error);
-      console.error('❌ [SEARCH] Error stack:', error.stack);
-      console.error('❌ [SEARCH] Error details:', {
-        message: error.message,
-        query,
-        type,
-        limit
-      });
+      logCaught(this.logger, `Global search failed (type=${type}, limit=${limit})`, error);
       throw error; // the caller must see a failure, not an empty "no results" list
     }
   }
@@ -104,8 +93,6 @@ export class SearchService {
    */
   private async searchMembersOnly(searchTerm: string, type: string, limit: number): Promise<SearchResult[]> {
     try {
-      console.log(`🔍 [SEARCH] searchMembersOnly called with type: ${type}`);
-      
       const query = `
         SELECT 
           m.mbno,
@@ -140,20 +127,8 @@ export class SearchService {
         LIMIT $2
       `;
 
-      console.log(`🔍 [SEARCH] Executing query with params:`, [searchTerm, limit]);
-      
       const members = await this.dataSource.query(query, [searchTerm, limit]);
       
-      console.log(`🔍 [SEARCH] Raw query returned ${members.length} members`);
-      
-      if (members.length > 0) {
-        console.log(`🔍 [SEARCH] Sample member data:`, {
-          mbno: members[0].mbno,
-          name: `${members[0].f_name || ''} ${members[0].l_name || ''}`.trim(),
-          office: members[0].office_name
-        });
-      }
-
       const results: SearchResult[] = [];
 
       // Create different result types based on search type filter
@@ -220,23 +195,10 @@ export class SearchService {
         }
       });
 
-      console.log(`✅ [SEARCH] Generated ${results.length} results from ${members.length} members`);
-      console.log(`✅ [SEARCH] Result types:`, results.reduce((acc, r) => {
-        acc[r.type] = (acc[r.type] || 0) + 1;
-        return acc;
-      }, {} as Record<string, number>));
-
       return results;
 
     } catch (error) {
-      console.error('❌ [SEARCH] Error in searchMembersOnly:', error);
-      console.error('❌ [SEARCH] Error details:', {
-        message: error.message,
-        searchTerm,
-        type,
-        limit,
-        stack: error.stack
-      });
+      logCaught(this.logger, `Member search failed (type=${type}, limit=${limit})`, error);
       throw error;
     }
   }
@@ -297,7 +259,7 @@ export class SearchService {
       }));
 
     } catch (error) {
-      console.error('❌ Error searching members:', error);
+      logCaught(this.logger, "Member search failed", error);
       throw error;
     }
   }
@@ -363,7 +325,7 @@ export class SearchService {
 
       return results;
     } catch (error) {
-      console.error('❌ Error searching accounts:', error);
+      logCaught(this.logger, "Account search failed", error);
       throw error;
     }
   }
@@ -396,7 +358,7 @@ export class SearchService {
       }));
 
     } catch (error) {
-      console.error('❌ Error searching transactions:', error);
+      logCaught(this.logger, "Transaction search failed", error);
       throw error;
     }
   }
@@ -445,7 +407,7 @@ export class SearchService {
       }));
 
     } catch (error) {
-      console.error('❌ Error searching loans:', error);
+      logCaught(this.logger, "Loan search failed", error);
       throw error;
     }
   }
@@ -483,17 +445,12 @@ export class SearchService {
     try {
       query = String(query ?? '');
       limit = safeLimit(limit, 5);
-      console.log(`🔍 [SUGGESTIONS] Getting suggestions for: "${query}"`);
-      
       if (query.length < 2) {
-        console.log(`🔍 [SUGGESTIONS] Query too short, returning empty`);
         return [];
       }
 
       // ES-1010: % _ and \ typed by the user are escaped so they mean themselves and are not LIKE wildcards
       const searchTerm = `%${query.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`;
-      console.log(`🔍 [SUGGESTIONS] Search term: ${searchTerm}`);
-      
       // Get member name and member number suggestions (fixed PostgreSQL DISTINCT issue)
       const suggestionQuery = `
         SELECT DISTINCT 
@@ -515,28 +472,16 @@ export class SearchService {
         LIMIT $2
       `;
 
-      console.log(`🔍 [SUGGESTIONS] Executing query with limit: ${limit}`);
-      
       const memberSuggestions = await this.dataSource.query(suggestionQuery, [searchTerm, limit]);
-      
-      console.log(`🔍 [SUGGESTIONS] Raw query returned ${memberSuggestions.length} suggestions`);
       
       const suggestions = memberSuggestions
         .map((s: any) => s.suggestion?.replace(/\s+/g, ' ').trim())
         .filter((s: string) => s && s.length > 0);
 
-      console.log(`✅ [SUGGESTIONS] Returning ${suggestions.length} filtered suggestions:`, suggestions);
-      
       return suggestions;
 
     } catch (error) {
-      console.error('❌ [SUGGESTIONS] Error getting search suggestions:', error);
-      console.error('❌ [SUGGESTIONS] Error details:', {
-        message: error.message,
-        query,
-        limit,
-        stack: error.stack
-      });
+      logCaught(this.logger, `Search suggestions failed (limit=${limit})`, error);
       throw error;
     }
   }

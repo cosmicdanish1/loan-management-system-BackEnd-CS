@@ -1,9 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { logCaught } from '../../common/logging/log-caught';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 @Injectable()
 export class JottingReportService {
+  private readonly logger = new Logger(JottingReportService.name);
+
   constructor(
     @InjectDataSource()
     private dataSource: DataSource,
@@ -24,10 +27,10 @@ export class JottingReportService {
       `;
       
       const result = await this.dataSource.query(query);
-      console.log('[DEBUG] getHeadMasters result:', result.length, 'records');
+      this.logger.debug('getHeadMasters returned ' + result.length + ' records');
       return result;
     } catch (error) {
-      console.error('[ERROR] getHeadMasters failed:', error.message);
+      logCaught(this.logger, 'getHeadMasters failed', error);
       throw new Error(`Failed to fetch head masters: ${error.message}`);
     }
   }
@@ -45,10 +48,10 @@ export class JottingReportService {
       `;
       
       const result = await this.dataSource.query(query);
-      console.log('[DEBUG] getWingList result:', result.length, 'records');
+      this.logger.debug('getWingList returned ' + result.length + ' records');
       return result.map((wing: any) => wing.wingName);
     } catch (error) {
-      console.error('[ERROR] getWingList failed:', error.message);
+      logCaught(this.logger, 'getWingList failed', error);
       throw new Error(`Failed to fetch wings: ${error.message}`);
     }
   }
@@ -64,10 +67,10 @@ export class JottingReportService {
       `;
       
       const result = await this.dataSource.query(query);
-      console.log('[DEBUG] getOfficeList result:', result.length, 'records');
+      this.logger.debug('getOfficeList returned ' + result.length + ' records');
       return result.map((office: any) => office.officeNo.toString());
     } catch (error) {
-      console.error('[ERROR] getOfficeList failed:', error.message);
+      logCaught(this.logger, 'getOfficeList failed', error);
       throw new Error(`Failed to fetch offices: ${error.message}`);
     }
   }
@@ -154,7 +157,7 @@ export class JottingReportService {
 
       return await this.dataSource.query(query, queryParams);
     } catch (error) {
-      console.error('[ERROR] getJottingReport failed:', error.message);
+      logCaught(this.logger, 'getJottingReport failed', error);
       throw new Error(`Failed to generate jotting report: ${error.message}`);
     }
   }

@@ -13,6 +13,7 @@ import { parseBusinessDate, assertSaneClientDate } from '../shared/utils/date-ut
 import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
 import { ensureChangeAuditTable, writeChangeAudit } from '../shared/utils/change-audit';
 import { DIVIDEND_RATE_KEYS, dividendRateRulesFrom, validateDividendRateRuleSettings } from '../dividend/dividend-rate-rules';
+import { AuditLogService } from '../../common/logging/audit.service';
 import { MEMBER_RULE_KEYS, MEMBER_RULE_DEFAULTS } from '../member/member-rules';
 
 /**
@@ -2549,6 +2550,7 @@ export class UtilitiesService {
       );
 
       await queryRunner.commitTransaction();
+      AuditLogService.record('CONFIG_CHANGED', 'system', `Business rules saved (${Object.keys(data).length} settings sent)`);
 
       const oldPenaltyRows = await this.dataSource.query(
         `SELECT value FROM system_configs WHERE key = 'RULE_TIERED_LOAN_PENALTY_ENABLED' AND "isActive" = true LIMIT 1`,

@@ -5,6 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { Repository, FindManyOptions, Like } from 'typeorm';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -60,6 +61,7 @@ export class SystemConfigService {
 
     const config = this.systemConfigRepository.create(createDto);
     const savedConfig = await this.systemConfigRepository.save(config);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Setting ${savedConfig.key} created`);
 
     return this.mapConfigToResponseDto(savedConfig);
   }
@@ -137,6 +139,7 @@ export class SystemConfigService {
 
     Object.assign(config, updateDto);
     const updatedConfig = await this.systemConfigRepository.save(config);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Setting ${updatedConfig.key} changed`);
 
     return this.mapConfigToResponseDto(updatedConfig);
   }
@@ -155,6 +158,7 @@ export class SystemConfigService {
     }
 
     await this.systemConfigRepository.remove(config);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Setting ${config.key} deleted`);
     return { message: 'Configuration deleted successfully' };
   }
 
@@ -283,6 +287,7 @@ export class SystemConfigService {
     });
 
     const savedRate = await this.interestRateRepository.save(interestRate);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Interest rate ${savedRate.id} created`);
     return savedRate;
   }
 
@@ -339,7 +344,9 @@ export class SystemConfigService {
 
     this.assertRanges({ ...rate, ...updateData });
     Object.assign(rate, updateData);
-    return this.interestRateRepository.save(rate);
+    const savedRate = await this.interestRateRepository.save(rate);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Interest rate ${savedRate.id} changed`);
+    return savedRate;
   }
 
   async deleteInterestRate(id: number): Promise<{ message: string }> {
@@ -352,6 +359,7 @@ export class SystemConfigService {
     }
 
     await this.interestRateRepository.remove(rate);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Interest rate ${id} deleted`);
     return { message: 'Interest rate deleted successfully' };
   }
 
@@ -453,6 +461,7 @@ export class SystemConfigService {
     });
 
     const savedSlab = await this.depositSlabRepository.save(depositSlab);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Deposit slab ${savedSlab.id} created`);
     return savedSlab;
   }
 
@@ -509,7 +518,9 @@ export class SystemConfigService {
 
     this.assertRanges({ ...slab, ...updateData });
     Object.assign(slab, updateData);
-    return this.depositSlabRepository.save(slab);
+    const savedSlab = await this.depositSlabRepository.save(slab);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Deposit slab ${savedSlab.id} changed`);
+    return savedSlab;
   }
 
   async deleteDepositSlab(id: number): Promise<{ message: string }> {
@@ -522,6 +533,7 @@ export class SystemConfigService {
     }
 
     await this.depositSlabRepository.remove(slab);
+    AuditLogService.record('CONFIG_CHANGED', 'system', `Deposit slab ${id} deleted`);
     return { message: 'Deposit slab deleted successfully' };
   }
 

@@ -15,6 +15,7 @@ import { clientInfoOf } from '../../modules/alerts/client-info';
 import { ServiceLogService } from '../logging/service-log.service';
 import { safeStringify } from '../logging/safe-stringify';
 import { logDomainActivity } from '../logging/domain-activity';
+import { redactQuery, redactUrl } from '../logging/redact';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -29,7 +30,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     /null value in column|violates (not-null|foreign key|unique|check)|relation "|column "[^"]+"|invalid input syntax|syntax error at|duplicate key value|Cannot read propert|Cannot set propert|is not iterable|is not a function|is not defined|undefined \(reading|\bECONN|\bETIMEDOUT|out of range for type|Unexpected token|at (async )?[A-Za-z_.]+ \(/i;
 
   /** The database pool had no free connection in time (pg: "timeout exceeded when trying to connect" / "remaining connection slots"). */
-  private static isPoolBusy(exception: unknown): boolean {
+  static isPoolBusy(exception: unknown): boolean {
     const text = exception instanceof Error ? exception.message : '';
     return /timeout exceeded when trying to connect|remaining connection slots|too many clients already|Connection terminated due to connection timeout/i.test(text);
   }
@@ -121,7 +122,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     // Log the error. A handled client error (validation, not found, conflict, refused request) is normal
     // traffic: warn level, one line, no stack trace. Only server faults (5xx) and failed SQL (which is mapped
     // to a 4xx for the caller but is really a fault) keep ERROR with the stack. (ES-331)
-    const logLine = `${request.method} ${request.url} - ${status} - ${Array.isArray(message) ? message.join('; ') : message}`;
+    const logLine = `${request.method} ${redactUrl(request.url)} - ${status} - ${Array.isArray(message) ? message.join('; ') : message}`;
     const isClientError = status >= 400 && status < 500 && !(exception instanceof QueryFailedError);
     if (isClientError) {
       this.logger.warn(logLine);
@@ -145,6 +146,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     response.status(status).json(errorResponse);
   }
 
+  /** The status a database error is answered with (shared with the access log so both lines agree). */
+  static statusForQueryError(e: QueryFailedError): number {
+    if (/statement timeout/i.test(e.message)) return HttpStatus.GATEWAY_TIMEOUT;
+    if (e.message.includes("duplicate key")) return HttpStatus.CONFLICT;
+    return HttpStatus.BAD_REQUEST;
+  }
+
   /** Calls rejected before they reach the access-log interceptor (guard 401/403, unknown route, body-parser errors)
    *  have no access-log line. Write one here so a failed login or an expired session is visible in http-access and
    *  in service_log. Calls that did reach the interceptor are flagged and skipped. Never throws; no request body is
@@ -155,12 +163,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       const entry = {
         requestId: GlobalExceptionFilter.requestIdOf(request),
         method: request.method,
-        url: request.originalUrl || request.url,
+        url: redactUrl(request.originalUrl || request.url),
         status,
         user: (request as any).user?.username || 'anonymous',
         clientIP: request.ip || request.socket?.remoteAddress,
         userAgent: String(request.headers?.['user-agent'] ?? '').substring(0, 100),
-        requestQuery: request.query,
+        requestQuery: redactQuery(request.query),
         rejectedBeforeController: true,
         error: Array.isArray(message) ? message.join('; ') : String(message),
       };
@@ -171,7 +179,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         service: 'api',
         requestId: GlobalExceptionFilter.requestIdOf(request),
         level: status >= 500 ? 'error' : 'warn',
-        action: `${request.method} ${request.originalUrl || request.url}`.substring(0, 80),
+        action: `${request.method} ${redactUrl(request.originalUrl || request.url)}`.substring(0, 80),
         message: entry.url,
         userId: (request as any).user?.id,
         metadata: { status, user: entry.user, clientIP: entry.clientIP, requestQuery: entry.requestQuery, rejectedBeforeController: true, error: entry.error },

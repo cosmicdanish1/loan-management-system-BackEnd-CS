@@ -73,6 +73,12 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   LicenseApi: 'license', // per-call activity line from domain-activity.ts
   BackupApi: 'backup',
   AdminApi: 'admin', // per-call activity line from domain-activity.ts (admin/*)
+  ReportApi: 'reports', // per-call activity lines for report windows
+  NotificationApi: 'notification',
+  MobileAuthApi: 'auth', // member mobile app sign-in calls
+  MobileApi: 'api',
+  HashPasswordsService: 'auth',
+  SearchService: 'api',
   InterestService: 'interest',
   InterestRateUpdateService: 'interest',
   DepositService: 'interest',

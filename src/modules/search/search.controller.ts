@@ -46,6 +46,7 @@ export class SearchController {
     @Query('limit') limit: number = 50
   ): Promise<{ success: boolean; data: SearchResult[] }> {
     // ES-1024: no debug logging of the query or of member rows; a failure is an HTTP error, not "no results"
+    query = String(query ?? "").replace(/\u0000/g, ""); // a NUL byte cannot go into a Postgres query
     if (!query || query.trim().length === 0) return { success: true, data: [] };
     const results = await this.searchService.globalSearch(query.trim(), type, limit);
     return { success: true, data: results };
@@ -59,6 +60,7 @@ export class SearchController {
     @Query('q') query: string,
     @Query('limit') limit: number = 5
   ): Promise<{ success: boolean; data: string[] }> {
+    query = String(query ?? "").replace(/\u0000/g, "");
     if (!query || query.trim().length < 2) return { success: true, data: [] };
     const suggestions = await this.searchService.getSearchSuggestions(query.trim(), limit);
     return { success: true, data: suggestions };

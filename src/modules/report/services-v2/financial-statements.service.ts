@@ -1,10 +1,12 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { logCaught } from '../../../common/logging/log-caught';
 import { DataSource } from 'typeorm';
 import { Gate, singleFlight } from '../../../common/concurrency/single-flight';
 import { HEAD_BALANCES_SELECT, HEAD_BALANCES_SELECT_AS_ON } from '../../utilities/head-balances.sql';
 
 @Injectable()
 export class FinancialStatementsService {
+    private readonly logger = new Logger(FinancialStatementsService.name);
     constructor(private readonly dataSource: DataSource) { }
 
     /**
@@ -94,7 +96,7 @@ export class FinancialStatementsService {
             return { success: true, data: { id: scheduleId } };
         } catch (error) {
             await queryRunner.rollbackTransaction();
-            console.error('Error creating schedule:', error);
+            logCaught(this.logger, 'Creating schedule failed', error);
             return { success: false, error: 'Failed to create schedule' };
         } finally {
             await queryRunner.release();

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { BankMember } from '../entities/member.entity';
 
 @Injectable()
@@ -43,7 +44,7 @@ export class MemberAdminService {
     async updateOffice(memberNo: number, newOfficeId: string): Promise<{ success: boolean; memberNo: number; officeId: string; wingNo: number | null; previousOfficeId: string | null }> {
         const office = Number(newOfficeId);
         if (!Number.isInteger(office) || office <= 0) throw new BadRequestException('newOfficeId must be a valid office number');
-        return this.memberRepository.manager.transaction(async (em) => {
+        const result = await this.memberRepository.manager.transaction(async (em) => {
             const mem = await em.query(`SELECT mbno, officeno, wingno FROM member_master WHERE mbno = $1::numeric FOR UPDATE`, [memberNo]);
             if (mem.length === 0) throw new NotFoundException(`Member with ID ${memberNo} not found`);
             if (mem.length > 1) throw new BadRequestException(`Member number ${memberNo} is held by more than one row; fix the duplicate first.`);
@@ -64,5 +65,7 @@ export class MemberAdminService {
                 previousOfficeId: mem[0].officeno === null || mem[0].officeno === undefined ? null : String(mem[0].officeno).trim(),
             };
         });
+        AuditLogService.record('MEMBER_OFFICE_CHANGED', 'system', `Office changed from ${result.previousOfficeId ?? 'none'} to ${result.officeId}`, { memberNo: String(memberNo) });
+        return result;
     }
 }

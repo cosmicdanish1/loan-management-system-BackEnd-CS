@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ServiceLogService } from './service-log.service';
+import { ClsServiceManager } from 'nestjs-cls';
 
 export type AuditAction =
   | 'LOGIN'
@@ -33,7 +34,10 @@ export type AuditAction =
   | 'JOURNAL_TRANSFER'
   | 'DEMAND_GENERATED'
   | 'FINANCIAL_YEAR_CLOSED'
-  | 'BALANCE_TRANSFER';
+  | 'BALANCE_TRANSFER'
+  | 'CONFIG_CHANGED'
+  | 'MEMBER_OFFICE_CHANGED'
+  | 'MEMBER_BALANCE_CHANGED';
 
 /** Route each audit action to the service partition it belongs to. */
 const ACTION_DOMAIN: Record<AuditAction, string> = {
@@ -67,6 +71,9 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
   DAY_END_RUN: 'day-end',
   FINANCIAL_YEAR_CLOSED: 'day-end',
   BACKUP_TAKEN: 'backup',
+  CONFIG_CHANGED: 'admin',
+  MEMBER_OFFICE_CHANGED: 'member',
+  MEMBER_BALANCE_CHANGED: 'member',
   BACKUP_RESTORED: 'backup',
   LICENSE_ACTIVATED: 'license',
 };
@@ -93,6 +100,11 @@ export class AuditLogService {
     details: string,
     meta?: { clientIP?: string; requestId?: string; memberNo?: string; amount?: number },
   ): void {
+    // A service that only knew 'system' (or nothing) gets the signed-in user of the current request, if any.
+    if (!user || user === 'system') {
+      try { user = ClsServiceManager.getClsService().get('actor') ?? user ?? 'system'; } catch { /* outside a request: scheduled job */ }
+    }
+
     // 1) File (audit-*.log) — existing behaviour, unchanged.
     this.logger.log(
       JSON.stringify({

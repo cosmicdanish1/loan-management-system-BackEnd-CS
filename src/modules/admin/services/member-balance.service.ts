@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { MemberBalance } from '../entities/member-balance.entity';
 import { UpdateMemberBalanceDto } from '../dto/member-balance.dto';
 
@@ -32,6 +33,8 @@ export class MemberBalanceService {
         }
 
         Object.assign(balance, updateDto);
-        return this.memberBalanceRepository.save(balance);
+        const saved = await this.memberBalanceRepository.save(balance);
+        AuditLogService.record('MEMBER_BALANCE_CHANGED', 'system', `Balance record changed (fields: ${Object.keys(updateDto ?? {}).join(', ')})`, { memberNo: String(memberNo) });
+        return saved;
     }
 }

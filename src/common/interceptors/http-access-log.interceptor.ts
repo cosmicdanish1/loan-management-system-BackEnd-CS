@@ -10,9 +10,13 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { Request, Response } from 'express';
+import { ClsServiceManager } from 'nestjs-cls';
 import { ServiceLogService } from '../logging/service-log.service';
 import { safeStringify } from '../logging/safe-stringify';
 import { logDomainActivity, reasonOf } from '../logging/domain-activity';
+import { redactQuery, redactUrl } from '../logging/redact';
+import { QueryFailedError } from 'typeorm';
+import { GlobalExceptionFilter } from '../filters/global-exception.filter';
 
 /** Largest request/response body (in characters of JSON) written to a log line. A full report response is often
  *  hundreds of KB: logging it whole made 191 calls produce ~37 MB of logs. Bigger bodies keep a short preview and
@@ -24,6 +28,9 @@ const PREVIEW_CHARS = 1000;
  *  anything else is a 500. Falls back to the response status only when it already is an error status. */
 function statusOf(error: unknown, resStatus: number): number {
   if (error instanceof HttpException) return error.getStatus();
+  // The exception filter turns these into a client answer; the access log must record the same status
+  if (GlobalExceptionFilter.isPoolBusy(error)) return 503;
+  if (error instanceof QueryFailedError) return GlobalExceptionFilter.statusForQueryError(error);
   const own = Number((error as any)?.status ?? (error as any)?.statusCode);
   if (Number.isInteger(own) && own >= 400 && own < 600) return own;
   return resStatus >= 400 ? resStatus : 500;
@@ -47,6 +54,12 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<Response>();
     const start = Date.now();
+    // Guards have run, so the signed-in user is known: remember it for audit events written deep in a service that
+    // was only given 'system' (day-end button, backup, license, ...).
+    try {
+      const who = (req as any).user?.username;
+      if (who) ClsServiceManager.getClsService().set('actor', String(who));
+    } catch { /* no request context */ }
 
     return next.handle().pipe(
       tap({
@@ -76,14 +89,14 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     const entry = {
       requestId: req.requestId,
       method: req.method,
-      url: req.originalUrl,
+      url: redactUrl(req.originalUrl),
       status,
       duration,
       user,
       clientIP: req.ip || req.socket?.remoteAddress,
       userAgent: req.headers['user-agent']?.substring(0, 100),
       requestBody,
-      requestQuery: req.query,
+      requestQuery: redactQuery(req.query),
       response,
       error: error instanceof Error ? error.message : error,
     };
@@ -106,8 +119,8 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
       service: 'api',
       requestId: req.requestId, // this request's own id, never the CLS one (stale after parser errors)
       level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
-      action: `${req.method} ${req.route?.path || req.originalUrl}`,
-      message: req.originalUrl,
+      action: `${req.method} ${req.route?.path || redactUrl(req.originalUrl)}`,
+      message: redactUrl(req.originalUrl),
       userId: (req as any).user?.id,
       metadata: {
         status,
@@ -115,7 +128,7 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
         user,
         clientIP: req.ip || req.socket?.remoteAddress,
         requestBody,
-        requestQuery: req.query,
+        requestQuery: redactQuery(req.query),
         response,
         error: error instanceof Error ? error.message : error,
       },

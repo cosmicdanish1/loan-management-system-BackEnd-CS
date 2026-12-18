@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { redactSqlParams } from './redact';
 import { DataSource } from 'typeorm';
 import { ServiceLogService } from './service-log.service';
 import { safeStringify } from './safe-stringify';
@@ -94,7 +95,7 @@ export async function patchQueryResultLogging(
       // service_log's own INSERT/purge statements are skipped in the file too: they only echo the logger itself.
       if (!touchesServiceLog(query)) {
         logger.debug(
-          safeStringify({ type: 'query_result', query, params: parameters, duration, rowCount, result: clipRows(rows) }),
+          safeStringify({ type: 'query_result', query, params: redactSqlParams(parameters), duration, rowCount, result: clipRows(rows) }),
         );
       }
 
@@ -104,7 +105,7 @@ export async function patchQueryResultLogging(
           level: 'info',
           action: 'QUERY',
           message: query,
-          metadata: { params: parameters, duration, rowCount, result: clipRows(rows) },
+          metadata: { params: redactSqlParams(parameters), duration, rowCount, result: clipRows(rows) },
         });
       }
 
@@ -114,7 +115,7 @@ export async function patchQueryResultLogging(
       const message = err instanceof Error ? err.message : String(err);
 
       logger.error(
-        safeStringify({ type: 'query_result_error', query, params: parameters, duration, error: message }),
+        safeStringify({ type: 'query_result_error', query, params: redactSqlParams(parameters), duration, error: message }),
       );
 
       if (WRITE_TO_DB && !touchesServiceLog(query)) {
@@ -123,7 +124,7 @@ export async function patchQueryResultLogging(
           level: 'error',
           action: 'QUERY_ERROR',
           message: query,
-          metadata: { params: parameters, duration, error: message },
+          metadata: { params: redactSqlParams(parameters), duration, error: message },
         });
       }
 
