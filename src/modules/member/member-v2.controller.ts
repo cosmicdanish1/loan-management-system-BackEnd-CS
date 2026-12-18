@@ -23,6 +23,7 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { assertUploadedContent } from './config/file-signature';
 import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody, ApiParam } from '@nestjs/swagger';
 import { MemberCrudService, MemberLookupService, MemberBalanceService, SignatureService, MemberCompleteDetailService } from './services-v2';
 import { MemberNoPipe } from './pipes/member-no.pipe';
@@ -226,6 +227,7 @@ export class MemberV2Controller {
                 }),
         ) file: Express.Multer.File,
     ) {
+        assertUploadedContent(file, 'image'); // ES-1113
         return this.signatureService.uploadSignature(id, file.path);
     }
 
@@ -269,6 +271,7 @@ export class MemberV2Controller {
                 .build({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY, fileIsRequired: true }),
         ) file: Express.Multer.File,
     ) {
+        assertUploadedContent(file, 'image'); // ES-1113
         await this.signatureService.uploadSignatureMaster(mbno, file.path);
         return { message: 'Signature uploaded successfully', mbno };
     }
@@ -321,6 +324,7 @@ export class MemberV2Controller {
                 .build({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY, fileIsRequired: true }),
         ) file: Express.Multer.File,
     ) {
+        assertUploadedContent(file, 'image'); // ES-1113
         await this.signatureService.uploadPhotoMaster(mbno, file.path, type);
         return { message: `Photo (${type}) uploaded successfully`, mbno, type };
     }
@@ -367,6 +371,7 @@ export class MemberV2Controller {
                 .build({ errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY, fileIsRequired: true }),
         ) file: Express.Multer.File,
     ) {
+        assertUploadedContent(file, 'document'); // ES-1113
         const doc = await this.signatureService.addDocument(mbno, docType, file.path, file.originalname);
         return { message: 'Document uploaded', mbno, document: doc };
     }

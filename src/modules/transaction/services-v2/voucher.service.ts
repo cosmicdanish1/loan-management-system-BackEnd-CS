@@ -95,6 +95,9 @@ export class VoucherService {
             }
             dto.remarks = userRemarks;
             dto.voucherDate = parseBusinessDate(dto.voucherDate, 'Voucher date');
+            // ES-1135: a voucher dated on a closed day (or in a closed financial year) is refused now, so the maker hears it at once
+            // and not only when somebody tries to pass it. Pass still checks again, because Day-End can close the day in between.
+            await assertPostingDateOpen(queryRunner, dto.voucherDate);
             if (dto.chequeDate) dto.chequeDate = parseBusinessDate(dto.chequeDate, 'Cheque date', 365);
             if (dto.memberId !== undefined && dto.memberId !== null && dto.memberId !== '') {
                 const member = await queryRunner.query(`SELECT mbno, isactive FROM member_master WHERE mbno::text = $1 LIMIT 1`, [String(dto.memberId).trim()]);

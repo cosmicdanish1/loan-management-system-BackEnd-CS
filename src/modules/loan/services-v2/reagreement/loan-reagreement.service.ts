@@ -357,6 +357,22 @@ export class LoanReagreementService {
         const outstanding = Math.abs(exactBalance - rounded) < 1 ? exactBalance : rounded;
         if (outstanding <= 0) errors.push({ field: 'loan', code: 'NO_PRINCIPAL', message: 'Outstanding principal is zero; nothing to re-agree' });
         if (rules.minOutstanding > 0 && outstanding < rules.minOutstanding) errors.push({ field: 'loan', code: 'BELOW_MIN_OUTSTANDING', message: `Outstanding principal is below the minimum of Rs. ${rules.minOutstanding}` });
+        // ES-1133: the loan type's own card in Business Rules (maximum amount / instalments) is checked here too, as the sanction does later
+        {
+            const cols: Record<string, { amt: string; inst: string }> = {
+                RLN: { amt: 'rlnmaxloanamt', inst: 'rlnmaxnoinst' }, ALN: { amt: 'alnmaxloanamt', inst: 'alnmaxnoinst' }, ELN: { amt: 'elnmaxloanamt', inst: 'elnmaxnoinst' },
+            };
+            const col = cols[String(oldLoan.loantype ?? '').trim().toUpperCase()];
+            if (col) {
+                try {
+                    const r = await this.dataSource.query(`SELECT ${col.amt} AS max_amt, ${col.inst} AS max_inst FROM busrules ORDER BY appdate DESC LIMIT 1`);
+                    const maxInst = Number(r?.[0]?.max_inst) || 0;
+                    const maxAmt = Number(r?.[0]?.max_amt) || 0;
+                    if (maxInst > 0 && n > maxInst) errors.push({ field: 'tenure', code: 'ABOVE_CARD_MAX', message: `${n} installments is more than the maximum ${maxInst} set in Business Rules for this loan type` });
+                    if (maxAmt > 0 && outstanding > maxAmt) errors.push({ field: 'loan', code: 'ABOVE_CARD_MAX_AMOUNT', message: `Outstanding principal ${outstanding} is more than the maximum ${maxAmt} set in Business Rules for this loan type` });
+                } catch { /* the card could not be read: the sanction step still checks it */ }
+            }
+        }
         const paidInstallments = Math.max(0, Math.trunc(num(closure.paidInstallments)));
         if (rules.minInstallmentsPaid > 0 && paidInstallments < rules.minInstallmentsPaid) errors.push({ field: 'loan', code: 'TOO_EARLY', message: `At least ${rules.minInstallmentsPaid} installments must be paid before a re-agreement (paid: ${paidInstallments})` });
         if (rules.maxPerLoan > 0) {

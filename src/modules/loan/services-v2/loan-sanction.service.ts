@@ -406,15 +406,18 @@ export class LoanSanctionService {
                 rateOverride = { rate: before.rate ?? null, penalRate: before.penalrate ?? null, reason: before.rate_override_reason };
             }
             await this.ensureSanctionAudit();
-            if (wasSanctioned) {
+            // ES-1137: written in the same transaction as the sanction and only after the exposure-limit check, so a refused re-sanction leaves no row
+            const writeHistory = async (q: { query: (sql: string, params?: any[]) => Promise<any> }) => {
+              if (wasSanctioned) {
                 // a re-sanction leaves the previous figures behind as a history row
-                await this.dataSource.query(
+                await q.query(
                     `INSERT INTO loan_sanction_history (loancaseno, sanctioned_amt, sanctioned_date, no_of_instal, rate, penalrate, rate_override_reason, replaced_by)
                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
                     [String(caseNo), before.sanctioned_amt, before.sanctioned_date, before.no_of_instal, before.rate, before.penalrate,
                         before.rate_override_reason, String(actor || 'system').slice(0, 100)],
                 );
-            }
+              }
+            };
 
             const updateQuery = `
         UPDATE loan_pending SET
@@ -458,6 +461,7 @@ export class LoanSanctionService {
                     await this.eligibilityService.assertWithinExposureLimit(
                         String(pending[0].mbno), sanctioned, String(pending[0].loantype ?? ''), String(caseNo),
                     );
+                    await writeHistory(qr);
                     result = await qr.query(updateQuery, updateParams);
                     await qr.commitTransaction();
                 } catch (e) {
@@ -467,6 +471,7 @@ export class LoanSanctionService {
                     await qr.release();
                 }
             } else {
+                await writeHistory(this.dataSource);
                 result = await this.dataSource.query(updateQuery, updateParams);
             }
 

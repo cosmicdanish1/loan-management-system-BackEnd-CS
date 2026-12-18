@@ -295,7 +295,7 @@ export class SearchService {
             relevance: this.calculateRelevance(searchTerm, row.accno + ' ' + name),
           });
         });
-      } catch { /* sbmaster may not exist */ }
+      } catch (e: any) { this.logger.warn(`Global search: the SB account search was skipped (${String(e?.message ?? e).split('\n')[0].slice(0, 200)})`); } // ES-1144
 
       // Search FD accounts
       try {
@@ -321,7 +321,7 @@ export class SearchService {
             relevance: this.calculateRelevance(searchTerm, row.fdno + ' ' + name),
           });
         });
-      } catch { /* fdmaster may not exist */ }
+      } catch (e: any) { this.logger.warn(`Global search: the FD account search was skipped (${String(e?.message ?? e).split('\n')[0].slice(0, 200)})`); } // ES-1144: logged, not silent; the FD query itself is untouched while FD is on hold
 
       return results;
     } catch (error) {

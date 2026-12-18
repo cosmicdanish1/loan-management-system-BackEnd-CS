@@ -17,6 +17,7 @@ import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
+import { RequirePassAuthority } from '../auth/guards/pass-authority.guard';
 import { LoanReagreementService, ReagreementContext } from './services-v2/reagreement/loan-reagreement.service';
 
 /**
@@ -120,6 +121,7 @@ export class LoanReagreementController {
     }
 
     @RequireMenuAction('LOAN_APP') // ES-1021: cancelling deletes the pending voucher, same right as applying
+    @RequirePassAuthority() // ES-1133: and it is part of the pass decision, like rejecting a pending voucher (ES-362)
     @Post(':id/cancel')
     @ApiOperation({ summary: 'Cancel an open re-agreement (before it is passed)' })
     cancel(@Param('id') id: string, @Body() body: any, @Req() req: Request) {
