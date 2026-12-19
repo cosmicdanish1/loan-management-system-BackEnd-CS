@@ -1,5 +1,5 @@
 import { MemberNoPipe } from '../../member/pipes/member-no.pipe';
-import { ParseIdPipe, parseDateInput } from '../../../common/pipes/query-parse.pipes';
+import { ParseIdPipe, parseDateInput, parseAmountInput } from '../../../common/pipes/query-parse.pipes';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 import { Controller, Get, Post, Body, Param, Query, UseGuards, ParseIntPipe, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -28,7 +28,7 @@ export class RdMemberConfigController {
         // to protect, and without this a member set up after the 5th showed nothing due for the current month. Later
         // changes keep the rule on the screen (each month uses the amount in effect on its due date).
         // ES-783: the service picks the date (first amount = start of the Day-End working month, later change = working date)
-        await this.service.setMonthlyAmount(mbno, yearcode, Number(body.monthlyRdAmount), actingUser);
+        await this.service.setMonthlyAmount(mbno, yearcode, parseAmountInput(body?.monthlyRdAmount, 'monthlyRdAmount'), actingUser);
         // No manual {success,data} wrapper here -- the global
         // TransformInterceptor (main.ts) already wraps every controller's
         // return value in {success,statusCode,message,data,timestamp}.

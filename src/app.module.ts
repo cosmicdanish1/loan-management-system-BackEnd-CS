@@ -74,6 +74,7 @@ import { LoggingModule } from './common/logging/logging.module';
           const id = cls.getId();
           req.requestId = id; // read by the access-log interceptor and the exception filter
           res.setHeader('X-Request-Id', id); // echoed back to the screen
+          cls.set('clientIP', req.ip || req.socket?.remoteAddress); // ES-1157: audit lines name the machine the action came from
         },
       },
     }),

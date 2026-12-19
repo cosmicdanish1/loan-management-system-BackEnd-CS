@@ -7,7 +7,7 @@ import { SequenceGeneratorService } from '../../../shared/services';
 import { SystemConfigService } from '../../../admin/services/system-config.service';
 import { isDebitNormal } from '../../../shared/utils/balance-direction';
 import { lockLedgerIds, lockNextId } from '../../../shared/utils/ledger-lock';
-import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../../shared/utils/posting-date';
+import { assertNotAfterWorkingDate, assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../../shared/utils/posting-date';
 import { formatDateForDB } from '../../../shared/utils/date-utils';
 import { interestHeadForLoanType } from '../../loan-interest-heads';
 import { EarlyClosurePlan, LoanRepaymentService } from '../loan-repayment.service';
@@ -172,6 +172,11 @@ export class LoanEarlyClosureHoldService {
 
     // ------------------------------------------------------------------ create (loan window -> Past Transaction)
     /** ES-1124: the date a quote is made for when the screen sends none: the same posting date the hold and the voucher use. */
+    /** ES-1160: a closure date after the working date is refused (quote and hold), the money is for the day the voucher is posted */
+    async assertClosureDateAllowed(date: Date | undefined): Promise<void> {
+        if (date) await assertNotAfterWorkingDate(this.dataSource, date, 'Closure date');
+    }
+
     async defaultClosureDate(): Promise<Date> {
         return postingDateAsDate((await resolvePostingDate(this.dataSource, 'LOAN_EARLY_CLOSURE')).date);
     }
@@ -205,6 +210,7 @@ export class LoanEarlyClosureHoldService {
         const posting = await resolvePostingDate(this.dataSource, 'LOAN_EARLY_CLOSURE');
         await assertPostingDateOpen(this.dataSource, posting.date);
         const postDate = postingDateAsDate(posting.date);
+        await this.assertClosureDateAllowed(dto.closureDate); // ES-1160
 
         // ES-1027: the refusals that need no calculation (a pending voucher on this loan) come before a number is taken,
         // so a refused request leaves no gap in the voucher numbers.

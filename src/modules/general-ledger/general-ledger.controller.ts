@@ -1,3 +1,5 @@
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { Controller, Get, Query, ValidationPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { GeneralLedgerService } from './general-ledger.service';
@@ -12,6 +14,7 @@ import {
 export class GeneralLedgerController {
   constructor(private readonly generalLedgerService: GeneralLedgerService) {}
 
+  @RequireMenuAction('GENERAL_LEDGER', 'DETAIL_LEDGER', 'BANK_DETAIL_LEDGER', 'P_L_BALANCE_SHEET') // ES-1171
   @Get('report')
   @ApiOperation({ summary: 'Generate general ledger report' })
   @ApiResponse({ 
@@ -34,6 +37,7 @@ export class GeneralLedgerController {
     };
   }
 
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1171
   @Get('head-masters')
   @ApiOperation({ summary: 'Get all head masters for dropdown' })
   @ApiResponse({ 

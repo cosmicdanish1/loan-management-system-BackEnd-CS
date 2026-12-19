@@ -57,7 +57,7 @@ function mkRole() {
   const em: any = { delete: jest.fn(), create: jest.fn((_e, x) => x), save: jest.fn() };
   const ds: any = { transaction: jest.fn(async (fn: any) => fn(em)) };
   const levelRepo: any = { find: jest.fn().mockResolvedValue([]), findOne: jest.fn().mockResolvedValue({ userlevelid: 5 }), create: jest.fn((x) => x), save: jest.fn() };
-  const menuRepo: any = { find: jest.fn().mockResolvedValue([]), findOne: jest.fn().mockResolvedValue(null), create: jest.fn((x) => x), save: jest.fn() };
+  const menuRepo: any = { find: jest.fn().mockResolvedValue(Array.from({ length: 1000 }, (_, i) => ({ menuid: i }))), findOne: jest.fn().mockResolvedValue(null), create: jest.fn((x) => x), save: jest.fn() };
   const rights: any = { find: jest.fn().mockResolvedValue([]) };
   return { svc: new RoleManagementService(levelRepo, menuRepo, rights, ds), em };
 }

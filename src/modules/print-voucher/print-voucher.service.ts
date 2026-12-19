@@ -58,6 +58,11 @@ export class PrintVoucherService {
         if (voucherDate && !/^\d{4}-\d{2}-\d{2}$/.test(voucherDate)) {
             throw new BadRequestException('Voucher date must use YYYY-MM-DD format');
         }
+        // ES-1169: a day that does not exist (2026-02-31, 2026-13-45) is a 400 here, not a database error later
+        const probe = voucherDate ? new Date(voucherDate.slice(0, 10) + 'T00:00:00Z') : null;
+        if (probe && (Number.isNaN(probe.getTime()) || probe.toISOString().slice(0, 10) !== voucherDate!.slice(0, 10))) {
+            throw new BadRequestException('Voucher date must be a real date like 2026-04-01');
+        }
     }
 
     private voucherDateString(value: Date | string): string {

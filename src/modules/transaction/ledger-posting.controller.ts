@@ -1,4 +1,5 @@
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { withDeadlockRetry } from '../shared/utils/deadlock-retry';
 import { Controller, Get, Post, Body, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { LedgerPostingService, LedgerSummaryDto, LedgerPostingDto } from './services-v2/ledger-posting.service';
@@ -22,6 +23,6 @@ export class LedgerPostingController {
     @ApiOperation({ summary: 'Post updates to General Ledger' })
     @ApiResponse({ status: 200, description: 'Ledger updated successfully' })
     async postUpdate(@Body() dto: LedgerPostingDto) {
-        return this.service.postUpdate(dto);
+        return withDeadlockRetry(() => this.service.postUpdate(dto)); // ES-1138
     }
 }

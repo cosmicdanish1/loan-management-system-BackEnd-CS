@@ -188,6 +188,7 @@ export class ReportV2Controller {
     @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get annual member statement' })
     async getAnnualMemberStatement(@Query() dto: { wingNo?: string; officeNo?: string }) {
+        isoDate((dto as any).fromDate, 'fromDate', true); isoDate((dto as any).toDate, 'toDate', true); // ES-1169
         return this.memberReports.getAnnualMemberStatement(dto);
     }
 
@@ -231,6 +232,7 @@ export class ReportV2Controller {
     @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get member loan ledger' })
     async getMemberLoanLedger(@Body() dto: { memberNo: string; loanCaseNo?: string; fromDate?: string; toDate?: string; limit?: number; offset?: number }) {
+        wholeNumber(dto.memberNo, 'memberNo'); isoDate(dto.fromDate, 'fromDate', true); isoDate(dto.toDate, 'toDate', true); // ES-1169
         return this.loanReports.getMemberLoanLedger(dto);
     }
 
@@ -250,6 +252,7 @@ export class ReportV2Controller {
     @ApiQuery({ name: 'toDate', required: true, description: 'End date, YYYY-MM-DD' })
     @ApiOperation({ summary: 'Get loan contributions register' })
     async getLoanContributionsRegister(@Query() dto: { memberNo: string; fromDate: string; toDate: string }) {
+        wholeNumber(dto.memberNo, 'memberNo'); isoDate(dto.fromDate, 'fromDate'); isoDate(dto.toDate, 'toDate'); // ES-1169
         return this.loanReports.getLoanContributionsRegister(dto);
     }
 
@@ -337,6 +340,7 @@ export class ReportV2Controller {
     @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get dividend warrant' })
     async getDividendWarrant(@Query() dto: { wingName?: string; officeName?: string; fromDate?: string; uptoDate?: string; memberNo?: string; sortBy?: string }) {
+        wholeNumber(dto.memberNo, 'memberNo', true); isoDate(dto.fromDate, 'fromDate', true); isoDate(dto.uptoDate, 'uptoDate', true); // ES-1169
         return this.dividendReports.getDividendWarrant({
             memberNo: dto.memberNo,
             year: fyStartYearOf(dto.fromDate ? new Date(dto.fromDate) : new Date()), // the financial year the From date falls in
@@ -383,6 +387,7 @@ export class ReportV2Controller {
     @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get RD statement' })
     async getRDStatement(@Body() dto: { memberNo?: string; fromDate?: string; toDate?: string }) {
+        wholeNumber(dto.memberNo, 'memberNo', true); isoDate(dto.fromDate, 'fromDate', true); isoDate(dto.toDate, 'toDate', true); // ES-1169
         return this.depositReports.getRDStatement(dto);
     }
 
@@ -391,6 +396,7 @@ export class ReportV2Controller {
     @ApiOperation({ summary: 'Get saving statement' })
     async getSavingStatement(@Body() dto: { memberNo: string; fromDate?: string; toDate?: string }) {
         assertSbEnabled();
+        wholeNumber(dto.memberNo, 'memberNo'); isoDate(dto.fromDate, 'fromDate', true); isoDate(dto.toDate, 'toDate', true); // ES-1169
         return this.depositReports.getSavingStatement(dto);
     }
 
@@ -414,6 +420,7 @@ export class ReportV2Controller {
     @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get recurring details' })
     async getRecurringDetails(@Query() dto: { memberNo: string }) {
+        wholeNumber(dto.memberNo, 'memberNo'); // ES-1169
         return this.depositReports.getRecurringDetails(dto);
     }
 

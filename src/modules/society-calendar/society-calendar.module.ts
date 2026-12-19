@@ -5,5 +5,6 @@ import { SocietyCalendarService } from './society-calendar.service';
 @Module({
   controllers: [SocietyCalendarController],
   providers: [SocietyCalendarService],
+  exports: [SocietyCalendarService], // Kova AI calendar tool
 })
 export class SocietyCalendarModule {}

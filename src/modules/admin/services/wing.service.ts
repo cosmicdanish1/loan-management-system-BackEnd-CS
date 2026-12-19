@@ -28,6 +28,9 @@ export class WingService {
         if (await this.wingRepository.findOne({ where: { wingId: code } })) {
             throw new ConflictException(`Wing ${code} already exists. Use update to change it.`);
         }
+        // ES-1136: 'RR9W1' and 'rr9w1' are the same wing
+        const sameCode = (await this.wingRepository.find()).find((w) => String(w.wingId ?? '').trim().toUpperCase() === code.toUpperCase());
+        if (sameCode) throw new ConflictException(`Wing ${String(sameCode.wingId).trim()} already exists (a code that differs only in capital letters is the same code).`);
         const state = WingService.parseState(createDto.state);
         const wing = this.wingRepository.create({ wingId: code, wingName: (createDto.wingName ?? '').trim(), state });
         return await this.wingRepository.save(wing);

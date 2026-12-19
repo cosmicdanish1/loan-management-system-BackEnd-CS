@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDes
 import { isRealDate } from './ledger-types';
 import { DataSource } from 'typeorm';
 import { parseSafeDate } from '../../shared/utils/date-utils';
+import { runAsJob } from '../../../common/logging/job-context';
 import { LoanRepaymentService } from '../../loan/services-v2/loan-repayment.service';
 
 /**
@@ -35,8 +36,8 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
   private readonly warmLogger = new Logger('DefaulterWarmUp');
 
   onModuleInit() {
-    this.warmTimer = setTimeout(() => void this.warmDefaulters(), 20_000);
-    this.warmInterval = setInterval(() => void this.warmDefaulters(), 4 * 60_000);
+    this.warmTimer = setTimeout(() => void runAsJob('defaulter-warmup', () => this.warmDefaulters()), 20_000);
+    this.warmInterval = setInterval(() => void runAsJob('defaulter-warmup', () => this.warmDefaulters()), Math.max(5, Number(process.env.DEFAULTER_WARMUP_MINUTES) || 10) * 60_000);
     this.warmTimer.unref?.();
     this.warmInterval.unref?.();
   }
@@ -50,6 +51,9 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
   private async warmDefaulters(): Promise<void> {
     try {
       const key = `0||${new Date().toDateString()}`;
+      // ES-1176: a run takes 100 s or more; when the list is still fresh there is nothing to refresh
+      const cached = this.defaulterCache.get(key);
+      if (cached && Date.now() - cached.at < LoanReportsService.DEFAULTER_FRESH_MS) return;
       let run = this.defaulterRuns.get(key);
       if (!run) {
         run = this.runDefaulters(key, 0, undefined).finally(() => this.defaulterRuns.delete(key));

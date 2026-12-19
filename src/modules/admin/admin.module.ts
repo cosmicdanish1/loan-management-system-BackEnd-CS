@@ -5,6 +5,8 @@ import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
 import { UserManagementController } from './controllers/user-management.controller';
 import { SystemConfigController } from './controllers/system-config.controller';
+import { LogPolicyController } from './controllers/log-policy.controller';
+import { LogPolicyService } from './services/log-policy.service';
 import { DayEndController } from './controllers/day-end.controller';
 import { BackupController } from './controllers/backup.controller';
 import { CertificateTemplateController } from './controllers/certificate-template.controller';
@@ -91,6 +93,7 @@ import { AuthModule } from '../auth/auth.module';
     AdminController,
     UserManagementController,
     SystemConfigController,
+    LogPolicyController,
     DayEndController,
     BackupController,
     CertificateTemplateController,
@@ -108,6 +111,7 @@ import { AuthModule } from '../auth/auth.module';
     SaakhScoreController,
   ],
   providers: [
+    LogPolicyService,
     AdminService,
     UserManagementService,
     SystemConfigService,

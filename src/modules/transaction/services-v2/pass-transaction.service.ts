@@ -1551,6 +1551,13 @@ export class PassTransactionService {
                     `Voucher ${voucherNo} is a payroll posting (Updation Ledger Posting) that also updated loans and member balances, so it cannot be reversed here. Please contact support.`);
             }
 
+            // ES-1146: an RD/CD year-closing interest voucher is tied to the closed year, the roll-forward and the member's balance;
+            // reversing only the ledger would leave the year closed with the interest still in the closing balance.
+            if (header.remarks === 'RD_CD_INTEREST') {
+                throw new BadRequestException(
+                    `Voucher ${voucherNo} is the RD/CD year-closing interest of a closed year and cannot be reversed here. Please contact support to reopen the year.`);
+            }
+
             // ES-558: reversing a passed repayment (loan balance, ledger rows, cash book) is not defined yet.
             if (header.sourceModule === LOAN_REPAYMENT_SOURCE_MODULE) {
                 throw new BadRequestException(
@@ -1781,6 +1788,20 @@ export class PassTransactionService {
                     if (balCol.type === 'LIABILITY' && newBal < -0.005) {
                         throw new BadRequestException(
                             `Voucher ${voucherNo} cannot be reversed: member ${detail.mbno} holds only ₹${curBal.toFixed(2)} of ${balCol.col}, less than the ₹${amt.toFixed(2)} this voucher added (it has been paid out since).`);
+                    }
+                    // ES-1166: MD (L1002) and MD1 (L1045) share one column, so the combined balance can still look big enough
+                    // when this head alone has been paid out. The member's net on THIS head must also stay at or above zero.
+                    const hc = String(detail.code || '').trim().toUpperCase();
+                    if (balCol.type === 'LIABILITY' && drcr === 'CR' && (hc === 'L1002' || hc === 'L1045')) {
+                        const net = await queryRunner.query(
+                            `SELECT COALESCE(SUM(CASE WHEN trans_type IN ('CR','R') THEN trans_amt ELSE -trans_amt END), 0) AS net
+                               FROM ledger WHERE mbno = $1 AND code = $2`, [detail.mbno, hc]);
+                        const headNet = parseFloat(net?.[0]?.net) || 0;
+                        // this voucher's own ledger rows are already removed above, so headNet is what the head holds WITHOUT it
+                        if (headNet < -0.005) {
+                            throw new BadRequestException(
+                                `Voucher ${voucherNo} cannot be reversed: member ${detail.mbno} holds only ₹${(headNet + amt).toFixed(2)} on ${hc}, less than the ₹${amt.toFixed(2)} this voucher added (it has been paid out since).`);
+                        }
                     }
                     await queryRunner.query(
                         `UPDATE member_balances SET ${balCol.col} = $1 WHERE mbno = $2`,

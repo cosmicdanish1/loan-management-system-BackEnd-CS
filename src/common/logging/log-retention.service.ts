@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AlertBridge } from '../../modules/alerts/alert-bridge';
+import { savedLogPolicy } from './log-policy';
 
 interface LogFileInfo {
   path: string;
@@ -49,13 +50,17 @@ const localDateStamp = (d: Date): string =>
 export class LogRetentionService {
   private readonly logger = new Logger('LogRetention');
   private readonly logDir: string;
-  private readonly maxAgeMs: number;
-  private readonly maxTotalBytes: number;
+  private maxAgeMs: number;
+  private maxTotalBytes: number;
+  private errorMaxAgeMs = 0;
+  private base?: { maxAgeMs: number; maxTotalBytes: number; db: number; dbB: number; audit: number };
+  /** ES-1170: when the last sweep ran and what it did, shown in the Log Policy window. */
+  lastRun?: { at: string; movedCount: number; deletedCount: number; freedBytes: number };
   /** ES-1150: the SQL log is by far the biggest and the least useful after a few days: shorter life and its own budget. */
-  private readonly dbQueriesMaxAgeMs: number;
-  private readonly dbQueriesMaxBytes: number;
+  private dbQueriesMaxAgeMs: number;
+  private dbQueriesMaxBytes: number;
   /** Audit trail is kept longer than ordinary logs. */
-  private readonly auditMaxAgeMs: number;
+  private auditMaxAgeMs: number;
 
   constructor(private readonly configService: ConfigService) {
     this.logDir = this.configService.get('LOG_FILE_PATH', './logs');
@@ -71,8 +76,41 @@ export class LogRetentionService {
     this.auditMaxAgeMs = Math.max(maxAgeDays, auditDays > 0 ? auditDays : 365) * 24 * 60 * 60 * 1000;
   }
 
+  /** ES-1170: the numbers come from the saved log policy (Settings > Developer > Log Policy), re-read at every sweep. */
+  private applyPolicy(): void {
+    // a value saved in the window wins; anything not saved keeps the .env value read at start (or the default)
+    this.base ??= { maxAgeMs: this.maxAgeMs, maxTotalBytes: this.maxTotalBytes, db: this.dbQueriesMaxAgeMs, dbB: this.dbQueriesMaxBytes, audit: this.auditMaxAgeMs };
+    const p = savedLogPolicy();
+    const DAY = 24 * 60 * 60 * 1000;
+    const num = (v: unknown): number | undefined => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+    this.maxAgeMs = (num(p.ordinaryDays) ?? this.base.maxAgeMs / DAY) * DAY;
+    this.errorMaxAgeMs = (num(p.errorDays) ?? this.base.maxAgeMs / DAY) * DAY;
+    this.maxTotalBytes = (num(p.totalGb) ?? this.base.maxTotalBytes / 1024 ** 3) * 1024 ** 3;
+    this.dbQueriesMaxAgeMs = (num(p.dbQueriesDays) ?? this.base.db / DAY) * DAY;
+    this.dbQueriesMaxBytes = (num(p.dbQueriesGb) ?? this.base.dbB / 1024 ** 3) * 1024 ** 3;
+    this.auditMaxAgeMs = Math.max(this.maxAgeMs, (num(p.auditDays) ?? this.base.audit / DAY) * DAY);
+  }
+
+  /** Disk use per kind of log, for the Log Policy window. */
+  usage(): Array<{ kind: string; files: number; bytes: number }> {
+    const groups = new Map<string, { files: number; bytes: number }>();
+    for (const f of this.listLogFiles(this.logDir)) {
+      const k = f.kind === 'other' ? (path.basename(path.dirname(f.path)) === 'clients' ? 'client' : 'ordinary') : f.kind;
+      const g = groups.get(k) ?? { files: 0, bytes: 0 };
+      g.files++; g.bytes += f.size; groups.set(k, g);
+    }
+    return [...groups.entries()].map(([kind, v]) => ({ kind, ...v }));
+  }
+
   @Cron('7 * * * *') // hourly
   async enforceRetention(): Promise<{ movedCount: number; deletedCount: number; freedBytes: number }> {
+    const result = await this.sweep();
+    this.lastRun = { at: new Date().toISOString(), ...result };
+    return result;
+  }
+
+  private async sweep(): Promise<{ movedCount: number; deletedCount: number; freedBytes: number }> {
+    this.applyPolicy();
     const movedCount = this.organizeIntoDailyFolders();
     if (movedCount > 0) {
       this.logger.log(`Organized ${movedCount} rotated log file(s) into their DD-MM-YYYY folder.`);
@@ -87,7 +125,7 @@ export class LogRetentionService {
     const touchedDirs = new Set<string>();
 
     for (const f of files) {
-      const limit = f.kind === 'db-queries' ? Math.min(this.dbQueriesMaxAgeMs, this.maxAgeMs) : f.kind === 'audit' ? this.auditMaxAgeMs : this.maxAgeMs;
+      const limit = f.kind === 'db-queries' ? Math.min(this.dbQueriesMaxAgeMs, this.maxAgeMs) : f.kind === 'audit' ? this.auditMaxAgeMs : f.kind === 'error' ? this.errorMaxAgeMs : this.maxAgeMs;
       if (f.deletable && now - f.mtimeMs > limit) {
         if (this.deleteFile(f)) {
           freedBytes += f.size;

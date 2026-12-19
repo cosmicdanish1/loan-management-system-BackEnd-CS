@@ -29,6 +29,7 @@ import { roleFromLegacyLevel } from '../../auth/utils';
 import { AlertBridge } from '../../alerts/alert-bridge';
 import { PasswordHistoryService } from '../../shared/services/password-history.service';
 import { resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
+import { runAsJob } from '../../../common/logging/job-context';
 
 // usermaster is the single source of truth for user management — the separate
 // modern `users` table it used to sync with (best-effort, via try/catch) has
@@ -121,8 +122,14 @@ export class UserManagementService implements OnModuleInit {
       // duplicate-userid rows (confirmed live: 5 parallel creates -> 2
       // duplicate pairs, all reporting success). Safe to add now — no
       // existing duplicates in real data (verified before adding this).
-      await this.userMasterRepository.query(`ALTER TABLE "usermaster" ADD PRIMARY KEY ("userid")`);
-      this.logger.log('Successfully added primary key constraint on usermaster.userid.');
+      // ES-1176: look first. The ALTER used to run at every start and fail with an error-level line when the key was already there.
+      const hasPk = await this.userMasterRepository.query(
+        `SELECT 1 FROM pg_constraint WHERE conrelid = 'usermaster'::regclass AND contype = 'p' LIMIT 1`,
+      );
+      if (hasPk.length === 0) {
+        await this.userMasterRepository.query(`ALTER TABLE "usermaster" ADD PRIMARY KEY ("userid")`);
+        this.logger.log('Successfully added primary key constraint on usermaster.userid.');
+      }
     } catch (err) {
       this.logger.log(`usermaster primary key check/add skipped: ${err.message}`);
     }
@@ -966,7 +973,9 @@ export class UserManagementService implements OnModuleInit {
     // Active" list reads.
     AuditLogService.record('USER_DISABLED', 'admin', `User ${userMaster.userid} forced to sign out`); // ES-910
     userMaster.loginStatus = 'N';
-    userMaster.forceLogoutAt = new Date();
+    // ES-1129: cut at the whole second like every other session cutoff. Token 'iat' has second precision, so a cutoff with
+    // milliseconds ended a token issued in the same second AFTER it.
+    userMaster.forceLogoutAt = UserManagementService.sessionCutoff();
     await this.userMasterRepository.save(userMaster);
 
     // Update active sessions in logintime table
@@ -1126,7 +1135,11 @@ export class UserManagementService implements OnModuleInit {
    * inside the GET that lists active sessions, so a read changed data; it now runs on a timer and the list only reads.
    */
   @Cron('*/2 * * * *')
-  async sweepStaleSessions(): Promise<number> {
+  sweepStaleSessions(): Promise<number> {
+    return runAsJob('session-sweep', () => this.sweepStaleSessionsRun());
+  }
+
+  private async sweepStaleSessionsRun(): Promise<number> {
     const onlineIds = AlertBridge.get()?.onlineUserIds();
     if (!onlineIds || process.uptime() <= 180) return 0; // right after a restart nobody has sent a heartbeat yet
     let closed = 0;

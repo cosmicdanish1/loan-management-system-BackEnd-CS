@@ -139,7 +139,7 @@ describe('AiChatService', () => {
   it('health reports provider setup and 24-hour numbers, and survives a database error', async () => {
     const repo = { query: async () => [{ status: 'OK', n: 8, lat: 900, up: 3, down: 1 }, { status: 'UNAVAILABLE', n: 2, lat: 0, up: 0, down: 0 }] } as any;
     const h = await new AiChatService(cfg({ GEMINI_API_KEYS: 'a,b', GROQ_API_KEY: 'g' }), repo).health();
-    expect(h.providers).toEqual({ gemini: 2, groq: true, together: false });
+    expect(h.providers).toEqual({ gemini: 2, groq: true, together: false, local: false, localOnly: false, localModel: null });
     expect(h.last24h).toMatchObject({ total: 10, ok: 8, unavailable: 2, avgLatencyMs: 900, helpful: 3, notHelpful: 1 });
     const broken = await new AiChatService(cfg(), { query: async () => { throw new Error('x'); } } as any).health();
     expect(broken.last24h).toBeNull();

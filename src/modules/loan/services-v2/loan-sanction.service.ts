@@ -369,7 +369,7 @@ export class LoanSanctionService {
                  FROM loan_pending lp WHERE lp.loancaseno::numeric = $1::numeric`,
                 [caseNo],
             );
-            if (!pending || pending.length === 0) throw new Error('Loan case not found');
+            if (!pending || pending.length === 0) throw new NotFoundException(`Loan case ${caseNo} not found`); // ES-1162: was a plain Error, re-wrapped as 500
             if (pending[0].flg_paid === 'Y' || pending[0].disbursed === true) {
                 throw new BadRequestException(`Loan case ${caseNo} is already paid out (loan created) and cannot be sanctioned again.`);
             }
@@ -477,7 +477,7 @@ export class LoanSanctionService {
 
             const sanctionedRows = Array.isArray(result[0]) ? result[0] : result; // [rows, count] shape
             if (sanctionedRows.length === 0) {
-                throw new Error('Loan case not found');
+                throw new NotFoundException(`Loan case ${caseNo} not found`); // ES-1162
             }
 
             this.logger.log(`Loan ${caseNo} sanctioned successfully`);

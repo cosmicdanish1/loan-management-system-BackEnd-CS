@@ -61,6 +61,22 @@ export class SequenceGeneratorService {
      * the QA runs (above 9,999,999,999) and the old series (3xxxxxxx, 61xxxxxxx) are not part of the block. The database
      * also refuses a duplicate member number (migration 1794960000000), so a lost race can only ever ask the user to save again.
      */
+    /**
+     * ES-1164: a number is free only when nothing in the books uses it. member_master alone is not enough: after a clean-up
+     * or a migration, ledger rows, balances or loans can outlive their member, and the next member would inherit that history.
+     */
+    private async memberNumberInUse(db: { query: (sql: string, params?: any[]) => Promise<any> }, mbno: string): Promise<boolean> {
+        const rows = await db.query(
+            `SELECT 1 FROM member_master WHERE mbno = $1::numeric
+             UNION ALL SELECT 1 FROM member_balances WHERE mbno = $1::double precision
+             UNION ALL SELECT 1 FROM loan_master WHERE mbno = $1::numeric
+             UNION ALL SELECT 1 FROM ledger WHERE mbno = $1::numeric
+             LIMIT 1`,
+            [mbno],
+        );
+        return rows.length > 0;
+    }
+
     async generateNextMemberNumber(runner?: { query: (sql: string, params?: any[]) => Promise<any> }): Promise<string> {
         // ES-887: when the caller passes its open transaction, the counter moves inside it, so a save that fails and rolls
         // back gives the number back instead of leaving a gap.
@@ -82,8 +98,7 @@ export class SequenceGeneratorService {
             if (value > SequenceGeneratorService.MEMBER_BLOCK_LAST) {
                 throw new Error('The new-member number block is full. Please contact support.');
             }
-            const used = await db.query(`SELECT 1 FROM member_master WHERE mbno = $1::numeric LIMIT 1`, [value.toString()]);
-            if (used.length === 0) return value.toString();
+            if (!(await this.memberNumberInUse(db, value.toString()))) return value.toString();
         }
         throw new Error('Could not find a free member number. Please contact support.');
     }
@@ -98,8 +113,7 @@ export class SequenceGeneratorService {
         const [seq] = await this.dataSource.query(`SELECT last_value FROM sequence_master WHERE sequence_key = 'MEMBER_NO_NEW'`);
         let next = Math.max(parseInt(hi.m, 10), seq ? parseInt(seq.last_value, 10) : 0) + 1;
         for (let i = 0; i < 10000 && next <= last; i++, next++) {
-            const used = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno = $1::numeric LIMIT 1`, [next.toString()]);
-            if (used.length === 0) break;
+            if (!(await this.memberNumberInUse(this.dataSource, next.toString()))) break;
         }
         if (next > last) throw new Error('The new-member number block is full. Please contact support.');
         return next.toString();

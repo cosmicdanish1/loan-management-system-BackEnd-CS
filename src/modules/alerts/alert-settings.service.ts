@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ALERT_CATALOG, ALERT_GROUPS, AlertGroup, EXTRA_KEYS, MASTER_KEY, findAlert } from './alert-catalog';
+import { runAsJob } from '../../common/logging/job-context';
 
 interface Row { enabled: boolean; param: number | null; telegram: boolean; discord: boolean }
 
@@ -42,7 +43,7 @@ export class AlertSettingsService implements OnModuleInit, OnModuleDestroy {
         } catch (e: any) {
             this.logger.warn(`Alert settings table unavailable, using defaults (all on): ${e.message}`);
         }
-        this.timer = setInterval(() => void this.reload().catch(() => undefined), 30_000);
+        this.timer = setInterval(() => void runAsJob('alert-settings', () => this.reload()).catch(() => undefined), 30_000);
         this.timer.unref();
     }
 

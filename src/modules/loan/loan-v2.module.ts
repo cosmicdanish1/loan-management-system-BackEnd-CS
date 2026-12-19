@@ -61,6 +61,7 @@ import { RdModule } from '../rd/rd.module';
         LoanSanctionService,
         LoanSuretyService,
         LoanQueryService,
+        LoanPositionService, // Kova AI loan_position tool
         LoanRepaymentService,
         LoanEligibilityService,
         LoanMonthEndService,

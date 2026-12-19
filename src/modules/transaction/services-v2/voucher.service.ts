@@ -5,7 +5,7 @@ import { SequenceGeneratorService } from '../../shared/services';
 import { NotificationService } from '../../notification/services/notification.service';
 import { NotificationChannel } from '../../notification/entities/notification-log.entity';
 import { parseBusinessDate } from '../../shared/utils/date-utils';
-import { assertPostingDateOpen, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
+import { assertPostingDateOpen, assertNotAfterWorkingDate, resolvePostingDate, postingDateAsDate } from '../../shared/utils/posting-date';
 import { assertBankHead } from '../../loan/services-v2/loan-pending-voucher.util';
 import { LoanReagreementService } from '../../loan/services-v2/reagreement/loan-reagreement.service';
 import { AuditLogService } from '../../../common/logging/audit.service';
@@ -98,6 +98,7 @@ export class VoucherService {
             // ES-1135: a voucher dated on a closed day (or in a closed financial year) is refused now, so the maker hears it at once
             // and not only when somebody tries to pass it. Pass still checks again, because Day-End can close the day in between.
             await assertPostingDateOpen(queryRunner, dto.voucherDate);
+            await assertNotAfterWorkingDate(queryRunner, dto.voucherDate, 'Voucher date'); // ES-1167: not ahead of the working date
             if (dto.chequeDate) dto.chequeDate = parseBusinessDate(dto.chequeDate, 'Cheque date', 365);
             if (dto.memberId !== undefined && dto.memberId !== null && dto.memberId !== '') {
                 const member = await queryRunner.query(`SELECT mbno, isactive FROM member_master WHERE mbno::text = $1 LIMIT 1`, [String(dto.memberId).trim()]);

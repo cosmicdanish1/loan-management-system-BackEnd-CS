@@ -19,6 +19,9 @@ export class DesignationService {
         if (await this.designationRepository.findOne({ where: { code: createDesignationDto.code } })) {
             throw new ConflictException(`Designation ${createDesignationDto.code} already exists. Use update to change it.`);
         }
+        // ES-1136: 'RR9D' and 'rr9d' are the same designation
+        const sameCode = (await this.designationRepository.find()).find((d) => String(d.code ?? '').trim().toUpperCase() === createDesignationDto.code.toUpperCase());
+        if (sameCode) throw new ConflictException(`Designation ${String(sameCode.code).trim()} already exists (a code that differs only in capital letters is the same code).`);
         const designation = this.designationRepository.create(createDesignationDto);
         return this.designationRepository.save(designation);
     }

@@ -8,6 +8,7 @@ import { SupportQuery } from '../entities/support-query.entity';
 import { SupportQueryStatusHistory } from '../entities/support-query-status-history.entity';
 import { AlertSettingsService } from '../../alerts/alert-settings.service';
 import { AlertService, esc } from '../../alerts/alert.service';
+import { runAsJob } from '../../../common/logging/job-context';
 
 export const WATERMARK_KEY = '__watermark__';
 export const POLL_INTERVAL_MS = 5 * 60 * 1000;
@@ -61,7 +62,7 @@ export class JiraWatchService implements OnModuleInit, OnModuleDestroy {
     ) { }
 
     onModuleInit() {
-        this.timer = setInterval(() => this.poll().catch((e) => this.logger.warn(`Jira poll failed: ${e.message}`)), POLL_INTERVAL_MS);
+        this.timer = setInterval(() => runAsJob('jira-watch', () => this.poll()).catch((e) => this.logger.warn(`Jira poll failed: ${e.message}`)), POLL_INTERVAL_MS);
         this.timer.unref();
     }
 

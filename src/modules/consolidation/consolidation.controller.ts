@@ -1,3 +1,4 @@
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { Controller, Get, Query, Logger } from '@nestjs/common';
 import { ConsolidationService } from './consolidation.service';
 import { 
@@ -10,6 +11,7 @@ export class ConsolidationController {
 
   constructor(private readonly consolidationService: ConsolidationService) {}
 
+  @RequireMenuAction('CONSOLIDATION_DAILY_AC') // ES-1171
   @Get('report')
   async getConsolidationReport(@Query() dto: GetConsolidationDto): Promise<{
     success: boolean;

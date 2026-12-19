@@ -14,6 +14,7 @@ import { getWorkingDateText } from '../../shared/utils/posting-date';
 import * as v8 from 'v8';
 import * as fs from 'fs';
 import * as path from 'path';
+import { runAsJob } from '../../../common/logging/job-context';
 import { LessThan } from 'typeorm';
 
 export interface SystemHealthMetrics {
@@ -737,7 +738,7 @@ export class SystemHealthMonitoringService {
     // after start-up so a problem that exists at boot is not hidden for an hour.
     const runHealthCheck = async () => {
       try {
-        await this.getCurrentHealthStatus({ forceFresh: true });
+        await runAsJob('health-check', () => this.getCurrentHealthStatus({ forceFresh: true }));
       } catch (error) {
         this.logger.error('Periodic health check failed', error.stack);
       }

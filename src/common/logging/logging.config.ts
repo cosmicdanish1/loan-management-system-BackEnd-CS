@@ -16,6 +16,11 @@ EventEmitter.defaultMaxListeners = Math.max(EventEmitter.defaultMaxListeners, 30
 
 // Service context → domain log file mapping
 const SERVICE_DOMAIN_MAP: Record<string, string> = {
+  // Scheduled jobs (ES-1159): their lines go to the file of the module they belong to
+  DefaulterWarmUp: 'reports',
+  SystemHealthMonitoringService: 'admin',
+  DataConsistencyService: 'admin',
+
   // Auth domain
   AuthService: 'auth',
   AuthEnhancedService: 'auth',

@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as v8 from 'v8';
 import { AlertService } from './alert.service';
 import { AlertSettingsService } from './alert-settings.service';
+import { runAsJob } from '../../common/logging/job-context';
 import { BACKEND_VERSION } from '../../app.service';
 
 interface HealthState {
@@ -76,7 +77,7 @@ export class AlertsHealthService implements OnApplicationBootstrap, OnModuleDest
     }
 
     private async safe(fn: () => Promise<void>) {
-        try { await fn(); } catch (e: any) { this.logger.warn(`Health check failed: ${e.message}`); }
+        try { await runAsJob('alert-health', fn); } catch (e: any) { this.logger.warn(`Health check failed: ${e.message}`); }
     }
 
     private loadState() {

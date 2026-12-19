@@ -7,6 +7,7 @@ import { AlertService, DigestStats, esc } from './alert.service';
 import { card, explainError } from './alert-format';
 
 const hhmm = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+import { runAsJob } from '../../common/logging/job-context';
 import { AlertSettingsService } from './alert-settings.service';
 
 interface AlertState {
@@ -75,7 +76,7 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
     }
 
     private async safe(fn: () => Promise<void>) {
-        try { await fn(); } catch (e: any) { this.logger.warn(`Alert check failed: ${e.message}`); }
+        try { await runAsJob('alert-check', fn); } catch (e: any) { this.logger.warn(`Alert check failed: ${e.message}`); }
     }
 
     private loadState() {

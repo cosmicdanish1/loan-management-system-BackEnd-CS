@@ -10,6 +10,6 @@ import { DashboardSummaryController } from './controllers/dashboard-summary.cont
     imports: [TypeOrmModule.forFeature([DashboardNotice])],
     controllers: [NoticeController, DashboardSummaryController],
     providers: [NoticeService, DashboardSummaryService],
-    exports: [NoticeService],
+    exports: [NoticeService, DashboardSummaryService], // DashboardSummaryService: Kova AI dashboard tools
 })
 export class NoticeModule { }

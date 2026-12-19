@@ -41,9 +41,13 @@ describe('client-logs/ClientLogsService', () => {
     expect(file('PC1')).not.toContain('abc.def');
   });
   it('maps error and warn levels, everything else becomes info, in service_log (ES-1091: an info line is kept only when it carries a request id)', async () => {
-    await svc.writeClientLogs('PC1', [e({ level: 'error' }), e({ level: 'warn' }), e({ level: 'debug', data: { requestId: 'req-1' } }), e({ level: 'info' })]);
+    await svc.writeClientLogs('PC1', [e({ level: 'error' }), e({ level: 'warn' }), e({ level: 'debug', data: { requestId: 'web-123e4567-e89b-12d3-a456-426614174000' } }), e({ level: 'info' })]);
     expect(record.mock.calls.map((c) => c[0].level)).toEqual(['error', 'warn', 'info']); // the plain info line stays in the per-PC file only
     expect(file('PC1').trim().split('\n')).toHaveLength(4);
+  });
+  it('does not use a caller-chosen request id that is not in the desktop app\'s own web-<uuid> shape (ES-1125)', async () => {
+    await svc.writeClientLogs('PC1', [e({ level: 'debug', data: { requestId: 'someone-elses-id' } })]);
+    expect(record).not.toHaveBeenCalled();
   });
   it('stores the hostname in the service_log metadata', async () => {
     await svc.writeClientLogs('PC1', [e({ level: 'warn', data: { a: 1 } })]); // ES-1091: only warnings, errors and request-id lines reach service_log

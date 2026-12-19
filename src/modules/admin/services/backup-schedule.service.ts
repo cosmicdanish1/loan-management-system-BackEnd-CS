@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, OnModuleIni
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { BackupService } from './backup.service';
+import { runAsJob } from '../../../common/logging/job-context';
 
 /**
  * The automatic (nightly) backup, controlled from Settings > Backups.
@@ -194,7 +195,11 @@ export class BackupScheduleService implements OnModuleInit {
   }
 
   @Cron(CronExpression.EVERY_MINUTE)
-  async tick(now: Date = new Date()): Promise<boolean> {
+  tick(now: Date = new Date()): Promise<boolean> {
+    return runAsJob('backup-schedule', () => this.tickRun(now));
+  }
+
+  private async tickRun(now: Date): Promise<boolean> {
     if (this.running) return false;
     const settings = await this.getSettings();
     if (!settings.enabled) return false;

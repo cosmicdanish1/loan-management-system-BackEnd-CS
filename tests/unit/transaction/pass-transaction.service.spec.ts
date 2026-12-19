@@ -232,6 +232,12 @@ describe('PassTransactionService receipt and payment cash book', () => {
 });
 
 describe('PassTransactionService reversal', () => {
+  it('ES-1146: refuses to reverse an RD/CD year-closing interest voucher', async () => {
+    const { service, calls } = build({ header: { ...journalHeader(), status: 'POSTED', remarks: 'RD_CD_INTEREST' } });
+    await expect(service.reverseTransaction('J1', 'clerk')).rejects.toThrow(/year-closing interest/);
+    expect(calls.some(({ sql }) => sql.includes('DELETE FROM ledger'))).toBe(false);
+  });
+
   it('inverts the member balance and clears the voucher for a journal reversal', async () => {
     const { service, calls } = build({
       header: { ...journalHeader(), status: 'POSTED' },

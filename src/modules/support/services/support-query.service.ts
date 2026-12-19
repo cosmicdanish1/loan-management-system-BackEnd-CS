@@ -9,6 +9,7 @@ import { JiraClientService, queryLabel, toJiraLabel } from './jira-client.servic
 import { TelegramClientService } from '../../alerts/telegram-client.service';
 import { AlertSettingsService, JIRA_CREATE } from '../../alerts/alert-settings.service';
 import { AlertService, esc } from '../../alerts/alert.service';
+import { runAsJob } from '../../../common/logging/job-context';
 
 const TYPE_LABEL: Record<string, string> = {
     BUG: 'Bug',
@@ -91,9 +92,9 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
 
     onModuleInit() {
         // Re-deliver anything that was saved while Jira/Telegram were down or not configured yet.
-        this.timer = setInterval(() => this.retryPending().catch((e) => this.logger.error(e.message)), RETRY_INTERVAL_MS);
+        this.timer = setInterval(() => runAsJob('support-retry', () => this.retryPending()).catch((e) => this.logger.error(e.message)), RETRY_INTERVAL_MS);
         this.timer.unref();
-        this.statusTimer = setInterval(() => this.checkStatuses().catch((e) => this.logger.error(e.message)), STATUS_TICK_MS);
+        this.statusTimer = setInterval(() => runAsJob('support-status', () => this.checkStatuses()).catch((e) => this.logger.error(e.message)), STATUS_TICK_MS);
         this.statusTimer.unref();
     }
 

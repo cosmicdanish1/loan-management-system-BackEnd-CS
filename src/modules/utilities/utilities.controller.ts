@@ -1,4 +1,5 @@
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { withDeadlockRetry } from '../shared/utils/deadlock-retry';
 import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { BadRequestException, HttpException, HttpStatus, Controller, Get, Post, Patch, Delete, Body, Query, Param, Logger, UseGuards, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiBearerAuth } from '@nestjs/swagger';
@@ -90,6 +91,7 @@ export class UtilitiesController {
     };
   }
 
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1171
   @Get('calculator/member-eligibility')
   @ApiOperation({ summary: 'Check loan eligibility for a member' })
   async getMemberEligibility(
@@ -111,6 +113,7 @@ export class UtilitiesController {
     };
   }
 
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1171
   @Get('member/balance')
   @ApiOperation({ summary: 'Get member balance information' })
   async getMemberBalance(
@@ -306,7 +309,7 @@ export class UtilitiesController {
     const username = req.user?.susername || req.user?.username || 'system';
     this.logger.log(`[Receipt] POST member=${body.memberNo} rows=${body.rows?.length} by ${username}`);
     await this.utilitiesService.assertVoucherInput(body);
-    const result = await this.utilitiesService.saveReceipt(body, username);
+    const result = await withDeadlockRetry(() => this.utilitiesService.saveReceipt(body, username)); // ES-1138
     return result;
   }
 
@@ -319,7 +322,7 @@ export class UtilitiesController {
     const username = req.user?.susername || req.user?.username || 'system';
     this.logger.log(`[VoucherPayment] POST member=${body.memberNo} rows=${body.rows?.length} by ${username}`);
     await this.utilitiesService.assertVoucherInput(body);
-    const result = await this.utilitiesService.saveReceiptVoucher(body, username);
+    const result = await withDeadlockRetry(() => this.utilitiesService.saveReceiptVoucher(body, username)); // ES-1138
     return result;
   }
 

@@ -38,7 +38,9 @@ export type AuditAction =
   | 'CONFIG_CHANGED'
   | 'MEMBER_OFFICE_CHANGED'
   | 'MEMBER_BALANCE_CHANGED'
-  | 'RD_INSTALMENT_PAID';
+  | 'RD_INSTALMENT_PAID'
+  | 'BACKUP_FAILED'
+  | 'BACKUP_DELETED';
 
 /** Route each audit action to the service partition it belongs to. */
 const ACTION_DOMAIN: Record<AuditAction, string> = {
@@ -76,6 +78,8 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
   MEMBER_OFFICE_CHANGED: 'member',
   MEMBER_BALANCE_CHANGED: 'member',
   RD_INSTALMENT_PAID: 'interest',
+  BACKUP_FAILED: 'backup',
+  BACKUP_DELETED: 'backup',
   BACKUP_RESTORED: 'backup',
   LICENSE_ACTIVATED: 'license',
 };
@@ -105,6 +109,14 @@ export class AuditLogService {
     // A service that only knew 'system' (or nothing) gets the signed-in user of the current request, if any.
     if (!user || user === 'system') {
       try { user = ClsServiceManager.getClsService().get('actor') ?? user ?? 'system'; } catch { /* outside a request: scheduled job */ }
+    }
+
+    // The address the request came from, when the caller did not give one (login, config and other events).
+    if (!meta?.clientIP) {
+      try {
+        const ip = ClsServiceManager.getClsService().get('clientIP');
+        if (ip) meta = { ...(meta ?? {}), clientIP: String(ip) };
+      } catch { /* outside a request */ }
     }
 
     // 1) File (audit-*.log) — existing behaviour, unchanged.

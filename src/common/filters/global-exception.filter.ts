@@ -128,7 +128,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const logLine = `${request.method} ${redactUrl(request.url)} - ${status} - ${Array.isArray(message) ? message.join('; ') : message}`;
     const isClientError = status >= 400 && status < 500 && !(exception instanceof QueryFailedError);
     if (isClientError) {
-      this.logger.warn(logLine);
+      // The access log and the module's own line already carry this call with its reason; a third warn line in
+      // combined only added noise (ES-1141). Kept at debug for anyone running at that level.
+      this.logger.debug(logLine);
     } else {
       this.logger.error(logLine, exception instanceof Error ? exception.stack : exception);
     }

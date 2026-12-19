@@ -1,4 +1,5 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { assertTwoDecimals } from '../../shared/utils/money';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RdRulesService } from '../rd-rules.service';
 import { resolvePostingDate } from '../../shared/utils/posting-date';
@@ -48,6 +49,7 @@ export class RdMemberConfigService {
         if (monthlyRdAmount > 9_999_999.99) {
             throw new BadRequestException('Monthly RD amount is too large.');
         }
+        assertTwoDecimals(monthlyRdAmount, 'Monthly RD amount'); // ES-1163: 250.555 was stored as 250.5550
 
         const member = await runner.query(
             `SELECT mbno FROM member_master WHERE CAST(mbno AS text) = $1`,

@@ -56,6 +56,10 @@ const build = (opts: { members?: any[]; existing?: boolean; posted?: boolean; fa
       if (sql.includes('UPDATE demand_master SET')) return opts.existing ? [[{ mbno: params?.[11] }], 1] : [[], 0];
       if (sql.includes('FROM yearend')) return [{ yearcode: 2026 }];
       if (sql.includes('FROM rd_member_config')) return opts.noConfig ? [] : [{ monthly_rd_amount: '10' }];
+      // ES-1165: saveRows repeats the preview's loan-balance check (plenty of both kinds)
+      if (sql.includes('FROM loan_master') && sql.includes('GROUP BY')) {
+        return (params?.[0] ?? []).flatMap((m: string) => [{ mbno: m, kind: 'RLN', bal: 1e9 }, { mbno: m, kind: 'ALN', bal: 1e9 }]);
+      }
       if (sql.includes('FROM loan_master')) return [];
       if (sql.includes('AS n, COALESCE(SUM(totaldemand)')) return [{ n: '3', amt: '4500.5' }];
       if (sql.includes('FROM system_configs')) return [];

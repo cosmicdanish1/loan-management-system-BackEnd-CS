@@ -69,7 +69,7 @@ describe('loan/LoanSanctionService.updateLoanSanction', () => {
     expect(r.success).toBe(true); expect(c[0]).toContain("flg_sanctioned = 'Y'"); expect(c[1][0]).toBe(100000); expect(c[1][2]).toBe(60); expect(c[1][3]).toBe('7');
   });
   it('an unknown case is an error', async () => {
-    const t = mk((sql) => (/UPDATE/.test(sql) ? [] : [])); await expect(t.svc.updateLoanSanction('7', sd())).rejects.toThrow(/Loan case not found/);
+    const t = mk((sql) => (/UPDATE/.test(sql) ? [] : [])); await expect(t.svc.updateLoanSanction('7', sd())).rejects.toThrow(/Loan case 7 not found/); // ES-1162: a 404 (NotFoundException), not a 500
   });
   it('rejects a negative, zero or non numeric sanctioned amount', async () => {
     for (const sanctionedAmount of [-1000, 0, 'abc', undefined]) await expect(mk(row).svc.updateLoanSanction('7', sd({ sanctionedAmount }))).rejects.toThrow();

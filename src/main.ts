@@ -16,6 +16,7 @@ import { HttpAccessLogInterceptor } from './common/interceptors/http-access-log.
 import { ServiceLogService } from './common/logging/service-log.service';
 import { earlyRequestId } from './common/logging/early-request-id';
 import { patchQueryResultLogging } from './common/logging/query-result-logger';
+import { installProcessLifecycleLogging } from './common/logging/process-lifecycle';
 
 async function bootstrap() {
   // The default body-parser limit is 100 KB: a desktop client's batched log upload (/client-logs) is
@@ -159,6 +160,9 @@ async function bootstrap() {
   // (Ethernet, Wi-Fi, LAN adapter) — not just the loopback interface.
   // Without this, client PCs on the LAN cannot reach the backend even if
   // the firewall port is open.
+  // ES-1175: Ctrl+C / service stop / watch restart close the app properly (and are logged); a crash or forced kill is explained at the next start.
+  app.enableShutdownHooks();
+  installProcessLifecycleLogging(configService.get<string>('LOG_FILE_PATH', './logs'), logger);
   await app.listen(port, '0.0.0.0');
 
   logger.log(`🚀 Application is running on: http://0.0.0.0:${port} (all interfaces)`);

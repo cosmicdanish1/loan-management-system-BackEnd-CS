@@ -6,19 +6,19 @@ export class CreateNotificationLogs1748044800000 implements MigrationInterface {
     public async up(queryRunner: QueryRunner): Promise<void> {
         // Create enum types
         await queryRunner.query(`
-            DO $ BEGIN
+            DO $$ BEGIN
                 CREATE TYPE "public"."notification_logs_channel_enum" AS ENUM('SMS', 'WHATSAPP', 'EMAIL');
-            EXCEPTION WHEN duplicate_object THEN NULL; END $
+            EXCEPTION WHEN duplicate_object THEN NULL; END $$
         `);
         await queryRunner.query(`
-            DO $ BEGIN
+            DO $$ BEGIN
                 CREATE TYPE "public"."notification_logs_type_enum" AS ENUM('TRANSACTION', 'EMI_ALERT', 'LOAN_QUERY', 'MANUAL', 'MONTHLY_SUMMARY');
-            EXCEPTION WHEN duplicate_object THEN NULL; END $
+            EXCEPTION WHEN duplicate_object THEN NULL; END $$
         `);
         await queryRunner.query(`
-            DO $ BEGIN
+            DO $$ BEGIN
                 CREATE TYPE "public"."notification_logs_status_enum" AS ENUM('PENDING', 'SENT', 'FAILED', 'CANCELLED');
-            EXCEPTION WHEN duplicate_object THEN NULL; END $
+            EXCEPTION WHEN duplicate_object THEN NULL; END $$
         `);
 
         // Create table

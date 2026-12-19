@@ -51,6 +51,13 @@ export class OfficeService {
                     throw new ConflictException(`Office ${officeId} already exists. Use update to change it.`);
                 }
             }
+            // ES-1136: two offices of one wing cannot have the same name (capital letters ignored) or the same division number
+            const sameName = await runner.query(`SELECT officeno FROM division_master WHERE wingno = $1 AND UPPER(TRIM(name)) = UPPER($2) LIMIT 1`, [wingId, name]);
+            if (sameName.length > 0) throw new ConflictException(`Wing ${wingId} already has an office named "${name}" (office ${sameName[0].officeno}).`);
+            if (createDto.division !== undefined && createDto.division !== null) {
+                const sameDiv = await runner.query(`SELECT officeno FROM division_master WHERE wingno = $1 AND divno = $2 LIMIT 1`, [wingId, createDto.division]);
+                if (sameDiv.length > 0) throw new ConflictException(`Wing ${wingId} already has division number ${createDto.division} (office ${sameDiv[0].officeno}).`);
+            }
             const row = {
                 officeId, wingId, officeName: name,
                 division: createDto.division ?? officeId,

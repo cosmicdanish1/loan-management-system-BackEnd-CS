@@ -1,6 +1,6 @@
 {
   "name": "loan-management-backend",
-  "version": "1.32.4",
+  "version": "1.33.0",
   "description": "NestJS backend for Loan Management System",
   "author": "Paperwhite Technology",
   "private": true,
@@ -46,6 +46,7 @@
     "class-validator": "^0.14.0",
     "compression": "^1.8.1",
     "joi": "^17.9.0",
+    "jszip": "^3.10.1",
     "multer": "^1.4.5-lts.1",
     "nest-winston": "^1.9.4",
     "nestjs-cls": "^6.2.1",

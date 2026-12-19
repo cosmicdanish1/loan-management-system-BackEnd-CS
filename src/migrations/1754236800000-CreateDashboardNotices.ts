@@ -5,9 +5,9 @@ export class CreateDashboardNotices1754236800000 implements MigrationInterface {
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`
-            DO $ BEGIN
+            DO $$ BEGIN
                 CREATE TYPE "public"."dashboard_notices_type_enum" AS ENUM('info', 'warning', 'success');
-            EXCEPTION WHEN duplicate_object THEN NULL; END $
+            EXCEPTION WHEN duplicate_object THEN NULL; END $$
         `);
 
         await queryRunner.query(`

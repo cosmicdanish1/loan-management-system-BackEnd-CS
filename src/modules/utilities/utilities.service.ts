@@ -1,5 +1,5 @@
 import { Injectable, Logger, BadRequestException, ForbiddenException, ConflictException, HttpException, NotFoundException } from '@nestjs/common';
-import { assertPostingDateOpen, getWorkingDateText, resolvePostingDate, postingDateAsDate } from '../shared/utils/posting-date';
+import { assertPostingDateOpen, assertNotAfterWorkingDate, getWorkingDateText, resolvePostingDate, postingDateAsDate } from '../shared/utils/posting-date';
 import { DataSource, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { UserPreference } from './entities/user-preference.entity';
@@ -14,6 +14,7 @@ import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
 import { ensureChangeAuditTable, writeChangeAudit } from '../shared/utils/change-audit';
 import { DIVIDEND_RATE_KEYS, dividendRateRulesFrom, validateDividendRateRuleSettings } from '../dividend/dividend-rate-rules';
 import { AuditLogService } from '../../common/logging/audit.service';
+import { DATE_POLICY_KEYS } from '../admin/date-policy-windows';
 import { MEMBER_RULE_KEYS, MEMBER_RULE_DEFAULTS } from '../member/member-rules';
 
 /**
@@ -1088,6 +1089,8 @@ export class UtilitiesService {
   async getPostingDate(windowKey: string): Promise<{ date: string; mode: 'WORKING' | 'SYSTEM' }> {
     const key = String(windowKey ?? '').trim();
     if (!key || key.length > 80) throw new BadRequestException('A window key is needed.');
+    // ES-1136: an unknown window used to answer 200 with the working date; only the windows of Day End > Date settings exist
+    if (!DATE_POLICY_KEYS.has(key)) throw new BadRequestException(`Unknown window "${key}".`);
     const { date, mode } = await resolvePostingDate(this.dataSource, key);
     return { date, mode };
   }
@@ -1213,8 +1216,10 @@ export class UtilitiesService {
     if (!data || typeof data !== 'object') throw new BadRequestException('Request body is required.');
     const memberNo = Number(data.memberNo);
     if (!Number.isInteger(memberNo) || memberNo <= 0) throw new BadRequestException('memberNo must be a valid member number.');
-    const member = await this.dataSource.query(`SELECT isactive FROM member_master WHERE mbno = $1 LIMIT 1`, [memberNo]);
+    const member = await this.dataSource.query(`SELECT isactive, flg_retire FROM member_master WHERE mbno = $1 LIMIT 1`, [memberNo]);
     if (member.length === 0) throw new BadRequestException(`Member ${memberNo} does not exist.`);
+    // ES-1161: same rule as Loan Application (ES-800): a retired member does not get a loan
+    if (String(member[0].flg_retire ?? '').trim().toUpperCase() === 'Y') throw new BadRequestException(`Member ${memberNo} is retired, so a loan cannot be given.`);
     if (String(member[0].isactive ?? 'Y').trim().toUpperCase() === 'N') throw new BadRequestException(`Member ${memberNo} is inactive; a loan cannot be entered for an inactive member.`);
 
     const loanType = String(data.loanType ?? '').trim().toUpperCase();
@@ -1245,6 +1250,8 @@ export class UtilitiesService {
     if (rate <= 0 || rate > 100) throw new BadRequestException('Interest rate must be greater than 0 and not more than 100.');
     if (!Number.isInteger(n) || n < 1 || n > 600) throw new BadRequestException('Number of instalments must be a whole number from 1 to 600.');
     if (instal <= 0 || instal > amount) throw new BadRequestException('Instalment amount must be greater than 0 and not more than the loan amount.');
+    // ES-1161: instalment x number of instalments must at least cover the amount (100 x 10 for 10,000 can never repay the loan)
+    if (instal * n + n * 0.01 < amount) throw new BadRequestException(`Instalment ₹${instal} x ${n} instalments is ₹${(instal * n).toFixed(2)}, which cannot repay a loan of ₹${amount}. Increase the instalment or the number of instalments.`);
     if (penal < 0 || penal > 100) throw new BadRequestException('Penal rate must be from 0 to 100.');
     const purpose = String(data.purpose ?? '').trim();
     if (purpose.length > 50) throw new BadRequestException('Purpose can have at most 50 characters.');
@@ -1253,8 +1260,8 @@ export class UtilitiesService {
     if (!data.paymentDate) throw new BadRequestException('Payment date is required.');
     const pay = new Date(data.paymentDate);
     if (Number.isNaN(pay.getTime())) throw new BadRequestException('paymentDate is not a valid date.');
-    const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
-    if (pay.getFullYear() < 2000 || pay > tomorrow) throw new BadRequestException('Payment date must be between 01-01-2000 and today.');
+    if (pay.getFullYear() < 2000) throw new BadRequestException('Payment date must be between 01-01-2000 and today.');
+    await assertNotAfterWorkingDate(this.dataSource, String(data.paymentDate), 'Payment date'); // ES-1161: not after the working date
 
     // sureties: same rules as Loan Application (ES-405)
     const g1 = Number(data.g1MbNo || 0), g2 = Number(data.g2MbNo || 0);
@@ -1262,10 +1269,16 @@ export class UtilitiesService {
     if (g1 && g1 === memberNo || g2 && g2 === memberNo) throw new BadRequestException('A member cannot be his own surety.');
     if (g1 && g2 && g1 === g2) throw new BadRequestException('The two sureties must be different members.');
     for (const g of [g1, g2].filter(Boolean)) {
-      const r = await this.dataSource.query(`SELECT isactive FROM member_master WHERE mbno = $1 LIMIT 1`, [g]);
+      const r = await this.dataSource.query(`SELECT isactive, flg_retire FROM member_master WHERE mbno = $1 LIMIT 1`, [g]);
       if (r.length === 0) throw new BadRequestException(`Surety member ${g} does not exist.`);
       if (String(r[0].isactive ?? 'Y').trim().toUpperCase() === 'N') throw new BadRequestException(`Surety member ${g} is inactive.`);
+      if (String(r[0].flg_retire ?? '').trim().toUpperCase() === 'Y') throw new BadRequestException(`Surety member ${g} is retired and cannot stand surety.`); // ES-1161 (ES-800)
     }
+    // ES-1161 (ES-808): a second open application of the same loan type is refused, as in Loan Application
+    const open = await this.dataSource.query(
+      `SELECT loancaseno FROM loan_pending WHERE mbno::text = $1 AND UPPER(loantype) = $2 AND flg_paid = 'N' AND COALESCE(application_kind, 'NEW') = 'NEW' ORDER BY loancaseno DESC LIMIT 1`,
+      [String(memberNo), loanType]);
+    if (open.length > 0) throw new BadRequestException(`Member ${memberNo} already has an open ${loanType} application (case ${open[0].loancaseno}). Sanction and pay it out first.`);
   }
 
   /**

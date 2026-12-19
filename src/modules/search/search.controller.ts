@@ -1,3 +1,4 @@
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
@@ -52,6 +53,7 @@ export class SearchController {
     return { success: true, data: results };
   }
 
+  @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-1171
   @Get('suggestions')
   @ApiOperation({ summary: 'Get search suggestions' })
   @ApiQuery({ name: 'q', type: 'string', description: 'Search query for suggestions' })

@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { RETIREMENT_DATE_RECORDED_SQL } from '../member-status/member-status.service';
+import { runAsJob } from '../../common/logging/job-context';
 import { detectEarlyClosureNotices } from '../loan/services-v2/early-closure/early-closure-notifications';
 
 /**
@@ -258,7 +259,7 @@ export class NotificationCentreService {
 
   @Cron('0 */30 * * * *')
   async scheduledSync() {
-    try { await this.sync(); } catch (e) { this.logger.warn(`Scheduled notification sync failed: ${(e as Error).message}`); }
+    try { await runAsJob('notification-sync', () => this.sync()); } catch (e) { this.logger.warn(`Scheduled notification sync failed: ${(e as Error).message}`); }
   }
 
   // ── reads ──────────────────────────────────────────────────────────────────

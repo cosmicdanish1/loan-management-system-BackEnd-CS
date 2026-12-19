@@ -9,7 +9,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { BackupLog } from './entities/backup-log.entity';
 import * as zlib from 'zlib';
-import { LOG_TABLES_DUMP_ARG } from '../shared/utils/backup-excludes';
+import { LOG_TABLES_DUMP_ARG, kovaConversationsDumpArg } from '../shared/utils/backup-excludes';
 import { compressionOn } from '../shared/utils/backup-compress';
 
 const execAsync = promisify(exec);
@@ -328,6 +328,7 @@ export class BackupService implements OnApplicationBootstrap {
       '--clean',
       '--if-exists',
       LOG_TABLES_DUMP_ARG,
+      kovaConversationsDumpArg(),
     ];
 
     // Add options based on backup type

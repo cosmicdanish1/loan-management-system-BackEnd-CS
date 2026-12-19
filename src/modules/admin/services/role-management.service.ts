@@ -207,6 +207,17 @@ export class RoleManagementService {
             throw new NotFoundException(`User level with ID ${userlevelid} not found`);
         }
 
+        // ES-1168: every id must be a real menu (a typo used to replace the whole level with a row that points at nothing),
+        // and the administrator level can never be emptied by one call.
+        if (menuIds.length > 0) {
+            const known = await this.menuRepository.find({ select: ['menuid'] as any });
+            const knownIds = new Set(known.map((m: any) => Number(m.menuid)));
+            const unknown = menuIds.filter((m) => !knownIds.has(Number(m)));
+            if (unknown.length > 0) throw new BadRequestException(`Unknown menu id(s): ${unknown.join(', ')}. Nothing was changed.`);
+        } else if (String(userLevel.userlevel ?? '').trim().toUpperCase().startsWith('ADMIN')) {
+            throw new BadRequestException('The administrator level cannot be left without any default rights. Nothing was changed.');
+        }
+
         await this.dataSource.transaction(async (manager) => {
             await manager.delete(UserLevelDefaultRights, { userlevelid });
 

@@ -68,3 +68,16 @@ export function parseDateInput(raw: any, name: string): Date {
     }
     return t;
 }
+
+/**
+ * ES-1163: an amount typed in a body: a real number (or digits as text), never true / [5] / {} / empty. Number(true) is 1 and Number([5]) is 5,
+ * which used to turn such values into a real payment.
+ */
+export function parseAmountInput(raw: any, name: string): number {
+    if (typeof raw === 'number') {
+        if (!Number.isFinite(raw)) throw new BadRequestException(`${name} must be a number`);
+        return raw;
+    }
+    if (typeof raw === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(raw)) return Number(raw);
+    throw new BadRequestException(`${name} must be a number`);
+}

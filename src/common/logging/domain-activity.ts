@@ -31,6 +31,9 @@ const ROUTES: Array<{ prefix: string; context: string }> = [
   { prefix: '/backup', context: 'BackupApi' },
   { prefix: '/members', context: 'MemberApi' },
   { prefix: '/member-', context: 'MemberApi' },
+  // ES-1176: screens that were missing, so a successful call left no line in any domain file
+  { prefix: '/utilities', context: 'AdminApi' },
+  { prefix: '/dashboard-', context: 'NotificationApi' },
 ];
 
 const loggers = new Map<string, Logger>();

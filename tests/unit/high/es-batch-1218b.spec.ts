@@ -89,7 +89,7 @@ describe('ES-1123 re-agreement reads are guarded', () => {
 describe('ES-1124 early closure default date', () => {
   it('uses the posting date when the screen sends none', async () => {
     const calc = jest.fn().mockResolvedValue({});
-    const ctrl: any = new (LoanV2Controller as any)({}, {}, {}, {}, { calculateEarlyClosure: calc }, {}, {}, {}, { defaultClosureDate: async () => new Date('2026-12-10T00:00:00') }, {});
+    const ctrl: any = new (LoanV2Controller as any)({}, {}, {}, {}, { calculateEarlyClosure: calc }, {}, {}, {}, { defaultClosureDate: async () => new Date('2026-12-10T00:00:00'), assertClosureDateAllowed: async () => undefined }, {});
     await ctrl.calculateEarlyClosure('55', {});
     expect((calc.mock.calls[0][1] as Date).toISOString().slice(0, 10)).toMatch(/2026-12-(09|10)/);
   });

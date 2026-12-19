@@ -551,26 +551,11 @@ export class DemandImportService implements OnModuleInit {
         }
 
         // ES-1114 / ES-1134: rows that could only be posted wrongly are Errors in the preview, not Valid rows
-        const loanBalance = new Map<string, number>();
-        const idsToCheck = [...new Set(rows.filter((r) => r.status === 'Valid' && r.memberId).map((r) => r.memberId))];
-        if (idsToCheck.length > 0) {
-            const bal = await this.dataSource.query(
-                `SELECT mbno::text AS mbno, UPPER(COALESCE(loantype, 'RLN')) AS kind, COALESCE(SUM(balance), 0)::float AS bal FROM loan_master WHERE balance > 0 AND mbno::text = ANY($1) GROUP BY 1, 2`,
-                [idsToCheck]);
-            for (const b of bal || []) loanBalance.set(`${b.mbno}|${b.kind}`, Number(b.bal) || 0);
-        }
+        // (ES-1165: the same check runs again in saveRows, so a stale or edited preview cannot get round it)
+        const loanBalance = await this.loanBalancesFor(this.dataSource, rows.filter((r) => r.status === 'Valid' && r.memberId).map((r) => String(r.memberId)));
         for (const r of rows) {
             if (r.status !== 'Valid' || !r.memberId) continue;
-            const problems: string[] = [];
-            const anyAmount = [r.rlnAmount, r.alnAmount, r.cdAmount, r.mdAmount, r.md1Amount, r.interest, r.totalDemand].some((a) => Number(a) > 0);
-            if (!anyAmount) problems.push('The row has no amount to recover');
-            if (Number(r.interest) > 0 && !(Number(r.rlnAmount) > 0) && !(Number(r.alnAmount) > 0)) {
-                problems.push('INTT (interest) is given without an R/LOAN or E/LOAN amount, so it cannot be tied to a loan');
-            }
-            const rlnHeld = loanBalance.get(`${r.memberId}|RLN`) ?? 0;
-            const alnHeld = loanBalance.get(`${r.memberId}|ALN`) ?? 0;
-            if (Number(r.rlnAmount) > rlnHeld + 0.005) problems.push(`R/LOAN ₹${r.rlnAmount} is more than the member's regular loan balance ₹${rlnHeld.toFixed(2)}`);
-            if (Number(r.alnAmount) > alnHeld + 0.005) problems.push(`E/LOAN ₹${r.alnAmount} is more than the member's emergency loan balance ₹${alnHeld.toFixed(2)}`);
+            const problems = this.loanRowProblems(r, loanBalance);
             if (problems.length > 0) {
                 r.status = 'Error';
                 r.remarks = [r.remarks, ...problems].filter(Boolean).join('; ');
@@ -703,6 +688,33 @@ export class DemandImportService implements OnModuleInit {
         return cmp.strictIssues.length > 0 ? cmp.strictIssues.join('; ') : null;
     }
 
+    /** loan balance per member and loan kind (RLN / ALN), keyed "mbno|KIND" */
+    private async loanBalancesFor(runner: { query: (sql: string, p?: any[]) => Promise<any> }, memberIds: string[]): Promise<Map<string, number>> {
+        const out = new Map<string, number>();
+        const ids = [...new Set(memberIds)];
+        if (ids.length === 0) return out;
+        const bal = await runner.query(
+            `SELECT mbno::text AS mbno, UPPER(COALESCE(loantype, 'RLN')) AS kind, COALESCE(SUM(balance), 0)::float AS bal FROM loan_master WHERE balance > 0 AND mbno::text = ANY($1) GROUP BY 1, 2`,
+            [ids]);
+        for (const b of bal || []) out.set(`${b.mbno}|${b.kind}`, Number(b.bal) || 0);
+        return out;
+    }
+
+    /** ES-1114 / ES-1134 / ES-1165: why a row could only be posted wrongly (empty, INTT alone, loan amount above the loan). Empty list = fine. */
+    private loanRowProblems(r: DemandImportPreviewRow, loanBalance: Map<string, number>): string[] {
+        const problems: string[] = [];
+        const anyAmount = [r.rlnAmount, r.alnAmount, r.cdAmount, r.mdAmount, r.md1Amount, r.interest, r.totalDemand].some((a) => Number(a) > 0);
+        if (!anyAmount) problems.push('The row has no amount to recover');
+        if (Number(r.interest) > 0 && !(Number(r.rlnAmount) > 0) && !(Number(r.alnAmount) > 0)) {
+            problems.push('INTT (interest) is given without an R/LOAN or E/LOAN amount, so it cannot be tied to a loan');
+        }
+        const rlnHeld = loanBalance.get(`${r.memberId}|RLN`) ?? 0;
+        const alnHeld = loanBalance.get(`${r.memberId}|ALN`) ?? 0;
+        if (Number(r.rlnAmount) > rlnHeld + 0.005) problems.push(`R/LOAN ₹${r.rlnAmount} is more than the member's regular loan balance ₹${rlnHeld.toFixed(2)}`);
+        if (Number(r.alnAmount) > alnHeld + 0.005) problems.push(`E/LOAN ₹${r.alnAmount} is more than the member's emergency loan balance ₹${alnHeld.toFixed(2)}`);
+        return problems;
+    }
+
     /** Persists already-previewed, already-validated rows into demand_master
      *  for the operator-selected month/year (not the file's own YYMM column
      *  — see the class doc comment on why). Every row of the file, saved or
@@ -776,6 +788,12 @@ export class DemandImportService implements OnModuleInit {
                 if (totalsDiffer(recomputedTotal, Number(row.totalDemand))) {
                     record(row, 'SKIPPED', `The parts add up to ₹${recomputedTotal.toFixed(2)} but the total is ₹${Number(row.totalDemand).toFixed(2)}`);
                     continue;
+                }
+                // ES-1165: the server repeats the preview's loan checks; a row the preview would refuse is never saved
+                {
+                    const held = await this.loanBalancesFor(queryRunner, [String(row.memberId)]);
+                    const loanProblems = this.loanRowProblems(row, held);
+                    if (loanProblems.length > 0) { record(row, 'SKIPPED', loanProblems.join('; ')); continue; }
                 }
                 // ES-591: in STRICT mode the server finds the member again itself instead of trusting the screen
                 if (strict) {

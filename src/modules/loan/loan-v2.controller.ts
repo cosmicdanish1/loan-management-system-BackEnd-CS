@@ -429,9 +429,11 @@ export class LoanV2Controller {
         @Param('caseNo') caseNo: string,
         @Body() body: { closureDate?: string; adjustment?: number; applyRdShare?: boolean; mbno?: string; adjustPayrollLag?: boolean; nextMonth?: boolean; loantype?: string },
     ) {
+        const quoteDate = body?.closureDate ? parseSafeDate(body.closureDate) : undefined;
+        await this.earlyClosureHold.assertClosureDateAllowed(quoteDate); // ES-1160
         return this.loanRepaymentService.calculateEarlyClosure(
             caseNo,
-            body?.closureDate ? parseSafeDate(body.closureDate) : await this.earlyClosureHold.defaultClosureDate(), // ES-1124
+            quoteDate ?? await this.earlyClosureHold.defaultClosureDate(), // ES-1124
             body?.adjustment ?? 0,
             body?.applyRdShare ?? true,
             body?.mbno,
@@ -518,6 +520,8 @@ export class LoanV2Controller {
             throw new BadRequestException('month and year are required.');
         }
         // ES-943: a real month, not in the future (it stamps TODAY's balances, so 1900-2100 made no sense)
+        // ES-1174: Number([12]) is 12, so an array or true used to pass; only a number or digits as text is a month / year
+        if (!/^\d{1,4}$/.test(String(typeof body.month === 'object' ? '' : body.month).trim()) || !/^\d{1,4}$/.test(String(typeof body.year === 'object' ? '' : body.year).trim())) throw new BadRequestException('month and year must be whole numbers.');
         const mo = Number(body.month), yr = Number(body.year), now = new Date();
         if (!Number.isInteger(mo) || mo < 1 || mo > 12 || !Number.isInteger(yr) || yr < 2000) throw new BadRequestException('month must be 1-12 and year 2000 or later.');
         if (yr * 12 + mo > now.getFullYear() * 12 + now.getMonth() + 1) throw new BadRequestException('A month-end snapshot can not be taken for a future month.');
@@ -540,6 +544,7 @@ export class LoanV2Controller {
     @Get('month-end/history/:mbno')
     @ApiOperation({ summary: "A member's full month-end loan balance history" })
     async getMemberMonthEndHistory(@Param('mbno') mbno: string) {
+        if (!/^\d{1,15}$/.test(String(mbno ?? '').trim())) throw new BadRequestException('mbno must be a whole number'); // ES-1169
         return this.loanMonthEndService.getMemberBalanceHistory(mbno);
     }
 }

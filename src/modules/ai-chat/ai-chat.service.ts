@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AiChatLog, AiChatStatus } from './entities/ai-chat-log.entity';
 import { KnowledgeService } from './knowledge.service';
+import { KovaLocalConfig } from './kova-local-config';
 import { AlertService } from '../alerts/alert.service';
 
 const SYSTEM_PROMPT = `You are FIBE Assistant — the ONLY AI helper for the FIBE Credit Society Management System, developed by Paper White Technology (PWT).
@@ -171,6 +172,14 @@ export class AiChatService {
   private geminiKeyIndex = 0;
   private groqKey: string;
   private togetherKey: string;
+  // Local model (ES-1177): an Ollama / llama.cpp server on the society's own machine, OpenAI-compatible, no key.
+  // LOCAL_AI_ENABLED=true turns it on; LOCAL_AI_ONLY=true also switches every cloud provider off.
+  private readonly localCfg: KovaLocalConfig;
+  private get localEnabled(): boolean { return this.localCfg.enabled(); }
+  private get localOnly(): boolean { return this.localCfg.only(); }
+  private get localUrl(): string { return this.localCfg.chatUrl(); }
+  private get localModel(): string { return this.localCfg.model(); }
+  private get localTimeoutMs(): number { return this.localCfg.timeoutMs(); }
 
   // request times per user, in memory; resets on backend restart, which is fine for a cost guard
   private readonly hits = new Map<string, number[]>();
@@ -184,9 +193,17 @@ export class AiChatService {
     this.geminiKeys = (configService.get<string>('GEMINI_API_KEYS') || '').split(',').map(k => k.trim()).filter(Boolean);
     this.groqKey = configService.get<string>('GROQ_API_KEY') || '';
     this.togetherKey = configService.get<string>('TOGETHER_API_KEY') || '';
-    if (this.geminiKeys.length === 0 && !this.groqKey && !this.togetherKey) {
-      this.logger.warn('No AI provider keys configured — AI chat will reply with a "not configured" message.');
+    // read on every use, so the setup buttons (engine install) switch the local AI on without a backend restart
+    this.localCfg = new KovaLocalConfig(configService);
+    if (!this.anyProviderConfigured()) {
+      this.logger.warn('No AI provider configured (cloud keys or LOCAL_AI_ENABLED) — AI chat will reply with a "not configured" message.');
+    } else if (this.localOnly) {
+      this.logger.log(`AI chat runs LOCAL ONLY on ${this.localModel} at ${this.localCfg.baseUrl()}; cloud providers are switched off.`);
     }
+  }
+
+  private anyProviderConfigured(): boolean {
+    return this.localEnabled || this.geminiKeys.length > 0 || !!this.groqKey || !!this.togetherKey;
   }
 
   /** `onDelta` (optional) receives the answer piece by piece as the provider produces it. */
@@ -232,10 +249,17 @@ export class AiChatService {
 
   /** Provider setup and the last 24 hours in numbers. No question or answer text, so any signed-in user may see it. */
   async health(): Promise<{
-    providers: { gemini: number; groq: boolean; together: boolean };
+    providers: { gemini: number; groq: boolean; together: boolean; local: boolean; localOnly: boolean; localModel: string | null };
     last24h: { total: number; ok: number; unavailable: number; notConfigured: number; rateLimited: number; avgLatencyMs: number; helpful: number; notHelpful: number } | null;
   }> {
-    const providers = { gemini: this.geminiKeys.length, groq: !!this.groqKey, together: !!this.togetherKey };
+    const providers = {
+      gemini: this.localOnly ? 0 : this.geminiKeys.length,
+      groq: !this.localOnly && !!this.groqKey,
+      together: !this.localOnly && !!this.togetherKey,
+      local: this.localEnabled,
+      localOnly: this.localOnly,
+      localModel: this.localEnabled ? this.localModel : null,
+    };
     if (!this.logRepo) return { providers, last24h: null };
     try {
       const rows: any[] = await this.logRepo.query(
@@ -384,9 +408,9 @@ export class AiChatService {
       sources,
     });
     // No keys configured (e.g. fresh install) — answer gracefully instead of erroring
-    if (this.geminiKeys.length === 0 && !this.groqKey && !this.togetherKey) {
+    if (!this.anyProviderConfigured()) {
       return {
-        reply: 'The AI assistant is not configured on this server yet. Ask your administrator to add AI provider keys in the backend .env file. — Paper White Technology',
+        reply: 'The AI assistant is not configured on this server yet. Ask your administrator to add AI provider keys or enable the local model in the backend .env file. — Paper White Technology',
         provider: 'none',
       };
     }
@@ -404,8 +428,24 @@ export class AiChatService {
     // Ground the answer in the staff knowledge base (ES-438): the best passages for this question go into the prompt.
     const { system, sources } = this.buildSystemPrompt(trimmed, ctx);
 
+    // Stage 0: the local model (ES-1177). Nothing leaves the society's server. With LOCAL_AI_ONLY the cloud is never tried.
+    if (this.localEnabled) {
+      try {
+        const reply = await this.withRetry(
+          () => this.tryOpenAICompatible(this.localUrl, '', this.localModel, trimmed, system, emit, this.localTimeoutMs),
+          () => !emitted,
+        );
+        return { reply, provider: 'local', sources };
+      } catch (err) {
+        this.logger.warn(`Local model failed: ${err.message}`);
+        failures.push(this.classify(err));
+        if (emitted) return cutOff('local', sources);
+      }
+    }
+    const cloudAllowed = !this.localOnly;
+
     // Stage 1: Gemini (rotate keys)
-    for (let i = 0; i < this.geminiKeys.length; i++) {
+    for (let i = 0; cloudAllowed && i < this.geminiKeys.length; i++) {
       try {
         const keyIdx = (this.geminiKeyIndex + i) % this.geminiKeys.length;
         const reply = await this.withRetry(() => this.tryGemini(trimmed, this.geminiKeys[keyIdx], system, emit), () => !emitted);
@@ -419,7 +459,7 @@ export class AiChatService {
     }
 
     // Stage 2: Groq (Llama 3.3 70B)
-    if (this.groqKey) {
+    if (cloudAllowed && this.groqKey) {
       try {
         const reply = await this.withRetry(
           () => this.tryOpenAICompatible('https://api.groq.com/openai/v1/chat/completions', this.groqKey, 'llama-3.3-70b-versatile', trimmed, system, emit),
@@ -434,7 +474,7 @@ export class AiChatService {
     }
 
     // Stage 3: Together AI (Llama 3.3 70B Instruct Turbo)
-    if (this.togetherKey) {
+    if (cloudAllowed && this.togetherKey) {
       try {
         const reply = await this.withRetry(
           () => this.tryOpenAICompatible('https://api.together.xyz/v1/chat/completions', this.togetherKey, 'meta-llama/Llama-3.3-70B-Instruct-Turbo', trimmed, system, emit),
@@ -578,12 +618,14 @@ export class AiChatService {
     messages: Array<{ role: string; content: string }>,
     system: string = SYSTEM_PROMPT,
     onDelta?: (text: string) => void,
+    timeoutMs?: number,
   ): Promise<string> {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+        // the local model needs no key
+        ...(apiKey && { Authorization: `Bearer ${apiKey}` }),
       },
       body: JSON.stringify({
         model,
@@ -592,7 +634,7 @@ export class AiChatService {
         max_tokens: 1024,
         ...(onDelta && { stream: true }),
       }),
-      signal: AbortSignal.timeout(onDelta ? 60000 : 20000),
+      signal: AbortSignal.timeout(timeoutMs ?? (onDelta ? 60000 : 20000)),
     });
 
     if (!res.ok) throw new Error(`${model} ${res.status}`);

@@ -66,6 +66,24 @@ export async function getWorkingDateText(
     return rows?.[0]?.d ?? null;
 }
 
+/**
+ * ES-1160 / ES-1167: a date typed on a screen may be today or earlier, never after the working date: money, interest and
+ * penal would be worked out for a day that has not happened and ledger rows would sit ahead of the books.
+ * No open working date (Day-End never set up) = the real clock day is the limit.
+ */
+export async function assertNotAfterWorkingDate(
+    runner: { query: (sql: string, params?: any[]) => Promise<any> },
+    date: Date | string | null | undefined,
+    label = 'Date',
+): Promise<void> {
+    const day = toDayText(date);
+    if (!day) return;
+    const limit = (await getWorkingDateText(runner)) ?? formatDateForDB(new Date());
+    if (day > limit) {
+        throw new BadRequestException(`${label} ${day} is after the working date ${limit}. A future date cannot be used.`);
+    }
+}
+
 /** YYYY-MM-DD of a posting date (a date-only text is used as it is, a Date by its local calendar day) */
 function toDayText(date: Date | string | null | undefined): string | null {
     if (date === null || date === undefined || date === '') return null;

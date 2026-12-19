@@ -1,4 +1,5 @@
-import { ParseIdPipe, parseDateInput } from '../../../common/pipes/query-parse.pipes';
+import { ParseIdPipe, parseDateInput, parseAmountInput } from '../../../common/pipes/query-parse.pipes';
+import { MemberNoPipe } from '../../member/pipes/member-no.pipe';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 import { BadRequestException, Controller, Get, Post, Body, Param, Req, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -14,7 +15,7 @@ export class RdBalanceEventsController {
     @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/current')
     @ApiOperation({ summary: "A member's current RD balance for a financial year" })
-    async getCurrent(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
+    async getCurrent(@Param('mbno', MemberNoPipe) mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         // No manual {success,data} wrapper -- see rd-member-config.controller.ts's
         // comment: the global TransformInterceptor already wraps everything
         // returned here, so wrapping again double-nests the payload.
@@ -32,7 +33,7 @@ export class RdBalanceEventsController {
     @RequireMenuAction('RD_AC_OPENING', 'PASS_RD_AC', 'RD_INTEREST', 'RD_REPAYMENT', 'RD_WITHDRAWAL', 'RD_MEMBER_SETUP', 'FIN_YEAR_CLOSING', 'RD_STATEMENT', 'PREMATURE_RD_AC', 'MEMBER_COMPLETE_DETAIL') // ES-927
     @Get(':mbno/:yearcode/timeline')
     @ApiOperation({ summary: "A member's full RD balance-event timeline for a financial year" })
-    async getTimeline(@Param('mbno') mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
+    async getTimeline(@Param('mbno', MemberNoPipe) mbno: string, @Param('yearcode', ParseIdPipe) yearcode: number) {
         return this.service.getTimeline(mbno, yearcode);
     }
 
@@ -40,7 +41,7 @@ export class RdBalanceEventsController {
     @Post(':mbno/:yearcode/withdraw')
     @ApiOperation({ summary: "Withdraw from a member's RD balance, enforcing the configured minimum" })
     async withdraw(
-        @Param('mbno') mbno: string,
+        @Param('mbno', MemberNoPipe) mbno: string,
         @Param('yearcode', ParseIdPipe) yearcode: number,
         @Body() body: { amount: number; narration?: string; createdBy?: string; asOfDate?: string },
         @Req() req: any,
@@ -49,7 +50,7 @@ export class RdBalanceEventsController {
         const username = String(req.user?.username || body.createdBy || '').trim();
         if (!username) throw new BadRequestException('The logged-in user could not be identified.');
         const result = await this.service.withdrawAndPost(
-            mbno, yearcode, Number(body.amount),
+            mbno, yearcode, parseAmountInput(body?.amount, 'amount'),
             body.asOfDate ? parseDateInput(body.asOfDate, 'asOfDate') : new Date(),
             username,
             body.narration,

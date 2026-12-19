@@ -15,9 +15,10 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import * as zlib from 'zlib';
 import { Writable } from 'stream';
-import { LOG_TABLES_DUMP_ARG } from '../../shared/utils/backup-excludes';
+import { LOG_TABLES_DUMP_ARG, kovaConversationsDumpArg } from '../../shared/utils/backup-excludes';
 import { writeRestorableCopy } from '../../shared/utils/restore-filter';
 import { AuditLogService } from '../../../common/logging/audit.service';
+import { logCaught } from '../../../common/logging/log-caught';
 import { compressionOn, fileIsGzip, gunzipFile, gzipFile, gzipHead, gzipIsWhole, looksGzip, pipe } from '../../shared/utils/backup-compress';
 
 const execAsync = promisify(exec);
@@ -162,6 +163,7 @@ export class BackupService {
       for (const f of partialFiles) await fs.promises.unlink(f).catch(() => undefined);
       // the log gets the first lines of the reason, not the whole pg_dump stderr (it was 89 KB a line); the client gets a safe text
       this.logger.error(`Database backup failed: ${BackupService.shortReason(error)}`);
+      AuditLogService.record('BACKUP_FAILED', 'system', `Backup failed: ${BackupService.shortReason(error)}`);
       throw new InternalServerErrorException('The backup failed. The reason is in the server log.');
     }
   }
@@ -341,9 +343,10 @@ export class BackupService {
       }
 
       this.logger.log(`Backup deleted: ${filename}`);
+      AuditLogService.record('BACKUP_DELETED', 'system', `Backup ${filename} deleted`);
       return { message: 'Backup deleted successfully' };
     } catch (error) {
-      this.logger.error('Failed to delete backup:', error);
+      logCaught(this.logger, 'Failed to delete backup', error);
       // 404 / 400 raised above are answers for the caller, not failures to wrap (ES-303)
       if (error instanceof HttpException) throw error;
       throw new BadRequestException(`Failed to delete backup: ${error.message}`);
@@ -552,7 +555,7 @@ export class BackupService {
     const { host, port, username, database } = this.dbConfig;
     // Use configured pg_dump path from env, fallback to system PATH
     const pgDumpPath = process.env.PG_DUMP_PATH || 'pg_dump';
-    return `"${pgDumpPath}" -h ${host} -p ${port} -U ${username} -d ${database} -f "${outputPath}" --clean --if-exists ${LOG_TABLES_DUMP_ARG} --verbose --no-password`;
+    return `"${pgDumpPath}" -h ${host} -p ${port} -U ${username} -d ${database} -f "${outputPath}" --clean --if-exists ${LOG_TABLES_DUMP_ARG} ${kovaConversationsDumpArg()} --verbose --no-password`;
   }
 
   private buildPsqlCommand(inputPath: string): string {
