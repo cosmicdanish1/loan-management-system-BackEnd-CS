@@ -29,6 +29,8 @@ import { TransactionV2Module } from '../transaction/transaction-v2.module';
 import { RdModule } from '../rd/rd.module';
 import { AdminModule } from '../admin/admin.module';
 import { KovaEngineService } from './kova-engine.service';
+import { KovaImportService } from './kova-import.service';
+import { KovaLoadService } from './kova-load.service';
 import { KovaSetupService } from './kova-setup.service';
 import { KovaMoreTools } from './tools/more-tools';
 import { SystemUpdateModule } from '../system-update/system-update.module';
@@ -41,7 +43,7 @@ import { DayBookModule } from '../daybook/daybook.module';
 @Module({
   imports: [TypeOrmModule.forFeature([AiChatLog, KovaConversation, KovaAudit, KovaChat]), AuthModule, SearchModule, MemberLedgerModule, LoanV2Module, CashBookModule, DayBookModule, ReportV2Module, MemberV2Module, UtilitiesModule, GroupInsuranceModule, NoticeModule, SocietyCalendarModule, AdminModule, RdModule, TransactionV2Module, SystemUpdateModule],
   controllers: [AiChatController],
-  providers: [AiChatService, KnowledgeService, KovaToolRegistry, KovaAgentService, KovaMemberTools, KovaLoanTools, KovaBookTools, KovaWindowTools, KovaDepositTools, KovaSocietyTools, KovaStatementTools, KovaMoreTools, KovaSetupService, KovaEngineService, KovaDataService, KovaExportService],
+  providers: [AiChatService, KnowledgeService, KovaToolRegistry, KovaAgentService, KovaMemberTools, KovaLoanTools, KovaBookTools, KovaWindowTools, KovaDepositTools, KovaSocietyTools, KovaStatementTools, KovaMoreTools, KovaSetupService, KovaEngineService, KovaImportService, KovaLoadService, KovaDataService, KovaExportService],
   exports: [AiChatService, KnowledgeService, KovaToolRegistry],
 })
 export class AiChatModule {}

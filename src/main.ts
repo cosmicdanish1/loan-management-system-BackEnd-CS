@@ -132,8 +132,8 @@ async function bootstrap() {
 
   // Swagger documentation
   const config = new DocumentBuilder()
-    .setTitle('Paper White Technology - LMS API')
-    .setDescription('Comprehensive API for Paper White Technology Loan Management System')
+    .setTitle('The Kova Studio - LMS API')
+    .setDescription('Comprehensive API for The Kova Studio Loan Management System')
     .setVersion('1.0')
     .addBearerAuth(
       {

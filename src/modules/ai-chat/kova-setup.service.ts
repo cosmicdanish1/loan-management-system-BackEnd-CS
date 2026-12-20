@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, Optional } from '@nestjs/common';
+import { AlertBridge } from '../alerts/alert-bridge';
 import { ConfigService } from '@nestjs/config';
 import { execFile } from 'child_process';
 import * as fs from 'fs';
@@ -256,11 +257,13 @@ export class KovaSetupService {
       this.current = { ...this.current, state: 'done', percent: 100, completedBytes: t.total, totalBytes: t.total, message: 'Downloaded.', finishedAt: new Date().toISOString() };
       void this.agent?.warmUp(); // the model is there: load it now so the first question is not the slow one
       this.logger.log(`Kova AI: the model ${model} was downloaded`);
+      try { AlertBridge.get()?.aiJob({ what: 'model download', ok: true, by: (this.current as any).startedBy }); } catch { /* ignore */ }
     } catch (e: any) {
       if (this.abort !== abort || this.current.state !== 'running') return; // cancelled by the administrator
       const why = String(e?.cause?.message || e?.message || e);
       this.current = { ...this.current, state: 'failed', error: why, message: 'The download stopped.', finishedAt: new Date().toISOString() };
       this.logger.warn(`Kova AI: the download of ${model} failed: ${why}`);
+      try { AlertBridge.get()?.aiJob({ what: 'model download', ok: false, by: (this.current as any).startedBy, detail: why }); } catch { /* ignore */ }
     } finally {
       clearTimeout(stall);
       if (this.abort === abort) this.abort = null;

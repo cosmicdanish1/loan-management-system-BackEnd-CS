@@ -82,6 +82,15 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
   NotificationApi: 'notification',
   MobileAuthApi: 'mobile', // member mobile app: its own file since ES-1152
   MobileApi: 'mobile',
+  // Kova AI assistant (ES-1199, ES-1200): its own file; the registry's Logger context is "KovaToolRegistry"
+  AiApi: 'ai',
+  AiChatService: 'ai',
+  KnowledgeService: 'ai',
+  KovaDataService: 'ai',
+  KovaAgentService: 'ai',
+  KovaToolRegistry: 'ai',
+  KovaToolRegistryService: 'ai',
+  KovaExportService: 'ai',
   AuthApi: 'auth', // staff login, /auth/me, user list
   SearchApi: 'api',
   ClientLogsApi: 'client',
@@ -134,6 +143,16 @@ const SERVICE_DOMAIN_MAP: Record<string, string> = {
 
   // Notification domain
   NotificationService: 'notification',
+
+  // ES-1085: services that had writes but no logger
+  RdLienService: 'transactions',
+  RdMemberConfigService: 'transactions',
+  RdBalanceEventsService: 'transactions',
+  ReportHeadOrderService: 'admin',
+  TermsService: 'admin',
+  OnboardingService: 'admin',
+  SessionService: 'mobile',
+  MobileAuditService: 'mobile',
 };
 
 export const DOMAIN_FILES = [
@@ -143,6 +162,8 @@ export const DOMAIN_FILES = [
   'db-queries', 'api', 'client',
   // Member mobile app (ES-1152)
   'mobile',
+  // Kova AI assistant (ES-1199)
+  'ai',
 ];
 
 const redactFormat = winston.format((info) => {
@@ -158,6 +179,12 @@ const redactFormat = winston.format((info) => {
 // async-local store) so service, DB, and error logs can all be traced together.
 // Skips records outside a request (bootstrap, migrations) and never overwrites
 // an id a caller already set explicitly.
+// Nest passes an empty stack list for error lines that have no stack; written as "stack":[null] it only confuses. (ES-1158)
+const emptyStackFormat = winston.format((info) => {
+  if (Array.isArray((info as any).stack) && (info as any).stack.every((s: unknown) => s === null || s === undefined || s === '')) delete (info as any).stack;
+  return info;
+});
+
 const requestIdFormat = winston.format((info) => {
   if (!info.requestId) {
     try {
@@ -219,6 +246,7 @@ function createRotateTransport(
 ): DailyRotateFile {
   const formats = [
     ...(filterFormat ? [filterFormat()] : []),
+    emptyStackFormat(),
     requestIdFormat(),
     winston.format.timestamp(),
     redactFormat(),
@@ -261,6 +289,7 @@ function createDomainTransport(
     maxFiles: maxDays,
     format: winston.format.combine(
       domainFilter(),
+      emptyStackFormat(),
       requestIdFormat(),
       winston.format.timestamp(),
       redactFormat(),
@@ -282,6 +311,7 @@ export function createWinstonConfig(configService: ConfigService): winston.Logge
       level: logLevel,
       format: isDev
         ? winston.format.combine(
+            emptyStackFormat(),
             requestIdFormat(),
             winston.format.timestamp({ format: 'HH:mm:ss' }),
             winston.format.colorize(),
@@ -294,6 +324,7 @@ export function createWinstonConfig(configService: ConfigService): winston.Logge
             }),
           )
         : winston.format.combine(
+            emptyStackFormat(),
             requestIdFormat(),
             winston.format.timestamp(),
             redactFormat(),

@@ -5,7 +5,7 @@ import { DataSource } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
 import { ClsServiceManager } from 'nestjs-cls';
 import { DOMAIN_FILES } from './logging.config';
-import { redactText } from './redact';
+import { redactText, isSensitiveField } from './redact';
 
 /** record() inserts via raw SQL, bypassing winston's redactFormat entirely —
  *  apply the same password/token/aadhaar/pan patterns here so a login request
@@ -33,7 +33,7 @@ export function walkRedact(v: unknown, depth: number): unknown {
   const out: Record<string, unknown> = {};
   for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
     const probe = `"${k}":"x"`;
-    if (val !== null && typeof val !== 'object' && redactText(probe) !== probe) out[k] = '[REDACTED]';
+    if (val !== null && typeof val !== 'object' && (isSensitiveField(k) || redactText(probe) !== probe)) out[k] = '[REDACTED]';
     else out[k] = walkRedact(val, depth + 1);
   }
   return out;

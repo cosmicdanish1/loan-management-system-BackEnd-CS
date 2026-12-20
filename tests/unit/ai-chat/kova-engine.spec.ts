@@ -33,7 +33,7 @@ const wire = (zip: () => Response) => {
   (execFile as unknown as jest.Mock).mockImplementation((_c: any, _a: any, o: any, cb: any) => { fs.mkdirSync(o.env.KOVA_DEST, { recursive: true }); fs.writeFileSync(join(o.env.KOVA_DEST, 'ollama.exe'), 'x'); cb(null, ''); });
   (spawn as unknown as jest.Mock).mockImplementation(() => { up = true; return Object.assign(new EventEmitter(), { kill: jest.fn() }); });
 };
-const settle = () => new Promise((r) => setTimeout(r, 80));
+const settle = async (svc?: { job(): { state: string } }) => { await new Promise((r) => setTimeout(r, 80)); for (let i = 0; svc && i < 150 && svc.job().state === 'running'; i++) await new Promise((r) => setTimeout(r, 20)); };
 
 describe('Kova AI engine install (ES-1187 phase 3)', () => {
   beforeEach(() => { up = false; (execFile as unknown as jest.Mock).mockReset(); (spawn as unknown as jest.Mock).mockReset(); fs.rmSync(TMP, { recursive: true, force: true }); });
@@ -55,7 +55,7 @@ describe('Kova AI engine install (ES-1187 phase 3)', () => {
     wire(() => body([BYTES.subarray(0, 3000), BYTES.subarray(3000)]));
     const svc = new TestEngine(cfg());
     expect((await svc.startInstall('ann')).state).toBe('running');
-    await settle();
+    await settle(svc);
     expect(svc.job()).toMatchObject({ state: 'done', percent: 100, error: null, startedBy: 'ann' });
     expect(svc.installed()).toBe(true);
     expect(fs.existsSync(join(TMP, 'download', 'ollama-windows-amd64.zip'))).toBe(false); // the zip is removed
@@ -72,12 +72,45 @@ describe('Kova AI engine install (ES-1187 phase 3)', () => {
     const svc = new TestEngine(cfg());
     svc.sha = 'f'.repeat(64);
     await svc.startInstall('ann');
-    await settle();
+    await settle(svc);
     expect(svc.job().state).toBe('failed');
     expect(svc.job().error).toMatch(/does not match the published checksum/);
     expect(svc.installed()).toBe(false);
     expect(spawn).not.toHaveBeenCalled();
     expect(new KovaLocalConfig(cfg(), TMP).managed()).toBe(false);
+  });
+
+
+  it('offline: installs from a zip on a USB stick, with the same checksum, and leaves the original untouched', async () => {
+    wire(() => { throw new Error('the network must not be used'); });
+    const usb = join(TMP, 'usb'); fs.mkdirSync(usb, { recursive: true });
+    fs.writeFileSync(join(usb, 'ollama-windows-amd64.zip'), BYTES);
+    const svc = new TestEngine(cfg());
+    expect(svc.findLocalZip(usb)).toMatchObject({ problem: null, size: BYTES.length });
+    expect(svc.findLocalZip(`"${join(usb, 'ollama-windows-amd64.zip')}"`).problem).toBeNull(); // the zip file itself, quotes tolerated
+    expect(svc.findLocalZip(join(TMP, 'none')).problem).toMatch(/not found/);
+    fs.mkdirSync(join(TMP, 'empty'), { recursive: true });
+    expect(svc.findLocalZip(join(TMP, 'empty')).problem).toMatch(/is not in that folder/);
+    await svc.startInstall('ann', usb);
+    await settle(svc);
+    expect(svc.job()).toMatchObject({ state: 'done', percent: 100, error: null });
+    expect(svc.installed()).toBe(true);
+    expect(fs.readFileSync(join(usb, 'ollama-windows-amd64.zip'))).toEqual(BYTES);
+    expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining('example.test'), expect.anything());
+  });
+
+  it('offline: a wrong or damaged zip fails with the checksum message and the stick is not changed', async () => {
+    wire(() => body([BYTES]));
+    const usb = join(TMP, 'usb'); fs.mkdirSync(usb, { recursive: true });
+    fs.writeFileSync(join(usb, 'ollama-windows-amd64.zip'), Buffer.from('not the real engine'));
+    const svc = new TestEngine(cfg());
+    await svc.startInstall('ann', usb);
+    await settle(svc);
+    expect(svc.job().state).toBe('failed');
+    expect(svc.job().error).toMatch(/does not match the published checksum.*original on the stick was not changed/);
+    expect(fs.existsSync(join(usb, 'ollama-windows-amd64.zip'))).toBe(true);
+    expect(svc.installed()).toBe(false);
+    await expect(svc.startInstall('ann', join(TMP, 'none'))).rejects.toThrow(/not found/);
   });
 
   it('refuses: not Windows, an engine already running, an install already running', async () => {
@@ -104,14 +137,14 @@ describe('Kova AI engine install (ES-1187 phase 3)', () => {
     wire(() => new Response('no', { status: 404 }));
     const svc = new TestEngine(cfg());
     await svc.startInstall('ann');
-    await settle();
+    await settle(svc);
     expect(svc.job()).toMatchObject({ state: 'failed', error: 'the download server answered 404' });
     jest.restoreAllMocks();
     wire(() => body([BYTES], true));
     await svc.startInstall('ann');
     expect(() => new TestEngine(cfg()).cancelInstall('x')).toThrow(BadRequestException);
     expect(svc.cancelInstall('ann').state).toBe('cancelled');
-    await settle();
+    await settle(svc);
     expect(svc.job().state).toBe('cancelled');
     expect(spawn).not.toHaveBeenCalled();
   });
@@ -121,7 +154,7 @@ describe('Kova AI engine install (ES-1187 phase 3)', () => {
     (execFile as unknown as jest.Mock).mockImplementation((_c: any, _a: any, _o: any, cb: any) => cb(null, ''));
     const svc = new TestEngine(cfg());
     await svc.startInstall('ann');
-    await settle();
+    await settle(svc);
     expect(svc.job()).toMatchObject({ state: 'failed', error: 'unpacking finished but ollama.exe was not found' });
   });
 

@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { KovaResult, KovaGroup } from './kova-tool.types';
 import { KovaToolRegistry } from './kova-tool-registry.service';
@@ -67,7 +67,7 @@ export class KovaAgentService implements OnModuleInit {
       try {
         const defs = this.registry.definitionsFor(null);
         if (!defs.length) return;
-        await this.callModel(TOOL_PROMPT, 'hello', defs, 1);
+        await this.callModel(TOOL_PROMPT, 'hello', defs, 1, 'warm-up');
         this.warmedAt = Date.now();
         this.logger.log(`Kova AI: warm-up done in ${Math.round((Date.now() - started) / 1000)} s (${defs.length} tools)`);
       } catch (e: any) {
@@ -93,7 +93,7 @@ export class KovaAgentService implements OnModuleInit {
     // routes worse than it picks (tested 2026-12-19, qwen2.5:3b with 2 groups). Re-evaluate the limit in ES-1186.
     let group: KovaGroup | undefined;
     if (groups.length > 1 && this.registry.countFor(allowed) > MAX_FLAT_TOOLS) {
-      const routed = await this.callModel(routerPrompt(groups), text, undefined, 8);
+      const routed = await this.callModel(routerPrompt(groups), text, undefined, 8, 'route');
       const word = (routed.content || '').toLowerCase();
       const hit = groups.find((g) => new RegExp(`\\b${g.group}\\b`).test(word));
       if (!hit) return { kind: 'message', text: 'I can only look things up in the application, and I could not match that request to anything I can look up.' };
@@ -101,7 +101,7 @@ export class KovaAgentService implements OnModuleInit {
     }
 
     const defs = this.registry.definitionsFor(allowed, group);
-    const call = await this.callModel(TOOL_PROMPT, text, defs);
+    const call = await this.callModel(TOOL_PROMPT, text, defs, undefined, 'tool');
     if (!call.name || !defs.some((d) => d.function.name === call.name)) {
       return { kind: 'message', text: call.content || 'I could not match that request to something I can look up.' };
     }
@@ -110,30 +110,60 @@ export class KovaAgentService implements OnModuleInit {
     return { kind: 'result', result };
   }
 
+  /**
+   * One model call. ES-1206: every call writes one line with the step, model, time and token counts (never the question or the answer).
+   * ES-1205: when the engine is down, too slow or has no such model, the reason is logged with the model and the person gets a clear message
+   * instead of a plain 500.
+   */
   private async callModel(
     system: string,
     user: string,
     tools?: unknown[],
     maxTokens?: number,
+    step = 'tool',
   ): Promise<{ name?: string; args?: Record<string, any>; content?: string }> {
-    const res = await fetch(this.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: this.model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        ...(tools && { tools }),
-        ...(maxTokens && { max_tokens: maxTokens }),
-        temperature: 0,
-        stream: false,
-      }),
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    if (!res.ok) throw new Error(`${this.model} ${res.status}`);
+    const started = Date.now();
+    const fail = (reason: string, safe: string): never => {
+      this.logger.warn(`Kova model call failed: step=${step} model=${this.model} after ${Date.now() - started} ms: ${reason}`);
+      throw new ServiceUnavailableException(safe);
+    };
+    let res: Response;
+    try {
+      res = await fetch(this.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.model,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+          ...(tools && { tools }),
+          ...(maxTokens && { max_tokens: maxTokens }),
+          temperature: 0,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (e: any) {
+      const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      return fail(
+        timedOut ? `timed out after ${this.timeoutMs} ms` : `engine not reachable (${e?.cause?.code || e?.name || 'error'})`,
+        timedOut
+          ? 'The local AI engine took too long to answer. Please try again in a moment.'
+          : 'The local AI engine is not reachable. Ask your administrator to check that it is running.',
+      );
+    }
+    if (!res.ok) {
+      return fail(
+        `engine answered HTTP ${res.status}`,
+        res.status === 404
+          ? 'The local AI model is not installed on this server. Ask your administrator to install it from Settings.'
+          : 'The local AI engine could not answer this request. Please try again, or ask your administrator.',
+      );
+    }
     const data: any = await res.json();
+    this.logger.log(`Kova model call: step=${step} model=${this.model} ${Date.now() - started} ms tokens in=${data?.usage?.prompt_tokens ?? '?'} out=${data?.usage?.completion_tokens ?? '?'}`);
     const msg = data?.choices?.[0]?.message;
     const tc = msg?.tool_calls?.[0]?.function;
     if (!tc?.name) return { content: typeof msg?.content === 'string' ? msg.content : undefined };

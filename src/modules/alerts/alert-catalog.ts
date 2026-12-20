@@ -1,4 +1,4 @@
-export type AlertGroup = 'queries' | 'errors' | 'activity' | 'business' | 'digest';
+export type AlertGroup = 'queries' | 'errors' | 'activity' | 'business' | 'ai' | 'digest';
 
 export interface AlertParamDef {
     label: string;
@@ -14,6 +14,8 @@ export interface AlertDef {
     label: string;
     description: string;
     param?: AlertParamDef;
+    /** false = off until an administrator switches it on (default: on). */
+    defaultOn?: boolean;
 }
 
 export const ALERT_GROUPS: { id: AlertGroup; label: string; description: string }[] = [
@@ -21,6 +23,7 @@ export const ALERT_GROUPS: { id: AlertGroup; label: string; description: string 
     { id: 'errors', label: 'Errors & Crashes', description: 'Backend errors, slow calls, app errors and system health' },
     { id: 'activity', label: 'Activity', description: 'Who logged in and out, and failed sign-ins' },
     { id: 'business', label: 'Business events', description: 'Day-end, backups and licence' },
+    { id: 'ai', label: 'AI assistant', description: 'Kova AI: pauses, engine problems, switches and long jobs. Never contains questions or answers.' },
     { id: 'digest', label: 'Daily digest', description: 'One summary message each morning' },
 ];
 
@@ -114,6 +117,23 @@ export const ALERT_CATALOG: AlertDef[] = [
         param: { label: 'Check at', unit: 'o\'clock (0-23)', default: 7, min: 0, max: 23 },
     },
     { key: 'licence.expiry', group: 'business', label: 'Licence expiring', description: 'At 30, 7 and 1 days before expiry, and on expiry' },
+
+    { key: 'ai.paused', group: 'ai', label: 'AI paused itself', description: 'The server was overloaded, so Smart mode switched the AI off (CPU % and time included)' },
+    { key: 'ai.resumed', group: 'ai', label: 'AI came back', description: 'The AI switched itself on again after the server calmed down, with how long it was paused' },
+    { key: 'ai.engine', group: 'ai', label: 'AI engine stopped or crashed', description: 'The AI engine on the server stopped; also when it gives up after 5 restarts in 10 minutes' },
+    { key: 'ai.switch', group: 'ai', label: 'AI switched on or off', description: 'An administrator switched every AI feature on or off (who and when)' },
+    { key: 'ai.model', group: 'ai', label: 'AI model refused', description: 'The installed model needs more memory than the limit in the AI settings allows' },
+    { key: 'ai.job', group: 'ai', label: 'AI install, download or import finished', description: 'The engine install, model download or model import finished or failed' },
+    {
+        key: 'ai.slow', group: 'ai', label: 'AI slowed down for a long time', description: 'Smart mode has held the AI back for a long time (one message at the start, one at the end)', defaultOn: false,
+        param: { label: 'Slowed longer than', unit: 'minutes', default: 10, min: 2, max: 240 },
+    },
+    { key: 'ai.turnedaway', group: 'ai', label: 'People turned away', description: 'AI questions were refused because the line was full or the wait was too long (one summary per 10 minutes)', defaultOn: false },
+    {
+        key: 'ai.answers', group: 'ai', label: 'AI answers are slow', description: 'The typical answer took too long over the last hour', defaultOn: false,
+        param: { label: 'Typical answer slower than', unit: 'seconds', default: 60, min: 10, max: 600 },
+    },
+    { key: 'ai.settings', group: 'ai', label: 'AI load settings changed', description: 'An administrator changed a limit in the AI settings (who, which limit, old and new value)', defaultOn: false },
 
     {
         key: 'digest.daily', group: 'digest', label: 'Daily digest', description: 'Support, health, usage and business summary',

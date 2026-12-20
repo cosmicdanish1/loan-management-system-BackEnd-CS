@@ -33,6 +33,10 @@ export class MobileAuditService {
   constructor(@InjectDataSource(MOBILE_DS) private readonly ds: DataSource) {}
 
   async log(e: MobileAuditEntry): Promise<void> {
+    // ES-1085: every mobile event also lands in the mobile log file, so a technician sees it without querying the table.
+    // Failures are warnings. Only the event, result and member number are written, never the detail (it can hold values a person typed).
+    const line = `Mobile ${e.event} ${e.result ?? ''}${e.mbno ? ` member ${e.mbno}` : ''}${e.statusCode ? ` status ${e.statusCode}` : ''}`.trim();
+    try { (String(e.result ?? '').toUpperCase() === 'FAIL' ? this.logger.warn(line) : this.logger.log(line)); } catch { /* logging never breaks a request */ }
     try {
       await this.ds.query(
         `INSERT INTO mobile_audit_log

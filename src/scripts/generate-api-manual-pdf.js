@@ -215,7 +215,7 @@ function heading2Endpoint(method, p) {
 // ---- COVER ---------------------------------------------------------------
 doc.save().rect(0, 0, PAGE_W, 10).fill(C.teal).restore();
 doc.y = 150;
-doc.font('Helvetica-Bold').fontSize(13).fillColor(C.teal).text('PAPER WHITE TECHNOLOGY', LEFT, doc.y, { characterSpacing: 3 });
+doc.font('Helvetica-Bold').fontSize(13).fillColor(C.teal).text('THE KOVA STUDIO', LEFT, doc.y, { characterSpacing: 3 });
 moveDown(10);
 doc.font('Helvetica-Bold').fontSize(40).fillColor(C.navy).text('Loan Management System', LEFT, doc.y, { width: CW });
 moveDown(4);
@@ -299,7 +299,7 @@ for (let i = range.start; i < range.start + range.count; i++) {
   const n = i - range.start + 1;
   if (n === 1) continue; // no footer on cover
   doc.font('Helvetica').fontSize(8).fillColor(C.gray);
-  doc.text('Paper White Technology — LMS API Manual', LEFT, PAGE_H - 42, { width: CW / 2, lineBreak: false });
+  doc.text('The Kova Studio — LMS API Manual', LEFT, PAGE_H - 42, { width: CW / 2, lineBreak: false });
   doc.text('Page ' + n + ' of ' + range.count, LEFT + CW / 2, PAGE_H - 42, { width: CW / 2, align: 'right', lineBreak: false });
 }
 // PDF outline (bookmarks)

@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import { assertTwoDecimals } from '../../shared/utils/money';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RdRulesService } from '../rd-rules.service';
@@ -21,6 +21,7 @@ export interface RdMemberConfigHistoryRow {
  */
 @Injectable()
 export class RdMemberConfigService {
+    private readonly logger = new Logger(RdMemberConfigService.name);
     constructor(
         private readonly dataSource: DataSource,
         private readonly rdRules: RdRulesService,
@@ -95,6 +96,7 @@ export class RdMemberConfigService {
              VALUES ($1, $2, $3, $4::date, $5)`,
             [mbno, yearcode, monthlyRdAmount, effective, setBy],
         );
+        this.logger.log(`Monthly RD amount for member ${mbno}, year ${yearcode}: ${monthlyRdAmount} from ${String(effective).slice(0, 10)} (set by ${setBy})`);
     }
 
     /** True when the member already has any monthly amount for this financial year. */

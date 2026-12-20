@@ -42,7 +42,7 @@ export class RoleGuard implements CanActivate {
     // MASTER BYPASS for setup roles
     const userRole = user.role?.toLowerCase();
     if (userRole === 'sample_1' || userRole === 'administrator' || userRole === 'admin') {
-      this.logger.log(`Master bypass granted for role: ${userRole}`);
+      this.logger.debug(`Master bypass granted for role: ${userRole}`);
       return true;
     }
 

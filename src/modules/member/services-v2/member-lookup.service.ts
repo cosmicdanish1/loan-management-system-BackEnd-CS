@@ -20,8 +20,6 @@ export class MemberLookupService {
      */
     async lookupMembers(search?: string, limit?: number, offset?: number, has?: string, includeInactive?: boolean | string): Promise<MemberLookupResponseDto[]> {
         try {
-            this.logger.log(`Looking up members: search ${search ? "given" : "none"}, limit ${limit}, offset ${offset ?? 0}`);
-
             // Set defaults and limits
             // A missing, non numeric, zero or negative limit falls back to the default; never LIMIT -5 or LIMIT 'abc' in SQL
             const wantedLimit = Number(limit);
@@ -68,10 +66,7 @@ export class MemberLookupService {
         LIMIT $1 OFFSET $2
       `;
 
-            this.logger.log(`Executing member query, limit ${actualLimit}, offset ${actualOffset}`);
             const result = await this.dataSource.query(query, params);
-            this.logger.log(`Member query result count: ${result.length}`);
-
             const mappedResult = result.map((member: any) => ({
                 memberNo: member.memberno,
                 memberName: member.membername,
@@ -80,7 +75,7 @@ export class MemberLookupService {
                 officeName: member.officename
             }));
 
-            this.logger.log(`Member mapped result count: ${mappedResult.length}`);
+            this.logger.log(`Member lookup: search ${search ? 'given' : 'none'}, limit ${actualLimit}, offset ${actualOffset}, ${mappedResult.length} found`);
             return mappedResult;
         } catch (error) {
             logCaught(this.logger, `Error in lookupMembers`, error);

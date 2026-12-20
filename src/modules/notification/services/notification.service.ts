@@ -130,7 +130,7 @@ export class NotificationService {
     <div style="color:#475569;font-size:14px;line-height:1.6">${safeBody}</div>
   </td></tr>
   <tr><td style="padding:20px 32px;background:#f8fafc;border-top:1px solid #e2e8f0;text-align:center">
-    <p style="color:#94a3b8;font-size:11px;margin:0">Automated message from FIBE — Paper White Technology</p>
+    <p style="color:#94a3b8;font-size:11px;margin:0">Automated message from FIBE — The Kova Studio</p>
   </td></tr>
 </table></body></html>`;
     }

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 const VERSION_KEY = 'terms.version';
@@ -37,6 +37,7 @@ export interface TermsStatus {
 
 @Injectable()
 export class TermsService implements OnModuleInit {
+    private readonly logger = new Logger(TermsService.name);
     constructor(private readonly ds: DataSource) { }
 
     // Same table as database/migrations/create-terms-acceptances.sql; created here too so a fresh database just works.
@@ -84,6 +85,7 @@ export class TermsService implements OnModuleInit {
              ON CONFLICT (user_id, version) DO NOTHING`,
             [userId, username?.slice(0, 100) ?? null, version],
         );
+        this.logger.log(`Terms version ${version} accepted by user ${userId}`);
         return this.status(userId);
     }
 
@@ -100,6 +102,7 @@ export class TermsService implements OnModuleInit {
                 [key, value],
             );
         }
+        this.logger.log(`Terms version ${v} published`);
         return { version: v };
     }
 }

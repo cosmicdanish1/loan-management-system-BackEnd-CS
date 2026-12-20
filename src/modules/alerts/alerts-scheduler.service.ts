@@ -215,16 +215,29 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
         await this.sendDigest();
     }
 
+    /** The Kova AI part of the digest (counts only, never question text). Empty when the AI was not used. */
+    aiDigestLines(ai: { questions: number; answerMs: number[]; slowMins: number; autoOffs: number; turnedAway: number }, tools: Array<{ tool: string; n: string | number }>): string[] {
+        if (!this.settings.isEnabled('digest.daily') || (!ai.questions && !ai.autoOffs && !ai.turnedAway && !ai.slowMins)) return [];
+        const sorted = [...ai.answerMs].sort((a, b) => a - b);
+        const secs = (ms: number) => (ms / 1000).toFixed(1);
+        const lines = ['', '<b>AI assistant</b>', `🤖 ${ai.questions} questions${sorted.length ? ` · typical answer ${secs(sorted[Math.floor(sorted.length / 2)]!)} s, slowest ${secs(sorted[sorted.length - 1]!)} s` : ''}`];
+        if (ai.slowMins || ai.autoOffs || ai.turnedAway) lines.push(`🐢 slowed down ${ai.slowMins} min · paused itself ${ai.autoOffs}× · ${ai.turnedAway} turned away`);
+        if (tools.length) lines.push(`🛠 most used: ${tools.map((t) => `<code>${esc(t.tool)}</code> ×${t.n}`).join(', ')}`);
+        return lines;
+    }
+
     /** Public so an admin trigger or a test can call it. */
     async sendDigest(): Promise<void> {
         const q = (sql: string, p: unknown[] = []) => this.ds.query(sql, p).catch(() => [] as any[]);
-        const [support, dayEnd, backup, flags] = await Promise.all([
+        const [support, dayEnd, backup, flags, aiTools] = await Promise.all([
             q("SELECT COUNT(*) FILTER (WHERE created_at > now() - interval '24 hours') AS raised, COUNT(*) FILTER (WHERE status IN ('RESOLVED','CLOSED') AND updated_at > now() - interval '24 hours') AS done, COUNT(*) FILTER (WHERE status IN ('OPEN','IN_PROGRESS')) AS open FROM support_queries"),
             q("SELECT status FROM day_end_processes ORDER BY id DESC LIMIT 1"),
             q("SELECT COUNT(*) FILTER (WHERE lower(status)='success') AS ok, COUNT(*) FILTER (WHERE lower(status)<>'success') AS bad FROM backup_log WHERE created_at > now() - interval '24 hours'"),
             q("SELECT COUNT(*) AS n FROM loan_payment_flags WHERE status = 'OPEN'"),
+            q("SELECT tool, COUNT(*) AS n FROM kova_audit WHERE at > now() - interval '24 hours' GROUP BY tool ORDER BY n DESC LIMIT 3"),
         ]);
         const st = this.alerts.takeStats();
+        const ai = this.alerts.takeAiStats();
         const n = (r: any[], k = 'n') => Number(r[0]?.[k] ?? 0);
         const busiest = st.hourly.indexOf(Math.max(...st.hourly));
         const topError = Object.entries(st.topErrors).sort((x, y) => y[1] - x[1])[0];
@@ -247,6 +260,7 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
             `${dayEnd[0] ? (String(dayEnd[0].status).toLowerCase() === 'completed' ? '✅ Last day-end completed' : `⚠️ Last day-end: ${esc(dayEnd[0].status)}`) : '— No day-end yet'}`,
             `💾 Backups: ${n(backup, 'ok')} OK${n(backup, 'bad') ? `, ${n(backup, 'bad')} failed` : ''}`,
             `🚩 ${n(flags)} open EMI flags`,
+            ...this.aiDigestLines(ai, aiTools),
         ];
         this.alerts.send('digest.daily', 'digest', lines.join('\n'));
     }

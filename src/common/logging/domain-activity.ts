@@ -34,6 +34,8 @@ const ROUTES: Array<{ prefix: string; context: string }> = [
   // ES-1176: screens that were missing, so a successful call left no line in any domain file
   { prefix: '/utilities', context: 'AdminApi' },
   { prefix: '/dashboard-', context: 'NotificationApi' },
+  // ES-1199: Kova AI assistant calls had no per-call line and no domain file
+  { prefix: '/ai-chat', context: 'AiApi' },
 ];
 
 const loggers = new Map<string, Logger>();
@@ -59,7 +61,7 @@ export function reasonOf(error: unknown): string | undefined {
 }
 
 export function logDomainActivity(e: {
-  method: string; url: string; status: number; duration: number; user: string; error?: unknown;
+  method: string; url: string; status: number; duration: number; user: string; error?: unknown; expected?: boolean;
 }): void {
   const ctx = contextFor(e.url);
   if (!ctx) return;
@@ -67,7 +69,7 @@ export function logDomainActivity(e: {
   if (!logger) { logger = new Logger(ctx); loggers.set(ctx, logger); }
   const reason = e.error ? ` reason=${e.error instanceof Error ? e.error.message : String(e.error)}`.slice(0, 400) : '';
   const line = `${e.method} ${e.url.split('?')[0]} -> ${e.status} ${e.duration}ms user=${e.user}${reason}`;
-  if (e.status >= 500) logger.error(line);
+  if (e.status >= 500 && !e.expected) logger.error(line);
   else if (e.status >= 400) logger.warn(line);
   else logger.log(line);
 }

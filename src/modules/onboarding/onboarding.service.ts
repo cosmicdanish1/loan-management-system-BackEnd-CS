@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 // first  = only until the user has finished/skipped it once
@@ -34,6 +34,7 @@ export interface OnboardingProfile {
 
 @Injectable()
 export class OnboardingService implements OnModuleInit {
+    private readonly logger = new Logger(OnboardingService.name);
     constructor(private readonly ds: DataSource) { }
 
     // Same table as database/migrations/create-user-onboarding.sql; created here too so a fresh database just works.
@@ -95,6 +96,7 @@ export class OnboardingService implements OnModuleInit {
              ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value", "updatedAt" = now()`,
             [GLOBAL_KEY, mode],
         );
+        this.logger.log(`Onboarding tour mode for everyone set to ${mode}`);
         return { globalMode: mode as OnboardingMode };
     }
 
@@ -152,6 +154,7 @@ export class OnboardingService implements OnModuleInit {
              ON CONFLICT (user_id) DO UPDATE SET mode_override = EXCLUDED.mode_override, updated_at = now()`,
             [userId, mode],
         );
+        this.logger.log(`Onboarding tour mode for user ${userId} set to ${mode}`);
         return this.getStatus(userId);
     }
 }

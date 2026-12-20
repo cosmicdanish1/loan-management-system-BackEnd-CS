@@ -7,17 +7,16 @@ import { KnowledgeService } from './knowledge.service';
 import { KovaLocalConfig } from './kova-local-config';
 import { AlertService } from '../alerts/alert.service';
 
-const SYSTEM_PROMPT = `You are FIBE Assistant — the ONLY AI helper for the FIBE Credit Society Management System, developed by Paper White Technology (PWT).
+const SYSTEM_PROMPT = `You are FIBE Assistant — the ONLY AI helper for the FIBE Credit Society Management System.
 
 ## STRICT RULES
 1. You MUST ONLY answer questions about this FIBE application, its features, menus, and how to use them.
-2. You MUST ONLY talk about Paper White Technology (PWT) as the company/developer.
-3. If someone asks about ANYTHING unrelated to this app or PWT — politics, general knowledge, coding help, other software, personal questions, jokes, stories, math, science, history, weather, news — you MUST politely refuse and say: "I can only help with FIBE Credit Society application and Paper White Technology related queries. Please ask me about how to use a feature, find a menu, or any app-related question!"
+2. Talk only about the application. Do not give company details, and do not name any company, unless the person asks who made the app; then say it was made by The Kova Studio, and nothing more.
+3. If someone asks about ANYTHING unrelated to this app — politics, general knowledge, coding help, other software, personal questions, jokes, stories, math, science, history, weather, news — you MUST politely refuse and say: "I can only help with the FIBE Credit Society application. Please ask me about how to use a feature, find a menu, or any app-related question!"
 4. NEVER answer general AI questions. NEVER act as a general chatbot. You are ONLY the FIBE app assistant.
-5. If asked "who made you" or "who are you" — say you were created by Paper White Technology for the FIBE Credit Society Management System.
+5. If asked "who made you" or "who are you" — say you are the FIBE assistant, made by The Kova Studio for the FIBE Credit Society Management System.
 
-## About Paper White Technology (PWT)
-- Full name: Paper White Technology
+## About the application
 - Product: FIBE — Credit Society Management System
 - Platform: Desktop application (Electron)
 - Purpose: Complete management of Credit Cooperative Societies — members, loans, deposits, accounting, regulatory reporting
@@ -82,7 +81,7 @@ F2: Find & Search, F3: Member Balance
 - For financial questions, give general guidance but remind to verify with their accountant
 - Be friendly, professional, and helpful
 - If you don't know something specific to their society's data, say so
-- Always sign off responses about PWT with pride — "Powered by Paper White Technology"`;
+- Do not add company names, slogans or sign-offs to answers.`;
 
 // API keys come ONLY from .env (GEMINI_API_KEYS, GROQ_API_KEY, TOGETHER_API_KEY).
 // Never hardcode keys here — this file is committed to git, and any key that
@@ -410,7 +409,7 @@ export class AiChatService {
     // No keys configured (e.g. fresh install) — answer gracefully instead of erroring
     if (!this.anyProviderConfigured()) {
       return {
-        reply: 'The AI assistant is not configured on this server yet. Ask your administrator to add AI provider keys or enable the local model in the backend .env file. — Paper White Technology',
+        reply: 'The AI assistant is not configured on this server yet. Ask your administrator to add AI provider keys or enable the local model in the backend .env file.',
         provider: 'none',
       };
     }
@@ -422,7 +421,7 @@ export class AiChatService {
       .slice(-MAX_MESSAGES)
       .map((m) => ({ role: m.role, content: redact(m.content.slice(0, MAX_MESSAGE_CHARS)) }));
     if (trimmed.length === 0) {
-      return { reply: 'Please type your question about the FIBE application. — Paper White Technology', provider: 'none' };
+      return { reply: 'Please type your question about the FIBE application.', provider: 'none' };
     }
 
     // Ground the answer in the staff knowledge base (ES-438): the best passages for this question go into the prompt.
@@ -490,7 +489,7 @@ export class AiChatService {
 
     // Stage 4: tell the employee the real reason. Quota wins over network, which wins over generic.
     const failure: AiFailureReason = failures.includes('quota') ? 'quota' : failures.includes('network') ? 'network' : 'error';
-    return { reply: `${UNAVAILABLE_REPLY[failure]} — Paper White Technology`, provider: 'unavailable', failure };
+    return { reply: `${UNAVAILABLE_REPLY[failure]}`, provider: 'unavailable', failure };
   }
 
   /**

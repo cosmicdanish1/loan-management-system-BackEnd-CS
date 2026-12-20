@@ -1,9 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, Logger, Optional, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AlertBridge } from '../alerts/alert-bridge';
 import { KovaAgentService } from './tools/kova-agent.service';
 import { execFile, spawn, type ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import { join } from 'path';
 import { KovaLocalConfig, kovaAiDir } from './kova-local-config';
 
@@ -84,16 +86,34 @@ export class KovaEngineService implements OnModuleInit, OnModuleDestroy {
     try { const r = await fetch(`${this.cfg.baseUrl()}/api/version`, { signal: AbortSignal.timeout(2000) }); return r.ok; } catch { return false; }
   }
 
-  async startInstall(username: string): Promise<KovaEngineJob> {
+  /** The zip a person copied to a folder or USB stick: the folder holding ollama-windows-amd64.zip, or the zip file itself. */
+  findLocalZip(folderIn: string): { file: string | null; size: number; problem: string | null } {
+    const p = String(folderIn ?? '').trim().replace(/^"+|"+$/g, '');
+    if (!p) return { file: null, size: 0, problem: 'Type the folder that holds ollama-windows-amd64.zip.' };
+    if (!fs.existsSync(p)) return { file: null, size: 0, problem: 'That folder or file was not found on this server.' };
+    const file = fs.statSync(p).isDirectory() ? join(p, 'ollama-windows-amd64.zip') : p;
+    if (!fs.existsSync(file)) return { file: null, size: 0, problem: 'ollama-windows-amd64.zip is not in that folder.' };
+    const st = fs.lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile()) return { file: null, size: 0, problem: 'That is not a plain file.' };
+    return { file, size: st.size, problem: null };
+  }
+
+  async startInstall(username: string, folder?: string): Promise<KovaEngineJob> {
     if (!this.supported()) throw new BadRequestException('The one-button engine install works on Windows servers only. Use the manual steps.');
     if (this.current.state === 'running') throw new ConflictException('The engine install is already running.');
     if (await this.reachable()) throw new BadRequestException('An AI engine is already running on this server, so nothing needs to be installed.');
+    let local: string | null = null;
+    if (folder !== undefined && String(folder).trim() !== '') {
+      const z = this.findLocalZip(folder);
+      if (!z.file) throw new BadRequestException(z.problem || 'The zip was not found.');
+      local = z.file;
+    }
     const free = this.freeGb(this.dir());
     if (free !== null && free < NEED_FREE_GB) throw new BadRequestException(`Not enough free disk space: ${free} GB free, about ${NEED_FREE_GB} GB needed.`);
     this.abort = new AbortController();
     this.current = { ...idle(), state: 'running', phase: 'downloading', totalBytes: ZIP_BYTES, message: 'Starting…', startedBy: username, startedAt: new Date().toISOString() };
-    this.logger.log(`Kova AI: ${username} started the engine install (Ollama ${OLLAMA_VERSION}) from github.com/ollama/ollama`);
-    void this.run(this.abort);
+    this.logger.log(`Kova AI: ${username} started the engine install (Ollama ${OLLAMA_VERSION}) ${local ? 'from a local file' : 'from github.com/ollama/ollama'}`);
+    void this.run(this.abort, local);
     return this.job();
   }
 
@@ -108,12 +128,12 @@ export class KovaEngineService implements OnModuleInit, OnModuleDestroy {
   private live(abort: AbortController): boolean { return this.abort === abort && this.current.state === 'running'; }
   private set(abort: AbortController, patch: Partial<KovaEngineJob>): void { if (this.live(abort)) this.current = { ...this.current, ...patch }; }
 
-  private async run(abort: AbortController): Promise<void> {
+  private async run(abort: AbortController, local: string | null = null): Promise<void> {
     const zip = join(this.dir(), 'download', 'ollama-windows-amd64.zip');
     try {
       fs.mkdirSync(join(this.dir(), 'download'), { recursive: true });
       fs.mkdirSync(this.modelsDir(), { recursive: true });
-      await this.download(zip, abort);
+      await this.download(zip, abort, local);
       this.set(abort, { phase: 'checking', percent: 100, message: 'Checking the download…' });
       if (!this.live(abort)) return;
       await this.unpack(zip);
@@ -123,37 +143,48 @@ export class KovaEngineService implements OnModuleInit, OnModuleDestroy {
       this.cfg.save({ enabled: true, managed: true });
       this.set(abort, { state: 'done', phase: null, percent: 100, message: 'The AI engine is installed and running.', finishedAt: new Date().toISOString() });
       this.logger.log('Kova AI: the AI engine is installed and running');
+      try { AlertBridge.get()?.aiJob({ what: 'engine install', ok: true, by: (this.current as any).startedBy }); } catch { /* ignore */ }
     } catch (e: any) {
       if (!this.live(abort)) return; // cancelled by the administrator
       const why = String(e?.cause?.message || e?.message || e);
       this.current = { ...this.current, state: 'failed', error: why, message: 'The install stopped.', finishedAt: new Date().toISOString() };
       this.logger.warn(`Kova AI: the engine install failed: ${why}`);
+      try { AlertBridge.get()?.aiJob({ what: 'engine install', ok: false, by: (this.current as any).startedBy, detail: why }); } catch { /* ignore */ }
     } finally {
       try { fs.rmSync(zip, { force: true }); } catch { /* best effort */ }
       if (this.abort === abort) this.abort = null;
     }
   }
 
-  private async download(file: string, abort: AbortController): Promise<void> {
+  private async download(file: string, abort: AbortController, local: string | null = null): Promise<void> {
     let stall: NodeJS.Timeout | undefined;
     const arm = () => { clearTimeout(stall); stall = setTimeout(() => abort.abort(new Error('no data for 2 minutes')), STALL_MS); };
     const hash = crypto.createHash('sha256');
     const out = fs.createWriteStream(file);
     try {
       arm();
-      const res = await fetch(this.zipUrl(), { signal: abort.signal });
-      if (!res.ok || !res.body) throw new Error(`the download server answered ${res.status}`);
-      const total = Number(res.headers.get('content-length')) || ZIP_BYTES;
+      let total = ZIP_BYTES;
+      let reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> };
+      if (local) {
+        // the same checked path as a download: the file is read, hashed and copied; the original is never changed
+        total = fs.statSync(local).size;
+        const it = fs.createReadStream(local)[Symbol.asyncIterator]();
+        reader = { read: async () => { if (abort.signal.aborted) throw new Error('cancelled'); const n = await it.next(); return n.done ? { done: true } : { done: false, value: n.value as Uint8Array }; } };
+      } else {
+        const res = await fetch(this.zipUrl(), { signal: abort.signal });
+        if (!res.ok || !res.body) throw new Error(`the download server answered ${res.status}`);
+        total = Number(res.headers.get('content-length')) || ZIP_BYTES;
+        reader = res.body.getReader();
+      }
       let done = 0;
-      const reader = res.body.getReader();
       for (;;) {
         const { done: end, value } = await reader.read();
-        if (end) break;
+        if (end || !value) break;
         arm();
         hash.update(value);
         if (!out.write(value)) await new Promise<void>((r) => out.once('drain', () => r()));
         done += value.length;
-        this.set(abort, { percent: Math.min(99, Math.floor((done / total) * 100)), completedBytes: done, totalBytes: total, message: 'Downloading the AI engine…' });
+        this.set(abort, { percent: Math.min(99, Math.floor((done / total) * 100)), completedBytes: done, totalBytes: total, message: local ? 'Copying and checking the AI engine…' : 'Downloading the AI engine…' });
       }
       await new Promise<void>((resolve, reject) => { out.end((err?: Error | null) => (err ? reject(err) : resolve())); });
     } finally {
@@ -163,7 +194,7 @@ export class KovaEngineService implements OnModuleInit, OnModuleDestroy {
     const got = hash.digest('hex');
     if (got !== this.expectedSha()) {
       try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
-      throw new Error('the downloaded file does not match the published checksum, so it was deleted (do not use it)');
+      throw new Error(local ? 'the file does not match the published checksum for this engine version (the copy was deleted; the original on the stick was not changed). Use the file from the official Ollama release.' : 'the downloaded file does not match the published checksum, so it was deleted (do not use it)');
     }
   }
 
@@ -191,13 +222,16 @@ export class KovaEngineService implements OnModuleInit, OnModuleDestroy {
     this.stopping = false;
     const child = spawn(this.exe(), ['serve'], { env: engineEnv(this.cfg.baseUrl(), this.modelsDir()), windowsHide: true, stdio: 'ignore' });
     this.child = child;
+    // the AI is a guest: the operating system gives the app and the database the CPU first (ES-1209)
+    try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed: carry on */ }
     child.on('error', (e) => this.logger.warn(`Kova AI: the engine process error: ${e.message}`));
     child.on('exit', (code) => {
       if (this.child === child) this.child = null;
       if (this.stopping) return;
       const now = Date.now();
       this.restarts = this.restarts.filter((t) => now - t < 10 * 60 * 1000);
-      if (this.restarts.length >= 5) { this.logger.warn(`Kova AI: the engine stopped (code ${code}) too often; not restarting it again`); return; }
+      if (this.restarts.length >= 5) { this.logger.warn(`Kova AI: the engine stopped (code ${code}) too often; not restarting it again`); try { AlertBridge.get()?.aiEngineDown({ code, gaveUp: true }); } catch { /* ignore */ } return; }
+      try { AlertBridge.get()?.aiEngineDown({ code, gaveUp: false }); } catch { /* ignore */ }
       this.restarts.push(now);
       this.logger.warn(`Kova AI: the engine stopped (code ${code}); starting it again`);
       setTimeout(() => { if (!this.stopping) void this.start().catch(() => undefined); }, 3000);

@@ -1,8 +1,8 @@
 {
   "name": "loan-management-backend",
-  "version": "1.33.0",
+  "version": "1.34.0",
   "description": "NestJS backend for Loan Management System",
-  "author": "Paperwhite Technology",
+  "author": "The Kova Studio",
   "private": true,
   "license": "ISC",
   "scripts": {

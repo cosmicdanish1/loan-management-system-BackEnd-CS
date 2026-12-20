@@ -1,3 +1,5 @@
+import { ClsServiceManager } from 'nestjs-cls';
+
 // Shared PII/secret redaction — used by both the winston redactFormat (for
 // backend-originated logs) and ClientLogsService (for frontend logs, which
 // bypass winston entirely and are written directly to file + service_log).
@@ -35,18 +37,24 @@ export function redactText(text: string): string {
   return out;
 }
 
+/** ES-1148: a field NAME that always holds a secret or personal identifier, whatever the value looks like. */
+const SENSITIVE_FIELD = /(?:(?:password|passwd|token|secret)$|^otp$|^pin$|mpin|auth[-_ ]?code|aadhaa?r|^pan$|bank[-_ ]?acc|card[-_ ]?(?:no|number)|mobile|phone|mob[-_ ]?no|contact[-_ ]?no|whatsapp|^authorization$)/i;
+export function isSensitiveField(key: string): boolean { return SENSITIVE_FIELD.test(key); }
+
 /** A NUL (\u0000) cannot be stored in Postgres text/jsonb: one in a log value made the whole service_log insert fail. */
 export function stripNul(text: string): string {
   return text.replace(/\u0000/g, '').replace(/%00/gi, '');
 }
 
 /** Query-string names that hold what a person typed to look something up (member names, numbers). */
-const TYPED_TEXT_PARAMS = /([?&](?:q|query|search|searchterm|term|keyword|text)=)[^&#]*/gi;
-const TYPED_TEXT_KEYS = new Set(['q', 'query', 'search', 'searchterm', 'term', 'keyword', 'text']);
+// ES-1147: not only q/query/search: any name that holds a person's name, address, phone, e-mail or ID number, or search text.
+const TYPED_TEXT_KEY = /^(?:q|query|term|keyword|text)$|search|name|address|e-?mail|mobile|phone|aadhaa?r|^pan$/i;
+const TYPED_TEXT_PARAMS = /([?&])([^=&#]+)=([^&#]*)/g;
+const TYPED_TEXT_KEYS = { has: (k: string) => TYPED_TEXT_KEY.test(k) };
 
 /** The request URL with typed search text blanked out (the value is personal data and has no use in a log). */
 export function redactUrl(url: unknown): string {
-  return stripNul(String(url ?? '')).replace(TYPED_TEXT_PARAMS, '$1[REDACTED]');
+  return stripNul(String(url ?? '')).replace(TYPED_TEXT_PARAMS, (m, sep: string, key: string, _v: string) => (TYPED_TEXT_KEY.test(decodeURIComponent(key.replace(/\+/g, ' ')).toLowerCase()) ? `${sep}${key}=[REDACTED]` : m));
 }
 
 /** The parsed query object with typed search text blanked out. */
@@ -54,7 +62,7 @@ export function redactQuery(query: unknown): unknown {
   if (!query || typeof query !== 'object') return query;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(query as Record<string, unknown>)) {
-    out[k] = TYPED_TEXT_KEYS.has(k.toLowerCase()) ? '[REDACTED]' : v;
+    out[k] = TYPED_TEXT_KEYS.has(k) ? '[REDACTED]' : v;
   }
   return out;
 }
@@ -62,12 +70,15 @@ export function redactQuery(query: unknown): unknown {
 /** SQL bind parameters for the log: a LIKE pattern (%text%) is what a person searched for, so its text is hidden. */
 export function redactSqlParams<T>(params: T): T {
   if (!Array.isArray(params)) return params;
-  return params.map((p) => (typeof p === 'string' && /^%.*%$/.test(p) ? '%[REDACTED]%' : p)) as unknown as T;
+  // ES-1147: on a search / lookup request every text parameter is what the person typed, even without % around it.
+  let search = false;
+  try { search = ClsServiceManager.getClsService().get('typedSearch') === true; } catch { /* no request context */ }
+  return params.map((p) => (typeof p === 'string' && /^%.*%$/.test(p) ? '%[REDACTED]%' : search && typeof p === 'string' ? '[REDACTED]' : p)) as unknown as T;
 }
 
 /** Routes whose request/response bodies hold members' personal data (names, addresses, dates of birth, report rows).
  *  The access log keeps only the SHAPE of those bodies, never the values (ES-1145). */
-const PERSONAL_DATA_ROUTES = /^\/(?:api\/v\d+\/)?(?:members?(?:-|\/|\?|$)|member-|mobile|admin\/mobile|search|reports|jotting-report|print-voucher|notice|communication|onboarding)/i;
+const PERSONAL_DATA_ROUTES = /^\/(?:api\/v\d+\/)?(?:members?(?:-|\/|\?|$)|member-|mobile|admin\/mobile|search|reports|jotting-report|print-voucher|notice|communication|onboarding|ai-chat)/i; // ES-1201: Kova questions and answer rows are personal data
 export function isPersonalDataRoute(url: unknown): boolean {
   return PERSONAL_DATA_ROUTES.test(String(url ?? '').split('?')[0]);
 }

@@ -1,5 +1,5 @@
 import { recordRdEffect } from '../rd-voucher-effects';
-import { Injectable, Optional, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, Optional, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RdRulesService } from '../rd-rules.service';
 import { toDateOnlyString } from '../rd-date-math';
@@ -42,6 +42,7 @@ export interface RdWithdrawalResult {
  */
 @Injectable()
 export class RdBalanceEventsService {
+    private readonly logger = new Logger(RdBalanceEventsService.name);
     constructor(
         private readonly dataSource: DataSource,
         private readonly rdRules: RdRulesService,
@@ -170,9 +171,11 @@ export class RdBalanceEventsService {
                 [mbno, yearcode, toDateOnlyString(eventDate), eventType, Math.abs(signedDelta), newBalance, narration, createdBy],
             );
             if (ownsTransaction) await queryRunner.commitTransaction();
+            this.logger.log(`RD balance event ${eventType} for member ${mbno}, year ${yearcode}: ${Math.abs(signedDelta)} (${signedDelta < 0 ? 'out' : 'in'}), balance now ${newBalance}, by ${createdBy}`);
             return newBalance;
         } catch (error) {
             if (ownsTransaction) await queryRunner.rollbackTransaction();
+            this.logger.error(`RD balance event ${eventType} for member ${mbno}, year ${yearcode} failed: ${(error as Error)?.message}`);
             throw error;
         } finally {
             if (ownsTransaction) await queryRunner.release();

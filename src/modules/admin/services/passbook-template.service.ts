@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { logChange } from '../../../common/logging/log-change';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { PassbookTemplate, PassbookField, PassbookPagePosition } from '../entities';
@@ -6,6 +7,7 @@ import { CreatePassbookTemplateDto, UpdatePassbookTemplateDto } from '../dto';
 
 @Injectable()
 export class PassbookTemplateService {
+    private readonly logger = new Logger(PassbookTemplateService.name);
     constructor(
         @InjectRepository(PassbookTemplate)
         private readonly templateRepository: Repository<PassbookTemplate>,
@@ -57,7 +59,7 @@ export class PassbookTemplateService {
     }
 
     async create(dto: CreatePassbookTemplateDto): Promise<PassbookTemplate> {
-        return this.dataSource.transaction(async (manager) => {
+        const out = await this.dataSource.transaction(async (manager) => {
             if (dto.isDefault) {
                 await manager.update(PassbookTemplate,
                     { accountType: dto.accountType, isDefault: true },
@@ -89,10 +91,12 @@ export class PassbookTemplateService {
 
             return this.findOne(savedTemplate.id, manager);
         });
+        logChange(this.logger, `Passbook template ${out.id} "${out.templateName}" created`);
+        return out;
     }
 
     async update(id: number, dto: UpdatePassbookTemplateDto): Promise<PassbookTemplate> {
-        return this.dataSource.transaction(async (manager) => {
+        const out = await this.dataSource.transaction(async (manager) => {
             const existing = await this.findOne(id, manager);
 
             if (dto.isDefault && !existing.isDefault) {
@@ -127,6 +131,8 @@ export class PassbookTemplateService {
 
             return this.findOne(id, manager);
         });
+        logChange(this.logger, `Passbook template ${id} changed`);
+        return out;
     }
 
     async remove(id: number): Promise<void> {
@@ -134,5 +140,6 @@ export class PassbookTemplateService {
         if (result.affected === 0) {
             throw new NotFoundException(`Passbook template with ID ${id} not found`);
         }
+        logChange(this.logger, `Passbook template ${id} deleted`);
     }
 }

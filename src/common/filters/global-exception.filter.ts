@@ -16,6 +16,7 @@ import { ServiceLogService } from '../logging/service-log.service';
 import { safeStringify } from '../logging/safe-stringify';
 import { logDomainActivity } from '../logging/domain-activity';
 import { redactQuery, redactUrl } from '../logging/redact';
+import { isExpectedRefusal } from '../logging/expected-error';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -126,7 +127,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     // traffic: warn level, one line, no stack trace. Only server faults (5xx) and failed SQL (which is mapped
     // to a 4xx for the caller but is really a fault) keep ERROR with the stack. (ES-331)
     const logLine = `${request.method} ${redactUrl(request.url)} - ${status} - ${Array.isArray(message) ? message.join('; ') : message}`;
-    const isClientError = status >= 400 && status < 500 && !(exception instanceof QueryFailedError);
+    const isClientError = (status >= 400 && status < 500 && !(exception instanceof QueryFailedError)) || isExpectedRefusal(exception);
     if (isClientError) {
       // The access log and the module's own line already carry this call with its reason; a third warn line in
       // combined only added noise (ES-1141). Kept at debug for anyone running at that level.

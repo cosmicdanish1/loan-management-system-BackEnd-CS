@@ -806,6 +806,78 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
         }));
     }
 
+    // ───────────────────────── Kova AI (ES-1240) ─────────────────────────
+    // Privacy: only states, numbers and administrator user names. Never a question, an answer or member data.
+
+    private ai = AlertService.emptyAi();
+    static emptyAi() { return { questions: 0, answerMs: [] as number[], slowMins: 0, autoOffs: 0, turnedAway: 0 }; }
+    /** Counters for the AI line of the daily digest. */
+    takeAiStats() { const a = this.ai; this.ai = AlertService.emptyAi(); return a; }
+    aiParam(key: string): number { return this.settings.param(key); }
+    aiNote(e: { question?: number; slowMins?: number; autoOff?: boolean; turnedAway?: number }): void {
+        if (e.question !== undefined) { this.ai.questions++; if (this.ai.answerMs.length < 5000) this.ai.answerMs.push(e.question); }
+        if (e.slowMins) this.ai.slowMins += e.slowMins;
+        if (e.autoOff) this.ai.autoOffs++;
+        if (e.turnedAway) this.ai.turnedAway += e.turnedAway;
+    }
+
+    aiPaused(e: { cpu: number; limit: number; mins: number }): void {
+        if (!this.on('ai.paused')) return;
+        this.send('ai.paused', 'errors', `⏸ <b>AI paused itself</b>\nThe server CPU stayed above ${e.limit}% for ${e.mins} min (now ${e.cpu}%), so Kova AI was switched off to protect the app. It comes back by itself when the load is calm.`);
+    }
+
+    aiResumed(e: { pausedMins: number }): void {
+        if (!this.on('ai.resumed')) return;
+        this.send('ai.resumed', 'errors', `▶️ <b>AI came back</b>\nThe server is calm again. Kova AI was paused for ${e.pausedMins} min.`);
+    }
+
+    aiEngineDown(e: { code: number | null; gaveUp: boolean }): void {
+        if (!this.on('ai.engine') || !this.throttle(`ai-engine:${e.gaveUp}`, e.gaveUp ? 600_000 : 1_800_000)) return;
+        this.send('ai.engine', 'errors', e.gaveUp
+            ? `🛑 <b>AI engine keeps stopping</b>\nIt stopped 5 times in 10 minutes (last exit code ${e.code ?? 'none'}). The server will not restart it again. Staff get no AI answers until it is started from Settings → AI Assistant or the backend is restarted.`
+            : `⚠️ <b>AI engine stopped</b>\nExit code ${e.code ?? 'none'}. The server is starting it again.`);
+    }
+
+    aiSwitched(e: { on: boolean; by: string }): void {
+        if (!this.on('ai.switch')) return;
+        this.send('ai.switch', 'activity', `${e.on ? '🟢' : '⚪'} <b>Kova AI switched ${e.on ? 'ON' : 'OFF'}</b>\n${this.by(e.by)}`);
+    }
+
+    aiModelRefused(e: { model: string; needGb: number; limitGb: number }): void {
+        if (!this.on('ai.model') || !this.throttle('ai-model', 6 * 3600_000)) return;
+        this.send('ai.model', 'errors', `🚫 <b>AI model refused</b>\n<code>${esc(e.model)}</code> needs about ${e.needGb} GB of memory, more than the ${e.limitGb} GB allowed in the AI settings. AI questions are refused until the limit or the model is changed.`);
+    }
+
+    aiJob(e: { what: 'engine install' | 'model download' | 'model import'; ok: boolean; by?: string; detail?: string }): void {
+        if (!this.on('ai.job')) return;
+        this.send('ai.job', 'business', `${e.ok ? '✅' : '❌'} <b>AI ${esc(e.what)} ${e.ok ? 'finished' : 'failed'}</b>${e.by ? `\n${this.by(e.by)}` : ''}${e.detail && !e.ok ? `\n<i>${esc(e.detail.slice(0, 200))}</i>` : ''}`);
+    }
+
+    aiSlowStart(e: { mins: number; cpu: number }): void {
+        if (!this.on('ai.slow')) return;
+        this.send('ai.slow', 'errors', `🐢 <b>AI slowed down</b>\nSmart mode has held the AI back for ${e.mins} min because the server is busy (CPU ${e.cpu}%). AI answers take longer on purpose.`);
+    }
+
+    aiSlowEnd(e: { mins: number }): void {
+        if (!this.on('ai.slow')) return;
+        this.send('ai.slow', 'errors', `🐇 <b>AI back to normal speed</b>\nIt was slowed down for ${e.mins} min.`);
+    }
+
+    aiTurnedAway(e: { count: number; mins: number }): void {
+        if (!this.on('ai.turnedaway')) return;
+        this.send('ai.turnedaway', 'errors', `🚪 <b>AI questions turned away</b>\n${e.count} question${e.count === 1 ? ' was' : 's were'} refused in ${e.mins} min because the line was full or the wait was too long.`);
+    }
+
+    aiSlowAnswers(e: { medianSecs: number; limitSecs: number }): void {
+        if (!this.on('ai.answers') || !this.throttle('ai-answers', 3600_000)) return;
+        this.send('ai.answers', 'errors', `⏱ <b>AI answers are slow</b>\nThe typical answer took ${e.medianSecs} s over the last hour (limit ${e.limitSecs} s).`);
+    }
+
+    aiSettingsChanged(e: { by: string; changes: Array<{ label: string; from: string | number; to: string | number }> }): void {
+        if (!this.on('ai.settings') || !e.changes.length) return;
+        this.send('ai.settings', 'activity', `🎛 <b>AI settings changed</b>\n${e.changes.map((c) => `• ${esc(c.label)}: ${esc(String(c.from))} → ${esc(String(c.to))}`).join('\n')}\n${this.by(e.by)}`);
+    }
+
     /** True at most once per `ms` for this key. */
     private throttle(key: string, ms: number): boolean {
         const now = Date.now();

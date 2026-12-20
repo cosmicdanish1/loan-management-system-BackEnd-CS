@@ -1,12 +1,14 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { Wing } from '../entities/wing.entity';
+import { logChange } from '../../../common/logging/log-change';
 import { CreateWingDto, UpdateWingDto, WING_STATE_MESSAGE } from '../dto/wing.dto';
 
 /** A wing (Division / RO) of the society. Stored in WINGMAST, as the legacy does. */
 @Injectable()
 export class WingService {
+    private readonly logger = new Logger(WingService.name);
     constructor(
         @InjectRepository(Wing)
         private readonly wingRepository: Repository<Wing>,
@@ -33,7 +35,9 @@ export class WingService {
         if (sameCode) throw new ConflictException(`Wing ${String(sameCode.wingId).trim()} already exists (a code that differs only in capital letters is the same code).`);
         const state = WingService.parseState(createDto.state);
         const wing = this.wingRepository.create({ wingId: code, wingName: (createDto.wingName ?? '').trim(), state });
-        return await this.wingRepository.save(wing);
+        const saved = await this.wingRepository.save(wing);
+        logChange(this.logger, `Wing ${code} created`);
+        return saved;
     }
 
     async findAll(): Promise<Wing[]> {
@@ -56,7 +60,9 @@ export class WingService {
         // have written a second wing under the new code), so it is left out.
         if (updateDto.wingName !== undefined) wing.wingName = String(updateDto.wingName).trim();
         if (updateDto.state !== undefined) wing.state = WingService.parseState(updateDto.state);
-        return await this.wingRepository.save(wing);
+        const saved = await this.wingRepository.save(wing);
+        logChange(this.logger, `Wing ${String(id).trim()} changed`);
+        return saved;
     }
 
     async remove(id: string): Promise<void> {
@@ -74,5 +80,6 @@ export class WingService {
         if (result.affected === 0) {
             throw new NotFoundException(`Wing with ID ${id} not found`);
         }
+        logChange(this.logger, `Wing ${code} deleted`);
     }
 }

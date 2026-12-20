@@ -40,7 +40,14 @@ export type AuditAction =
   | 'MEMBER_BALANCE_CHANGED'
   | 'RD_INSTALMENT_PAID'
   | 'BACKUP_FAILED'
-  | 'BACKUP_DELETED';
+  | 'BACKUP_DELETED'
+  // ES-1207: Kova AI assistant
+  | 'KOVA_EXPORT_CREATED'
+  | 'KOVA_HISTORY_DELETED'
+  | 'KOVA_BACKUP_SWITCH_CHANGED'
+  | 'KOVA_KNOWLEDGE_RELOADED'
+  | 'KOVA_SETTINGS_CHANGED'
+  | 'KOVA_SETUP_ACTION';
 
 /** Route each audit action to the service partition it belongs to. */
 const ACTION_DOMAIN: Record<AuditAction, string> = {
@@ -82,6 +89,12 @@ const ACTION_DOMAIN: Record<AuditAction, string> = {
   BACKUP_DELETED: 'backup',
   BACKUP_RESTORED: 'backup',
   LICENSE_ACTIVATED: 'license',
+  KOVA_EXPORT_CREATED: 'ai',
+  KOVA_HISTORY_DELETED: 'ai',
+  KOVA_BACKUP_SWITCH_CHANGED: 'ai',
+  KOVA_KNOWLEDGE_RELOADED: 'ai',
+  KOVA_SETTINGS_CHANGED: 'ai',
+  KOVA_SETUP_ACTION: 'ai',
 };
 
 @Injectable()

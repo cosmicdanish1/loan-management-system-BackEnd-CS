@@ -51,7 +51,7 @@ export class AppService {
   getAppInfo(): object {
     // ES-989: this is public, so it says only that the service is up (no version, environment or clock)
     return {
-      name: 'Paper White Technology - LMS API',
+      name: 'The Kova Studio - LMS API',
       status: 'running',
     };
   }

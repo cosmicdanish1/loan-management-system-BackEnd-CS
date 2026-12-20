@@ -1,11 +1,13 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { Designation } from '../entities/designation.entity';
+import { logChange } from '../../../common/logging/log-change';
 import { CreateDesignationDto, UpdateDesignationDto } from '../dto/designation.dto';
 
 @Injectable()
 export class DesignationService {
+    private readonly logger = new Logger(DesignationService.name);
     constructor(
         @InjectRepository(Designation)
         private designationRepository: Repository<Designation>,
@@ -23,7 +25,9 @@ export class DesignationService {
         const sameCode = (await this.designationRepository.find()).find((d) => String(d.code ?? '').trim().toUpperCase() === createDesignationDto.code.toUpperCase());
         if (sameCode) throw new ConflictException(`Designation ${String(sameCode.code).trim()} already exists (a code that differs only in capital letters is the same code).`);
         const designation = this.designationRepository.create(createDesignationDto);
-        return this.designationRepository.save(designation);
+        const saved = await this.designationRepository.save(designation);
+        logChange(this.logger, `Designation ${createDesignationDto.code} created`);
+        return saved;
     }
 
     /** All designations with how many members hold each (members store the designation text, which is the code). */
@@ -51,7 +55,9 @@ export class DesignationService {
     async update(code: string, updateDesignationDto: UpdateDesignationDto): Promise<Designation> {
         const designation = await this.findOne(code);
         Object.assign(designation, updateDesignationDto);
-        return this.designationRepository.save(designation);
+        const saved = await this.designationRepository.save(designation);
+        logChange(this.logger, `Designation ${code} changed`);
+        return saved;
     }
 
     async remove(code: string): Promise<void> {
@@ -68,5 +74,6 @@ export class DesignationService {
         if (result.affected === 0) {
             throw new NotFoundException(`Designation with code ${code} not found`);
         }
+        logChange(this.logger, `Designation ${code} deleted`);
     }
 }

@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { bodyShape } from '../../../common/logging/redact';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { AuthService } from '../../auth/auth.service';
@@ -30,7 +31,7 @@ const norm = (s: string): string => s.toLowerCase().replace(/[\s,.\-_/]+/g, '');
  *  - audit: every call produces one entry (no row data) for the audit table.
  */
 /** Parameters whose name says it all; the common rules (dates, digits) are in the system prompt instead of 30 copies. */
-const OBVIOUS_PARAMS = new Set<string>([]);
+const OBVIOUS_PARAMS = new Set(['fromDate', 'toDate', 'date', 'asOnDate', 'closureDate', 'year', 'days', 'query', 'windowName', 'topic', 'problem', 'search', 'username']);
 
 @Injectable()
 export class KovaToolRegistry {
@@ -72,7 +73,7 @@ export class KovaToolRegistry {
   }
 
   /**
-   * The list the model sees. ONE fixed, name-sorted list: the same text for every administrator-level user and the same for every other
+   * The list the model sees. ONE fixed list in registration order (sorting A-Z lowered routing, tested): the same text for every administrator-level user and the same for every other
    * user, so the model's prompt cache stays valid between questions and between users (a different list per user made every first
    * question slow on a computer without a graphics card, ES-1204). A tool the person has no right to is still refused when it is run.
    */
@@ -147,6 +148,7 @@ export class KovaToolRegistry {
     try {
       const out = await tool.run(checked.args, { ...ctx, allowed });
       const rows = out.rows.slice(0, KOVA_ROW_CAP);
+      if (out.rows.length > KOVA_ROW_CAP) this.logger.warn(`Kova tool ${name} hit the row cap: ${out.rows.length} rows found, ${KOVA_ROW_CAP} returned`);
       return this.finish(ctx, name, checked.args, started, {
         status: 'ok',
         tool: name,
@@ -233,7 +235,8 @@ export class KovaToolRegistry {
       userId: ctx.userId,
       username: ctx.username,
       tool,
-      args,
+      // ES-1203: names and kinds only (text becomes [text:N]); what a person typed or a member number never reaches the log or the table
+      args: (bodyShape(args) ?? {}) as Record<string, unknown>,
       status: result.status,
       rowCount: result.status === 'ok' ? result.rows.length : 0,
       durationMs: Date.now() - started,

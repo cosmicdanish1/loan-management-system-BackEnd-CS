@@ -1,11 +1,13 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CastCategory } from '../entities/cast-category.entity';
+import { logChange } from '../../../common/logging/log-change';
 import { CreateCastCategoryDto, UpdateCastCategoryDto } from '../dto/cast-category.dto';
 
 @Injectable()
 export class CastCategoryService {
+    private readonly logger = new Logger(CastCategoryService.name);
     constructor(
         @InjectRepository(CastCategory)
         private castCategoryRepository: Repository<CastCategory>,
@@ -17,7 +19,9 @@ export class CastCategoryService {
             throw new ConflictException(`Cast category ${createCastCategoryDto.id} already exists. Use update to change it.`);
         }
         const castCategory = this.castCategoryRepository.create(createCastCategoryDto);
-        return this.castCategoryRepository.save(castCategory);
+        const saved = await this.castCategoryRepository.save(castCategory);
+        logChange(this.logger, `Cast category ${saved.id} "${saved.name}" created`);
+        return saved;
     }
 
     async findAll(): Promise<CastCategory[]> {
@@ -41,7 +45,9 @@ export class CastCategoryService {
         if (updateCastCategoryDto?.name === undefined) throw new BadRequestException('Send at least one field to change');
         const castCategory = await this.findOne(id);
         Object.assign(castCategory, updateCastCategoryDto);
-        return this.castCategoryRepository.save(castCategory);
+        const saved = await this.castCategoryRepository.save(castCategory);
+        logChange(this.logger, `Cast category ${id} changed to "${saved.name}"`);
+        return saved;
     }
 
     async remove(id: number): Promise<void> {
@@ -62,5 +68,6 @@ export class CastCategoryService {
         if (result.affected === 0) {
             throw new NotFoundException(`Cast Category with ID ${id} not found`);
         }
+        logChange(this.logger, `Cast category ${id} "${category.name}" deleted`);
     }
 }

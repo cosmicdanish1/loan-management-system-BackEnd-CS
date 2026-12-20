@@ -35,14 +35,14 @@ describe('Kova AI warm-up (ES-1204)', () => {
   it('the tool list is the same text for every user of one kind (so the model keeps its prompt cache)', () => {
     const { KovaToolRegistry } = require('../../../src/modules/ai-chat/tools/kova-tool-registry.service');
     const reg = new KovaToolRegistry();
-    const mk = (name: string, adminOnly = false) => ({ name, group: 'members', description: 'd', parameters: { memberNumber: { type: 'string', description: 'x' }, kind: { type: 'string', description: 'k' } }, required: [], requiredActions: ['X'], adminOnly, readOnly: true, source: { service: 's', method: 'm', http: 'GET' }, run: async () => ({}) });
+    const mk = (name: string, adminOnly = false) => ({ name, group: 'members', description: 'd', parameters: { fromDate: { type: 'string', description: 'x' }, kind: { type: 'string', description: 'k' } }, required: [], requiredActions: ['X'], adminOnly, readOnly: true, source: { service: 's', method: 'm', http: 'GET' }, run: async () => ({}) });
     reg.register(mk('zeta')); reg.register(mk('alpha')); reg.register(mk('boss', true));
     const a = JSON.stringify(reg.definitionsFor(['ONE']));
     expect(a).toBe(JSON.stringify(reg.definitionsFor(['TWO', 'THREE'])));
-    expect(reg.definitionsFor(['ONE']).map((d: any) => d.function.name)).toEqual(['alpha', 'zeta']);
-    expect(reg.definitionsFor(null).map((d: any) => d.function.name)).toEqual(['alpha', 'boss', 'zeta']);
+    expect(reg.definitionsFor(['ONE']).map((d: any) => d.function.name)).toEqual(['zeta', 'alpha']); // registration order (sorting A-Z lowered routing 77 -> 72 of 80)
+    expect(reg.definitionsFor(null).map((d: any) => d.function.name).sort()).toEqual(['alpha', 'boss', 'zeta']);
     const p = reg.definitionsFor(null)[0].function.parameters.properties;
-    expect(p.memberNumber.description).toBeUndefined(); // obvious name: rules are in the system prompt
+    expect(p.fromDate.description).toBeUndefined(); // obvious name: the date rule is in the system prompt
     expect(p.kind.description).toBe('k');
   });
 });

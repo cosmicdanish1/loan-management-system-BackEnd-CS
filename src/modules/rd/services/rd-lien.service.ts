@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { RdBalanceEventsService } from './rd-balance-events.service';
 import { RdRulesService } from '../rd-rules.service';
@@ -31,6 +31,7 @@ export interface RdLienRow {
  */
 @Injectable()
 export class RdLienService {
+    private readonly logger = new Logger(RdLienService.name);
     constructor(
         private readonly dataSource: DataSource,
         private readonly rdBalanceEvents: RdBalanceEventsService,
@@ -141,9 +142,11 @@ export class RdLienService {
             );
 
             if (ownsTransaction) await queryRunner.commitTransaction();
+            this.logger.log(`RD lien ${inserted[0].id} placed for loan case ${loanCaseNo}: ${amount} locked${ownsTransaction ? '' : ' (inside the loan transaction)'}`);
             return { id: inserted[0].id, lienAmount: amount, alreadyLocked: false };
         } catch (error) {
             if (ownsTransaction) await queryRunner.rollbackTransaction();
+            this.logger.warn(`RD lien placement for loan case ${loanCaseNo} failed: ${(error as Error)?.message}`);
             throw error;
         } finally {
             if (ownsTransaction) await queryRunner.release();
@@ -171,7 +174,9 @@ export class RdLienService {
         );
         // TypeORM returns [rows, rowCount] for UPDATE ... RETURNING on postgres
         const returned = Array.isArray(rows[0]) ? rows[0] : rows;
-        return returned.reduce((sum: number, r: any) => sum + Number(r.lien_amount || 0), 0);
+        const released = returned.reduce((sum: number, r: any) => sum + Number(r.lien_amount || 0), 0);
+        if (released > 0) this.logger.log(`RD lien released for loan case ${loanCaseNo}: ${released} (${(reason || '').slice(0, 100)})`);
+        return released;
     }
 
     /**
@@ -215,6 +220,7 @@ export class RdLienService {
             `UPDATE rd_lien SET status = 'ACTIVE', released_at = NULL, released_by = NULL, release_reason = NULL WHERE id = $1`,
             [was[0].id],
         );
+        this.logger.log(`RD lien ${was[0].id} of loan case ${params.oldCaseNo} made active again (re-agreement ${params.newCaseNo} reversed)`);
     }
 
     /** ES-819: undo of the releases a consolidating disbursement made on the absorbed old cases (reason

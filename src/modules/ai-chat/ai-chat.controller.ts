@@ -11,6 +11,9 @@ import { KovaAgentService } from './tools/kova-agent.service';
 import { KovaDataService } from './kova-data.service';
 import { KovaSetupService } from './kova-setup.service';
 import { KovaEngineService } from './kova-engine.service';
+import { KovaImportService } from './kova-import.service';
+import { KovaLoadService } from './kova-load.service';
+import { AuditLogService } from '../../common/logging/audit.service';
 import { KovaExportService, KOVA_EXPORT_FORMATS, type KovaExportFormat } from './kova-export.service';
 
 // Staff assistant: every call needs a signed-in employee (ES-439), so limits and the log are per person.
@@ -45,6 +48,8 @@ export class AiChatController {
     private readonly kovaExport?: KovaExportService,
     private readonly kovaSetup?: KovaSetupService,
     private readonly kovaEngine?: KovaEngineService,
+    private readonly kovaImport?: KovaImportService,
+    private readonly kovaLoad?: KovaLoadService,
   ) {}
 
   // Kova AI tools (ES-1181): one plain-language request -> one read-only tool call, run with the caller's own rights.
@@ -56,12 +61,18 @@ export class AiChatController {
     const user = req?.user;
     const userId = Number(user?.id);
     if (!Number.isFinite(userId)) throw new BadRequestException('A signed-in user is required');
-    const reply = await this.kova.ask(body.question, { userId, username: user?.susername || user?.username });
+    const who = { userId, username: user?.susername || user?.username };
+    const reply = this.kovaLoad ? await this.kovaLoad.run(userId, () => this.kova!.ask(body.question, who)) : await this.kova.ask(body.question, who);
     // only an answer from a tool is saved here; when no tool fits the person gets the help answer and the client saves that note
     const chatId = this.kovaData && reply.kind === 'result' ? await this.kovaData.record(userId, body.question, reply, body.chatId) : (body.chatId ?? null);
     // an answer with rows can be downloaded for 10 minutes by the person who asked
     if (this.kovaExport && reply.kind === 'result' && reply.result.status === 'ok') reply.result.exportId = this.kovaExport.hold(userId, reply.result);
     return { ...reply, chatId };
+  }
+
+  /** ES-1207: one audit line for an admin or data action; never question text or rows. */
+  private audit(action: Parameters<typeof AuditLogService.record>[0], req: any, details: string): void {
+    AuditLogService.record(action, String(req?.user?.susername || req?.user?.username || 'system'), details);
   }
 
   // Kova AI history (ES-1198): only the owner can read or delete their own questions.
@@ -81,6 +92,7 @@ export class AiChatController {
     if (!held) { res.status(404).json({ statusCode: 404, message: 'This download has expired. Ask the question again.' }); return; }
     const file = await this.kovaExport.build(held, format as KovaExportFormat);
     if (this.kovaData) await this.kovaData.logExport(userId, req?.user?.susername || req?.user?.username, held.tool, format, held.rows.length);
+    this.audit('KOVA_EXPORT_CREATED', req, `Kova export of ${held.tool} as ${format}: ${held.rows.length} row(s)`);
     res.set({ 'Content-Type': file.contentType, 'Content-Disposition': `attachment; filename="${file.filename}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.send(file.body);
   }
@@ -91,6 +103,43 @@ export class AiChatController {
   @ApiOperation({ summary: 'Kova AI setup status: engine, model, hardware, and the steps still to do' })
   async kovaSetupStatus() { return this.kovaSetup ? this.kovaSetup.status() : { state: 'disabled', steps: [] }; }
 
+  // Load control (ES-1209): live numbers and the rules that keep the AI a guest on the server.
+  @Get('kova/load')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Kova AI load: CPU, memory, graphics card, response time, line and rules (administrators)' })
+  async kovaLoadStatus() { return this.kovaLoad ? this.kovaLoad.status() : null; }
+
+  @Get('kova/load/me')
+  @ApiOperation({ summary: 'Is the AI on, slowed down or paused, and my place in line (any signed-in person)' })
+  async kovaLoadMine(@Req() req?: any) {
+    if (!this.kovaLoad) return { state: 'normal', waiting: 0, position: null };
+    const s = this.kovaLoad.status();
+    return { state: s.state, waiting: s.queue.waiting, position: this.kovaLoad.positionOf(Number(req?.user?.id)) };
+  }
+
+  @Post('kova/load/settings')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Change the Kova AI load rules (administrators)' })
+  async kovaLoadSave(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    if (!this.kovaLoad) throw new BadRequestException('Kova AI is not available');
+    const saved = await this.kovaLoad.saveLoad(body as any, String(req?.user?.susername || req?.user?.username || 'admin'));
+    this.audit('KOVA_SETTINGS_CHANGED', req, `Kova AI load rules changed (${Object.keys(body ?? {}).join(', ') || 'no fields'})`);
+    return saved;
+  }
+
+  @Post('kova/load/enabled')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Switch every Kova AI feature on or off (administrators)' })
+  async kovaLoadEnabled(@Body() body: { on: boolean }, @Req() req?: any) {
+    if (!this.kovaLoad || typeof body?.on !== 'boolean') throw new BadRequestException('on must be true or false');
+    await this.kovaLoad.setEnabled(body.on, String(req?.user?.susername || req?.user?.username || 'admin'));
+    this.audit('KOVA_SETTINGS_CHANGED', req, `Kova AI switched ${body.on ? 'on' : 'off'}`);
+    return this.kovaLoad.status();
+  }
+
   // Install of the AI engine on the server (phase 3). Administrators only; progress can be read by anyone signed in.
   @Get('kova/setup/engine')
   @ApiOperation({ summary: 'Progress of the Kova AI engine install' })
@@ -100,9 +149,20 @@ export class AiChatController {
   @UseGuards(RoleGuard)
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Download, check, unpack and start the Kova AI engine on the server (administrators)' })
-  async kovaEngineStart(@Req() req?: any) {
+  async kovaEngineStart(@Body() body?: { folder?: string }, @Req() req?: any) {
     if (!this.kovaEngine) throw new BadRequestException('Kova AI setup is not available');
-    return this.kovaEngine.startInstall(String(req?.user?.susername || req?.user?.username || 'admin'));
+    this.audit('KOVA_SETUP_ACTION', req, `Kova AI engine install started${body?.folder ? ' from a folder' : ' (download)'}`);
+    return this.kovaEngine.startInstall(String(req?.user?.susername || req?.user?.username || 'admin'), body?.folder);
+  }
+
+  @Post('kova/setup/engine/check')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Check a folder or USB stick holding the AI engine zip (administrators)' })
+  async kovaEngineCheck(@Body() body: { folder?: string }) {
+    if (!this.kovaEngine) throw new BadRequestException('Kova AI setup is not available');
+    const z = this.kovaEngine.findLocalZip(String(body?.folder ?? ''));
+    return { ok: !!z.file, size: z.size, problem: z.problem };
   }
 
   @Post('kova/setup/engine/cancel')
@@ -111,7 +171,42 @@ export class AiChatController {
   @ApiOperation({ summary: 'Cancel the Kova AI engine install (administrators)' })
   async kovaEngineCancel(@Req() req?: any) {
     if (!this.kovaEngine) throw new BadRequestException('Kova AI setup is not available');
+    this.audit('KOVA_SETUP_ACTION', req, 'Kova AI engine install cancelled');
     return this.kovaEngine.cancelInstall(String(req?.user?.susername || req?.user?.username || 'admin'));
+  }
+
+  // Offline import of the AI model from a folder or USB stick on the server (phase 4). Administrators only.
+  @Get('kova/setup/import')
+  @ApiOperation({ summary: 'Progress of the Kova AI model import' })
+  async kovaImportProgress() { return this.kovaImport ? this.kovaImport.job() : null; }
+
+  @Post('kova/setup/import/check')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Check a folder holding a copied Kova AI model (administrators)' })
+  async kovaImportCheck(@Body() body: { folder?: string }) {
+    if (!this.kovaImport) throw new BadRequestException('Kova AI setup is not available');
+    return this.kovaImport.scan(String(body?.folder ?? ''));
+  }
+
+  @Post('kova/setup/import')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Import the Kova AI model from a folder on the server (administrators)' })
+  async kovaImportStart(@Body() body: { folder?: string }, @Req() req?: any) {
+    if (!this.kovaImport) throw new BadRequestException('Kova AI setup is not available');
+    this.audit('KOVA_SETUP_ACTION', req, 'Kova AI model import started');
+    return this.kovaImport.start(String(req?.user?.susername || req?.user?.username || 'admin'), String(body?.folder ?? ''));
+  }
+
+  @Post('kova/setup/import/cancel')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Cancel the Kova AI model import (administrators)' })
+  async kovaImportCancel(@Req() req?: any) {
+    if (!this.kovaImport) throw new BadRequestException('Kova AI setup is not available');
+    this.audit('KOVA_SETUP_ACTION', req, 'Kova AI model import cancelled');
+    return this.kovaImport.cancel(String(req?.user?.susername || req?.user?.username || 'admin'));
   }
 
   // Download of the AI model on the server (phase 2). Administrators only; progress can be read by anyone signed in.
@@ -125,6 +220,7 @@ export class AiChatController {
   @ApiOperation({ summary: 'Download the Kova AI model on the server (administrators)' })
   async kovaPullStart(@Req() req?: any) {
     if (!this.kovaSetup) throw new BadRequestException('Kova AI setup is not available');
+    this.audit('KOVA_SETUP_ACTION', req, 'Kova AI model download started');
     return this.kovaSetup.startPull(String(req?.user?.susername || req?.user?.username || 'admin'));
   }
 
@@ -134,6 +230,7 @@ export class AiChatController {
   @ApiOperation({ summary: 'Cancel the Kova AI model download (administrators)' })
   async kovaPullCancel(@Req() req?: any) {
     if (!this.kovaSetup) throw new BadRequestException('Kova AI setup is not available');
+    this.audit('KOVA_SETUP_ACTION', req, 'Kova AI model download cancelled');
     return this.kovaSetup.cancelPull(String(req?.user?.susername || req?.user?.username || 'admin'));
   }
 
@@ -162,6 +259,7 @@ export class AiChatController {
   async kovaChatDelete(@Param('id') id: string, @Req() req?: any) {
     const ok = this.kovaData ? await this.kovaData.deleteChat(this.ownerId(req), id) : false;
     if (!ok) throw new NotFoundException('Chat not found');
+    this.audit('KOVA_HISTORY_DELETED', req, 'Kova AI chat deleted');
     return { ok };
   }
 
@@ -183,13 +281,17 @@ export class AiChatController {
   @Delete('kova/history')
   @ApiOperation({ summary: 'Delete all my Kova AI history' })
   async kovaHistoryClear(@Req() req?: any) {
-    return { deleted: this.kovaData ? await this.kovaData.deleteMine(this.ownerId(req)) : 0 };
+    const deleted = this.kovaData ? await this.kovaData.deleteMine(this.ownerId(req)) : 0;
+    this.audit('KOVA_HISTORY_DELETED', req, `Kova AI history cleared: ${deleted} entr${deleted === 1 ? 'y' : 'ies'}`);
+    return { deleted };
   }
 
   @Delete('kova/history/:id')
   @ApiOperation({ summary: 'Delete one of my Kova AI history entries' })
   async kovaHistoryOne(@Param('id') id: string, @Req() req?: any) {
-    return { deleted: this.kovaData ? await this.kovaData.deleteMine(this.ownerId(req), id) : 0 };
+    const deleted = this.kovaData ? await this.kovaData.deleteMine(this.ownerId(req), id) : 0;
+    this.audit('KOVA_HISTORY_DELETED', req, `Kova AI history entry deleted: ${deleted}`);
+    return { deleted };
   }
 
   @Get('kova/data')
@@ -212,22 +314,25 @@ export class AiChatController {
   @UseGuards(RoleGuard)
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Switch whether Kova AI conversations are included in database backups (administrators)' })
-  async kovaBackupSwitch(@Body() body: { on: boolean }) {
+  async kovaBackupSwitch(@Body() body: { on: boolean }, @Req() req?: any) {
     if (typeof body?.on !== 'boolean') throw new BadRequestException('on must be true or false');
     if (!this.kovaData) throw new BadRequestException('Kova AI data is not available');
-    return { on: await this.kovaData.setBackupSwitch(body.on) };
+    const on = await this.kovaData.setBackupSwitch(body.on);
+    this.audit('KOVA_BACKUP_SWITCH_CHANGED', req, `Kova AI conversations in database backups: ${on ? 'on' : 'off'}`);
+    return { on };
   }
 
   @Post()
   @ApiOperation({ summary: 'Chat with AI assistant' })
   async chat(@Body() body: { messages: Array<{ role: string; content: string }>; route?: string }, @Req() req?: any) {
     const user = req?.user;
-    return this.aiChatService.chat(assertChatMessages(body?.messages), {
+    const run = () => this.aiChatService.chat(assertChatMessages(body?.messages), {
       userId: user?.id != null ? String(user.id) : undefined,
       username: user?.susername || user?.username,
       role: user?.role?.name || user?.role || user?.userLevel,
       route: typeof body?.route === 'string' ? body.route : undefined,
     });
+    return this.kovaLoad && Number.isFinite(Number(user?.id)) ? this.kovaLoad.guard(Number(user.id), run) : run();
   }
 
   // Same as POST /ai-chat but the answer arrives piece by piece (server-sent events), so a slow provider
@@ -260,10 +365,11 @@ export class AiChatController {
       route: typeof body?.route === 'string' ? body.route : undefined,
     };
     try {
-      const result = await this.aiChatService.chat(assertChatMessages(body?.messages), ctx, (text) => {
+      const runChat = () => this.aiChatService.chat(assertChatMessages(body?.messages), ctx, (text) => {
         begin();
         write({ type: 'delta', text });
       });
+      const result = this.kovaLoad && Number.isFinite(Number(user?.id)) ? await this.kovaLoad.guard(Number(user.id), runChat) : await runChat();
       begin();
       write({ type: 'done', ...result });
     } catch (err: any) {
@@ -298,8 +404,10 @@ export class AiChatController {
   @UseGuards(RoleGuard)
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Re-index the assistant documents (administrators)' })
-  async reloadKnowledge() {
-    return this.knowledge ? this.knowledge.reload() : { files: 0, chunks: 0 };
+  async reloadKnowledge(@Req() req?: any) {
+    const r = this.knowledge ? await this.knowledge.reload() : { files: 0, chunks: 0 };
+    this.audit('KOVA_KNOWLEDGE_RELOADED', req, `Assistant documents re-indexed: ${(r as any)?.files ?? 0} file(s), ${(r as any)?.chunks ?? 0} passage(s)`);
+    return r;
   }
 
   @Post('feedback')

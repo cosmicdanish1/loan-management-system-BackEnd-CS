@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { logChange } from '../../common/logging/log-change';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -19,6 +20,7 @@ const UNORDERED = 1_000_000;
  */
 @Injectable()
 export class ReportHeadOrderService {
+  private readonly logger = new Logger(ReportHeadOrderService.name);
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
   /** Every head in current report order, including heads not yet positioned. */
@@ -63,6 +65,7 @@ export class ReportHeadOrderService {
         [cleaned],
       );
     });
+    logChange(this.logger, `Report head order saved: ${cleaned.length} head(s)`);
     return { saved: cleaned.length };
   }
 

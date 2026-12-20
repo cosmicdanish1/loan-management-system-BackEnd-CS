@@ -123,7 +123,8 @@ export async function patchQueryResultLogging(
       const duration = Date.now() - start;
       const message = err instanceof Error ? err.message : String(err);
 
-      logger.error(
+      // The TypeORM logger already writes the failed statement at error level (query_error); this copy is for anyone at debug. (ES-1158)
+      logger.debug(
         safeStringify({ type: 'query_result_error', query: clipQueryText(query), params: redactSqlParams(parameters), duration, error: message }),
       );
 

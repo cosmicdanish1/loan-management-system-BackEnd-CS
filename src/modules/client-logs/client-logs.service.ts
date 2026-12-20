@@ -32,6 +32,15 @@ export function oneLine(value: unknown): string {
 
 /** ES-1125: the free-form data of an entry is capped (this route is public, 100 entries x up to 5 MB each was possible). */
 const MAX_DATA_CHARS = Math.max(1000, Number(process.env.CLIENT_LOG_MAX_DATA_BYTES) || 8192);
+/** ES-1202: an API-call entry for the Kova AI routes keeps no request or response body, whatever an older client sent. */
+export function dropAiChatBodies(message: unknown, data: any): any {
+  if (!/^API \w+ \S*\/ai-chat(\/|\?|\s|$)/.test(String(message ?? '')) || !data || typeof data !== 'object') return data;
+  const out = { ...data };
+  if ('requestBody' in out) out.requestBody = '[omitted: ai-chat]';
+  if ('responseBody' in out) out.responseBody = '[omitted: ai-chat]';
+  return out;
+}
+
 export function limitData(data: unknown): unknown {
   if (data === undefined || data === null) return data;
   let json: string;
@@ -116,7 +125,7 @@ export class ClientLogsService {
     const safeHostname = hostname.replace(/[^a-zA-Z0-9._-]/g, '_');
     const logFile = path.join(this.logDir, `${safeHostname}.log`);
 
-    const redacted = entries.map((e) => ({ ...e, data: limitData(redactData(e.data)) }));
+    const redacted = entries.map((e) => ({ ...e, data: limitData(redactData(dropAiChatBodies(e.message, e.data))) }));
 
     const lines = redacted
       .map((e) => {

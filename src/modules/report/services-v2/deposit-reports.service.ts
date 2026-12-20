@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { loanHeadOpeningSql } from '../../loan/loan-opening-balance';
 import { parseSafeDate } from '../../shared/utils/date-utils';
@@ -11,6 +11,7 @@ import { parseSafeDate } from '../../shared/utils/date-utils';
  */
 @Injectable()
 export class DepositReportsService {
+    private readonly logger = new Logger(DepositReportsService.name);
     // member_master's email column does not change while running, so it is looked up once.
     private static memberEmailColumn: string | null | undefined;
 
@@ -620,6 +621,7 @@ export class DepositReportsService {
                 SET ledgerid = 0, lastlineno = 0
             `, [mbno, type]);
         }
+        this.logger.log(`Passbook printing reset for member ${mbno}${accountType ? ` (type ${accountType})` : ''}`);
         return { success: true, message: 'Passbook printing reset successfully' };
     }
 
@@ -636,6 +638,7 @@ export class DepositReportsService {
             SET ledgerid = EXCLUDED.ledgerid, lastlineno = EXCLUDED.lastlineno,
                 tr_date = NOW(), printedon = NOW()
         `, [memberNo.trim(), accountType, lastLedgerId, lastLineNo]);
+        this.logger.log(`Passbook printed for member ${memberNo.trim()} type ${accountType}: up to ledger ${lastLedgerId}, line ${lastLineNo}`);
         return { success: true };
     }
 }

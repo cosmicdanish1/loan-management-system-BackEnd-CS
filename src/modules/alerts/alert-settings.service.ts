@@ -62,7 +62,7 @@ export class AlertSettingsService implements OnModuleInit, OnModuleDestroy {
 
     /** A plain on/off row that ignores the alerts master switch (destinations, Jira). */
     flag(key: string): boolean {
-        return this.rows.get(key)?.enabled ?? true;
+        return this.rows.get(key)?.enabled ?? findAlert(key)?.defaultOn ?? true;
     }
 
     /** Master switch off => nothing is sent. Unknown keys are treated as on. */
@@ -100,7 +100,7 @@ export class AlertSettingsService implements OnModuleInit, OnModuleDestroy {
                     key: a.key,
                     label: a.label,
                     description: a.description,
-                    enabled: this.rows.get(a.key)?.enabled ?? true,
+                    enabled: this.rows.get(a.key)?.enabled ?? a.defaultOn ?? true,
                     telegram: this.rows.get(a.key)?.telegram ?? true,
                     discord: this.rows.get(a.key)?.discord ?? true,
                     param: a.param ? { ...a.param, value: this.param(a.key) } : null,

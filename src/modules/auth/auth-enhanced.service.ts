@@ -3,6 +3,7 @@ import {
   UnauthorizedException,
   ConflictException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -21,6 +22,8 @@ import {
 
 @Injectable()
 export class AuthEnhancedService {
+  private readonly logger = new Logger(AuthEnhancedService.name);
+
   constructor(
     @InjectRepository(UserMaster)
     private userMasterRepository: Repository<UserMaster>,
@@ -122,6 +125,7 @@ export class AuthEnhancedService {
 
     // If force login, logout previous session
     if (activeSession && forceLogin) {
+      this.logger.warn(`Forced login: the earlier session of user ${user.userid} (since ${activeSession.loginTime}) was closed`);
       await this.logoutSession(activeSession);
     }
 
@@ -139,6 +143,7 @@ export class AuthEnhancedService {
       logoutTime: '',
     });
     await this.loginTimeRepository.save(loginSession);
+    this.logger.log(`Login session started for user ${user.userid}${hostname ? ` from ${String(hostname).slice(0, 60)}` : ''}`);
 
     // Update user login status
     user.loginStatus = 'Y';
@@ -182,6 +187,7 @@ export class AuthEnhancedService {
 
     if (activeSession) {
       await this.logoutSession(activeSession);
+      this.logger.log(`Login session closed for user ${userid}`);
     }
 
     // Update user login status

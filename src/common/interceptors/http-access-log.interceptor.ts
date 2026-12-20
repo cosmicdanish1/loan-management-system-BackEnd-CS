@@ -17,6 +17,7 @@ import { logDomainActivity, reasonOf } from '../logging/domain-activity';
 import { bodyShape, isPersonalDataRoute, redactQuery, redactUrl } from '../logging/redact';
 import { QueryFailedError } from 'typeorm';
 import { GlobalExceptionFilter } from '../filters/global-exception.filter';
+import { isExpectedRefusal, isQuietPoll } from '../logging/expected-error';
 
 /** Largest request/response body (in characters of JSON) written to a log line. A full report response is often
  *  hundreds of KB: logging it whole made 191 calls produce ~37 MB of logs. Bigger bodies keep a short preview and
@@ -59,6 +60,8 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     try {
       const who = (req as any).user?.username;
       if (who) ClsServiceManager.getClsService().set('actor', String(who));
+      // ES-1147: a search or lookup request: its SQL text parameters are what the person typed, so they are not logged.
+      if (/\/(?:search|lookup)(?:\/|\?|$)/i.test(String(req.originalUrl).split('?')[0]) || redactUrl(req.originalUrl).includes('=[REDACTED]')) ClsServiceManager.getClsService().set('typedSearch', true);
     } catch { /* no request context */ }
 
     return next.handle().pipe(
@@ -86,8 +89,10 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     // Personal-data routes keep only field names and sizes. Other reads keep a short preview: a technician needs to see
     // what a failing screen got back, but not a whole list of members.
     const personal = isPersonalDataRoute(req.originalUrl);
-    const requestBody = personal ? bodyShape(req.body) : clipBody(req.body);
-    const response = isFile ? '[file stream]' : personal ? bodyShape(responseBody) : clipBody(responseBody);
+    // ES-1153: an uploaded client-log batch is already stored once, in the client file and its own service_log rows; here only its size.
+    const isClientLogs = /\/client-logs(\/|\?|$)/.test(req.originalUrl);
+    const requestBody = isClientLogs ? { entries: Array.isArray((req.body as any)?.entries) ? (req.body as any).entries.length : undefined } : personal ? bodyShape(req.body) : clipBody(req.body);
+    const response = isFile ? '[file stream]' : isClientLogs ? '[omitted: client-logs]' : personal ? bodyShape(responseBody) : clipBody(responseBody);
 
     const entry = {
       requestId: req.requestId,
@@ -106,7 +111,10 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
 
     // File — full detail, JSON.stringify so redactFormat scrubs password/token/etc.
     // A handled client error (validation, duplicate, not found) is normal traffic: warn, no stack. Only 5xx is an error.
-    if (error && status >= 500) {
+    const expectedRefusal = isExpectedRefusal(error);
+    // A successful status poll is not logged (ES-1238); the request id header and any failure still are.
+    if (!error && status < 400 && isQuietPoll(req.method, req.originalUrl)) return;
+    if (error && status >= 500 && !expectedRefusal) {
       this.logger.error(safeStringify(entry), error instanceof Error ? error.stack : undefined);
     } else if (error || status >= 400) {
       this.logger.warn(safeStringify(entry));
@@ -115,13 +123,13 @@ export class HttpAccessLogInterceptor implements NestInterceptor {
     }
 
     // One short line in the module's own domain file (success and rejection reason included).
-    logDomainActivity({ method: req.method, url: req.originalUrl, status, duration, user, error: reasonOf(error) });
+    logDomainActivity({ method: req.method, url: req.originalUrl, status, duration, user, error: reasonOf(error), expected: expectedRefusal });
 
     // service_log DB row — one per API call.
     void this.serviceLog.record({
       service: 'api',
       requestId: req.requestId, // this request's own id, never the CLS one (stale after parser errors)
-      level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
+      level: status >= 500 && !expectedRefusal ? 'error' : status >= 400 ? 'warn' : 'info',
       action: `${req.method} ${req.route?.path || redactUrl(req.originalUrl)}`,
       message: redactUrl(req.originalUrl),
       userId: (req as any).user?.id,

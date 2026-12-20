@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -17,6 +17,7 @@ type Q = Pick<DataSource | EntityManager, 'query'>;
  */
 @Injectable()
 export class SessionService {
+  private readonly logger = new Logger(SessionService.name);
   private readonly refreshDays: number;
   private readonly absoluteDays: number;
 
@@ -65,6 +66,7 @@ export class SessionService {
       [sha256(refreshToken || ''), String(this.absoluteDays)],
     );
     const fail = (code: string): never => {
+      this.logger.warn(`Mobile sign-in refresh refused: ${code}${rows[0] ? ` (member ${rows[0].mbno}, session ${rows[0].id})` : ''}`);
       throw new UnauthorizedException({ statusCode: 401, code, message: 'Please sign in again' });
     };
     if (!rows.length) return fail('REFRESH_INVALID');
@@ -95,14 +97,17 @@ export class SessionService {
   }
 
   async revokeFamily(familyId: string, q: Q = this.ds): Promise<void> {
+    this.logger.log(`Mobile session family ${familyId} revoked`);
     await q.query(`UPDATE mobile_session SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL`, [familyId]);
   }
 
   async revokeDevice(deviceDbId: number, q: Q = this.ds): Promise<void> {
+    this.logger.log(`Mobile sessions of device ${deviceDbId} revoked`);
     await q.query(`UPDATE mobile_session SET revoked_at = now() WHERE device_id = $1 AND revoked_at IS NULL`, [deviceDbId]);
   }
 
   async revokeAllForMember(mbno: string, q: Q = this.ds): Promise<void> {
+    this.logger.log(`All mobile sessions of member ${mbno} revoked`);
     await q.query(`UPDATE mobile_session SET revoked_at = now() WHERE mbno = $1 AND revoked_at IS NULL`, [mbno]);
   }
 

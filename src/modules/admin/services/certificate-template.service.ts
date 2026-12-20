@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { logChange } from '../../../common/logging/log-change';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { CertificateTemplate, CertificateField } from '../entities';
@@ -6,6 +7,7 @@ import { CreateCertificateTemplateDto, UpdateCertificateTemplateDto } from '../d
 
 @Injectable()
 export class CertificateTemplateService {
+    private readonly logger = new Logger(CertificateTemplateService.name);
     constructor(
         @InjectRepository(CertificateTemplate)
         private readonly templateRepository: Repository<CertificateTemplate>,
@@ -73,7 +75,7 @@ export class CertificateTemplateService {
     }
 
     async create(dto: CreateCertificateTemplateDto): Promise<CertificateTemplate> {
-        return this.dataSource.transaction(async (manager) => {
+        const out = await this.dataSource.transaction(async (manager) => {
             // If marked as default, unset other defaults for same account type
             if (dto.isDefault) {
                 await manager.update(CertificateTemplate,
@@ -99,10 +101,12 @@ export class CertificateTemplateService {
 
             return this.findOne(savedTemplate.id, manager);
         });
+        logChange(this.logger, `Certificate template ${out.id} "${out.templateName}" created`);
+        return out;
     }
 
     async update(id: number, dto: UpdateCertificateTemplateDto): Promise<CertificateTemplate> {
-        return this.dataSource.transaction(async (manager) => {
+        const out = await this.dataSource.transaction(async (manager) => {
             const existing = await this.findOne(id, manager);
 
             // If marked as default, unset other defaults for same account type
@@ -134,6 +138,8 @@ export class CertificateTemplateService {
 
             return this.findOne(id, manager);
         });
+        logChange(this.logger, `Certificate template ${id} changed`);
+        return out;
     }
 
     async remove(id: number): Promise<void> {
@@ -141,5 +147,6 @@ export class CertificateTemplateService {
         if (result.affected === 0) {
             throw new NotFoundException(`Certificate template with ID ${id} not found`);
         }
+        logChange(this.logger, `Certificate template ${id} deleted`);
     }
 }
