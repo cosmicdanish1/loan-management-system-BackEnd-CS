@@ -13,7 +13,9 @@ import {
   KovaParam,
   KovaResult,
   KovaTool,
+  KovaToolOutput,
 } from './kova-tool.types';
+import { decideShape, leadSentence } from './kova-shape';
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{2,40}$/;
 
@@ -158,6 +160,8 @@ export class KovaToolRegistry {
         totalRows: out.rows.length,
         truncated: out.rows.length > KOVA_ROW_CAP,
         summary: out.summary,
+        ...this.presentation(out, rows.length),
+        source: { service: tool.source.service, method: tool.source.method, at: new Date().toISOString() },
         ...(out.openActions?.length ? { openActions: out.openActions } : {}),
         args: checked.args,
       });
@@ -179,6 +183,13 @@ export class KovaToolRegistry {
     }
   }
 
+  /** How the answer is shown (decided here, never by the model): a sentence for one short row, else lead sentence, cards, chart and table. */
+  private presentation(out: KovaToolOutput, shown: number) {
+    const { shape, chart } = decideShape(out);
+    const lead = leadSentence(out, shown, out.rows.length);
+    return { shape, ...(lead ? { lead } : {}), ...(out.cards?.length ? { cards: out.cards } : {}), ...(chart ? { chart } : {}), ...(out.compare ? { compare: true } : {}) };
+  }
+
   /** Unknown keys are dropped; wrong types, patterns and invented values become questions. */
   private validate(tool: KovaTool, raw: unknown, ctx: KovaCallContext) {
     const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -196,7 +207,7 @@ export class KovaToolRegistry {
         continue;
       }
       if (p.fromUserText && !userNorm.includes(norm(String(v)))) {
-        ask(`I did not see that in your request. Please tell me: ${p.description}`);
+        ask(`Please tell me: ${p.description}`);
         continue;
       }
       args[key] = v;

@@ -927,6 +927,20 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       ORDER BY loantype, loancaseno
     `, [no]);
 
+    // ES-896: the dues the certificate must show: unpaid instalments' interest and penal worked out by the same due engine the
+    // repayment window uses. A loan whose dues cannot be worked out is not guessed at (dues stay 0 and the loan is still outstanding).
+    const today = new Date();
+    const dues = await Promise.all(activeLoans.map(async (l: any) => {
+      try {
+        const st = await this.repayment.getDueStatus(String(l.case_no), today, { mbno: no, loantype: String(l.loan_type ?? '').trim() });
+        const unpaid: any[] = st?.unpaidInstallments || [];
+        const sum = (k: string) => Math.round(unpaid.reduce((s, u) => s + (Number(u?.[k]) || 0), 0) * 100) / 100;
+        return { interestDue: sum('interestDue'), penalDue: sum('penalDue') };
+      } catch {
+        return { interestDue: 0, penalDue: 0 };
+      }
+    }));
+
     const typeName = (t: string) => (t === 'RLN' ? 'Regular Loan' : t === 'ALN' ? 'Emergency Loan' : t === 'ELN' ? 'Loan Against RD' : t);
     // The window prints the data directly; the global response wrapper adds the success envelope once
     // (this method used to wrap it a second time, so the window never found the member and said "not found").
@@ -935,10 +949,12 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
       memberName: member.member_name,
       joiningDate: member.doj,
       isNil: activeLoans.length === 0,
-      outstandingLoans: activeLoans.map((l: any) => ({
+      outstandingLoans: activeLoans.map((l: any, i: number) => ({
         headName: typeName(String(l.loan_type ?? '').trim()),
         headCode: l.case_no,
         balance: Math.round((parseFloat(l.balance) || 0) * 100) / 100,
+        interestDue: dues[i].interestDue, // ES-896
+        penalDue: dues[i].penalDue,
       })),
     };
   }

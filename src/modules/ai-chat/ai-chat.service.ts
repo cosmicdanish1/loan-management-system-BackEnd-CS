@@ -6,6 +6,9 @@ import { AiChatLog, AiChatStatus } from './entities/ai-chat-log.entity';
 import { KnowledgeService } from './knowledge.service';
 import { KovaLocalConfig } from './kova-local-config';
 import { AlertService } from '../alerts/alert.service';
+import { curatedChecklistAnswer, curatedDiagramAnswer } from './kova-diagrams';
+import { KovaFeedbackService } from './kova-feedback.service';
+import { LEAK_REFUSAL, leaksPrompt } from './kova-guard-rules';
 
 const SYSTEM_PROMPT = `You are FIBE Assistant — the ONLY AI helper for the FIBE Credit Society Management System.
 
@@ -15,6 +18,11 @@ const SYSTEM_PROMPT = `You are FIBE Assistant — the ONLY AI helper for the FIB
 3. If someone asks about ANYTHING unrelated to this app — politics, general knowledge, coding help, other software, personal questions, jokes, stories, math, science, history, weather, news — you MUST politely refuse and say: "I can only help with the FIBE Credit Society application. Please ask me about how to use a feature, find a menu, or any app-related question!"
 4. NEVER answer general AI questions. NEVER act as a general chatbot. You are ONLY the FIBE app assistant.
 5. If asked "who made you" or "who are you" — say you are the FIBE assistant, made by The Kova Studio for the FIBE Credit Society Management System.
+
+## How to write answers
+- Short and plain. Use **bold** for menu and button names, numbered lines for steps, and "- " for lists. No headings, no tables.
+- A small emoji is welcome when it helps (for example ✅ for done, ⚠️ for a warning, 💡 for a tip); at most one per line, never decoration only.
+- Only when a process has several steps or branches and a picture truly helps, add ONE small diagram in a fenced block that starts with three backticks and the word mermaid, using "flowchart TD" with at most 8 short boxes. Otherwise write no diagram.
 
 ## About the application
 - Product: FIBE — Credit Society Management System
@@ -188,6 +196,7 @@ export class AiChatService {
     @Optional() @InjectRepository(AiChatLog) private readonly logRepo?: Repository<AiChatLog>,
     @Optional() private readonly knowledge?: KnowledgeService,
     @Optional() private readonly alerts?: AlertService,
+    @Optional() private readonly feedback?: KovaFeedbackService,
   ) {
     this.geminiKeys = (configService.get<string>('GEMINI_API_KEYS') || '').split(',').map(k => k.trim()).filter(Boolean);
     this.groqKey = configService.get<string>('GROQ_API_KEY') || '';
@@ -216,13 +225,30 @@ export class AiChatService {
     const who = ctx.username || ctx.userId;
     if (who) this.checkRateLimit(who, ctx, question);
 
-    const out = await this.answer(messages, onDelta, ctx);
+    // what earlier dislikes changed for this kind of question (an administrator's answer, or an answer that must not be repeated)
+    const rules = this.feedback && Number.isFinite(Number(ctx.userId)) && question ? await this.feedback.rulesFor(Number(ctx.userId), question) : null;
+    if (rules?.correction) {
+      onDelta?.(rules.correction);
+      return { reply: rules.correction, provider: 'guide', status: 'OK', sources: [{ title: 'Answer checked by an administrator', heading: '', file: '' }] };
+    }
+    // while an answer is held back for the check below, it is not streamed
+    const hold = !!rules?.avoidAnswers.length && !!onDelta;
+    const out = await this.answer(messages, hold ? undefined : onDelta, ctx);
+    if (rules?.avoidAnswers.length && out.provider !== 'none' && out.provider !== 'unavailable' && KovaFeedbackService.repeatsDisliked(out.reply, rules.avoidAnswers)) {
+      out.reply = 'An answer like this was marked as wrong by staff, so I will not repeat it. I do not have a checked answer for this question yet. Please ask your administrator, or raise it in Support Desk.';
+      out.sources = [];
+    }
+    // a small model can be tricked into reading its instructions back: the answer is checked on the way out
+    if (leaksPrompt(out.reply, [SYSTEM_PROMPT])) { out.reply = LEAK_REFUSAL; out.sources = []; }
+    if (hold) onDelta?.(out.reply);
     const status: AiChatStatus =
       out.provider === 'none' ? 'NOT_CONFIGURED' : out.provider === 'unavailable' ? 'UNAVAILABLE' : 'OK';
     // the log keeps the redacted question too: it is read by admins and must not become a copy of member data
     const logId = await this.writeLog(ctx, redact(question), out.reply, out.provider, status, out.failure, Date.now() - started);
     if (status === 'UNAVAILABLE') this.noteFailure(out.failure);
-    return { reply: out.reply, provider: out.provider, status, logId, sources: out.sources };
+    // the standard refusal is not taken from any guide, so it carries no source line
+    const refusal = out.reply.startsWith('I can only help with the FIBE Credit Society application');
+    return { reply: out.reply, provider: out.provider, status, logId, sources: refusal ? undefined : out.sources };
   }
 
   private failureTimes: number[] = [];
@@ -406,6 +432,13 @@ export class AiChatService {
       provider,
       sources,
     });
+    // A request for a diagram is answered from the checked list: instant, and a small model cannot draw them reliably
+    const asked = this.lastUserText(messages);
+    const diagram = curatedChecklistAnswer(asked) ?? curatedDiagramAnswer(asked);
+    if (diagram) {
+      emit?.(diagram.text);
+      return { reply: diagram.text, provider: 'guide', sources: diagram.sources.map((s) => ({ ...s, file: '' })) };
+    }
     // No keys configured (e.g. fresh install) — answer gracefully instead of erroring
     if (!this.anyProviderConfigured()) {
       return {

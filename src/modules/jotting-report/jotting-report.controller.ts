@@ -1,7 +1,11 @@
 import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import { parseBusinessDate } from '../shared/utils/date-utils';
 import { JottingReportService } from './jotting-report.service';
+import { RequireMenuAction } from '../auth/guards/menu-right.guard';
+import { ANY_WINDOW_RIGHT } from '../auth/menu-action-map';
 
+// ES-957: member names and balances were open to any signed-in user (a Calculator-only user got 200); a window right is needed now
+@RequireMenuAction(...ANY_WINDOW_RIGHT)
 @Controller('jotting-report')
 export class JottingReportController {
   constructor(private readonly jottingReportService: JottingReportService) {}

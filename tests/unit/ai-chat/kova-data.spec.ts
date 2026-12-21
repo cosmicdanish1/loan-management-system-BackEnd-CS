@@ -1,4 +1,4 @@
-import { KovaDataService, replyNote, KOVA_HISTORY_DAYS, KOVA_AUDIT_DAYS } from '../../../src/modules/ai-chat/kova-data.service';
+import { KovaDataService, replyNote, withSources, KOVA_HISTORY_DAYS, KOVA_AUDIT_DAYS } from '../../../src/modules/ai-chat/kova-data.service';
 import { kovaConversationsDumpArg, setKeepKovaConversationsInBackup } from '../../../src/modules/shared/utils/backup-excludes';
 import { KovaToolRegistry } from '../../../src/modules/ai-chat/tools/kova-tool-registry.service';
 
@@ -48,7 +48,7 @@ describe('Kova AI data (ES-1198)', () => {
     expect(audit.insert).toHaveBeenCalledWith(expect.objectContaining({ userId: 7, tool: 'member_search', rowCount: 3 }));
     expect(Object.keys(audit.insert.mock.calls[0][0])).not.toContain('question');
   });
-  it('cleans history after 90 days and audit after 2 years', async () => {
+  it('cleans history after the keep time (3 days by default) and audit after 2 years', async () => {
     const { svc, conv, audit } = make();
     const now = new Date('2027-01-01T00:00:00Z');
     await svc.cleanup(now);
@@ -66,6 +66,40 @@ describe('Kova AI data (ES-1198)', () => {
     expect(conv.query).toHaveBeenCalledWith(expect.stringContaining('system_settings'), ['kova_backup_conversations', 'true']);
     expect(kovaConversationsDumpArg()).toBe('');
     setKeepKovaConversationsInBackup(false);
+  });
+
+
+  describe('keep time (days)', () => {
+    it('is 3 days unless the administrator saved another whole number from 1 to 365', async () => {
+      const { svc, conv } = make();
+      expect(KOVA_HISTORY_DAYS).toBe(3);
+      expect(await svc.historyDays()).toBe(3);
+      conv.query.mockResolvedValueOnce([{ value: '14' }]);
+      expect(await svc.historyDays()).toBe(14);
+      for (const bad of ['0', '400', 'abc', '2.5', '']) { conv.query.mockResolvedValueOnce([{ value: bad }]); expect(await svc.historyDays()).toBe(3); }
+      conv.query.mockRejectedValueOnce(new Error('db down'));
+      expect(await svc.historyDays()).toBe(3);
+    });
+    it('saves a valid number and cleans at once; rejects the rest without saving', async () => {
+      const { svc, conv } = make();
+      expect(await svc.setHistoryDays(7)).toBe(7);
+      expect(conv.query).toHaveBeenCalledWith(expect.stringContaining('system_settings'), ['kova_history_days', '7']);
+      expect(conv.delete).toHaveBeenCalled();
+      conv.query.mockClear(); conv.delete.mockClear();
+      for (const bad of [0, 366, 1.5, NaN, -3]) expect(await svc.setHistoryDays(bad as number)).toBeNull();
+      expect(conv.query).not.toHaveBeenCalled();
+      expect(conv.delete).not.toHaveBeenCalled();
+    });
+    it('the clean-up uses the saved days and never touches the logs', async () => {
+      const { svc, conv } = make();
+      conv.query.mockResolvedValueOnce([{ value: '10' }]);
+      const now = new Date('2027-01-31T00:00:00Z');
+      await svc.cleanup(now);
+      const c = conv.delete.mock.calls[0][0].createdAt.value as Date;
+      expect(Math.round((now.getTime() - c.getTime()) / 86400000)).toBe(10);
+      const sql = conv.query.mock.calls.map((x: any[]) => String(x[0])).join(' ');
+      expect(sql).not.toContain('ai_chat_logs');
+    });
   });
 
   describe('chats (chat list)', () => {
@@ -107,5 +141,24 @@ describe('Kova AI data (ES-1198)', () => {
       await svc.recordHelp(7, 'How do I reverse?', 'Open Reverse Voucher...');
       expect(conv.insert).toHaveBeenCalledWith(expect.objectContaining({ replyKind: 'message', replyText: 'Open Reverse Voucher...' }));
     });
+  });
+});
+
+describe('the Source line survives a reload (written answers)', () => {
+  it('adds the guides after the answer, keeps an empty list as "none found" and adds nothing when unknown', () => {
+    expect(withSources('Steps', [{ title: 'Day-End documentation', heading: 'Guide' }, { title: 'B' }])).toBe('Steps\n\n⟦sources⟧Day-End documentation › Guide ; B');
+    expect(withSources('Steps', [])).toBe('Steps\n\n⟦sources⟧');
+    expect(withSources('Steps')).toBe('Steps');
+  });
+  it('stays inside the 2000 character note and an answer cannot fake the marker', () => {
+    const long = withSources('x'.repeat(5000), [{ title: 'T', heading: 'H' }]);
+    expect(long.length).toBeLessThanOrEqual(2000);
+    expect(long.endsWith('⟦sources⟧T › H')).toBe(true);
+    expect(withSources('a ⟦sources⟧ b')).toBe('a  b');
+  });
+  it('recordHelp saves the sources with the note', async () => {
+    const { svc, conv } = make();
+    await svc.recordHelp(7, 'q', 'answer', null, [{ title: 'Doc', heading: 'H' }]);
+    expect(conv.insert).toHaveBeenCalledWith(expect.objectContaining({ replyText: 'answer\n\n⟦sources⟧Doc › H' }));
   });
 });

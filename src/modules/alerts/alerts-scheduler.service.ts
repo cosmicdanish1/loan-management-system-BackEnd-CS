@@ -226,15 +226,48 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
         return lines;
     }
 
+    /**
+     * Welcome tour part of the digest (same numbers as Settings > Welcome Tour > Tour insights).
+     * Shows the last 24 hours plus the running total; left out when nobody touched the tour today.
+     */
+    private async tourDigestLines(q: (sql: string, p?: unknown[]) => Promise<any[]>): Promise<string[]> {
+        const [day, total, users, skips] = await Promise.all([
+            q(`SELECT count(DISTINCT user_id) FILTER (WHERE event = 'start') AS started,
+                      count(DISTINCT user_id) FILTER (WHERE event = 'tour_done') AS finished,
+                      count(DISTINCT user_id) FILTER (WHERE event = 'skip') AS skipped
+                 FROM onboarding_events WHERE created_at > now() - interval '24 hours'`),
+            q(`SELECT count(DISTINCT user_id) FILTER (WHERE event = 'start') AS started,
+                      count(DISTINCT user_id) FILTER (WHERE event = 'tour_done') AS finished
+                 FROM onboarding_events`),
+            q(`SELECT count(*) AS c FROM usermaster WHERE enable_disable = 'E'`),
+            q(`SELECT step, count(*) AS n FROM onboarding_events
+                WHERE event = 'skip' AND step IS NOT NULL AND created_at > now() - interval '24 hours'
+                GROUP BY step ORDER BY n DESC LIMIT 3`),
+        ]);
+        const d = day[0] || {};
+        const started = Number(d.started || 0), finished = Number(d.finished || 0), skipped = Number(d.skipped || 0);
+        if (!started && !finished && !skipped) return [];
+        const allUsers = Number(users[0]?.c || 0), allStarted = Number(total[0]?.started || 0), allDone = Number(total[0]?.finished || 0);
+        const pct = (n: number) => (allUsers > 0 ? Math.round((n / allUsers) * 100) : 0);
+        const lines = [
+            '', '<b>Welcome tour</b>',
+            `🧭 ${started} started · ✅ ${finished} finished · ⏭ ${skipped} left early`,
+            `📈 Overall: ${allStarted} of ${allUsers} users started (${pct(allStarted)}%), ${allDone} finished the tour`,
+        ];
+        if (skips.length) lines.push(`🚪 left at: ${skips.map((s: any) => `<code>${esc(String(s.step))}</code> ×${s.n}`).join(', ')}`);
+        return lines;
+    }
+
     /** Public so an admin trigger or a test can call it. */
     async sendDigest(): Promise<void> {
         const q = (sql: string, p: unknown[] = []) => this.ds.query(sql, p).catch(() => [] as any[]);
-        const [support, dayEnd, backup, flags, aiTools] = await Promise.all([
+        const [support, dayEnd, backup, flags, aiTools, tourLines] = await Promise.all([
             q("SELECT COUNT(*) FILTER (WHERE created_at > now() - interval '24 hours') AS raised, COUNT(*) FILTER (WHERE status IN ('RESOLVED','CLOSED') AND updated_at > now() - interval '24 hours') AS done, COUNT(*) FILTER (WHERE status IN ('OPEN','IN_PROGRESS')) AS open FROM support_queries"),
             q("SELECT status FROM day_end_processes ORDER BY id DESC LIMIT 1"),
             q("SELECT COUNT(*) FILTER (WHERE lower(status)='success') AS ok, COUNT(*) FILTER (WHERE lower(status)<>'success') AS bad FROM backup_log WHERE created_at > now() - interval '24 hours'"),
             q("SELECT COUNT(*) AS n FROM loan_payment_flags WHERE status = 'OPEN'"),
             q("SELECT tool, COUNT(*) AS n FROM kova_audit WHERE at > now() - interval '24 hours' GROUP BY tool ORDER BY n DESC LIMIT 3"),
+            this.tourDigestLines(q).catch(() => [] as string[]),
         ]);
         const st = this.alerts.takeStats();
         const ai = this.alerts.takeAiStats();
@@ -260,6 +293,7 @@ export class AlertsSchedulerService implements OnApplicationBootstrap, OnModuleD
             `${dayEnd[0] ? (String(dayEnd[0].status).toLowerCase() === 'completed' ? '✅ Last day-end completed' : `⚠️ Last day-end: ${esc(dayEnd[0].status)}`) : '— No day-end yet'}`,
             `💾 Backups: ${n(backup, 'ok')} OK${n(backup, 'bad') ? `, ${n(backup, 'bad')} failed` : ''}`,
             `🚩 ${n(flags)} open EMI flags`,
+            ...tourLines,
             ...this.aiDigestLines(ai, aiTools),
         ];
         this.alerts.send('digest.daily', 'digest', lines.join('\n'));

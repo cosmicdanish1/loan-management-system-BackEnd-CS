@@ -49,4 +49,8 @@ export class Transactions {
 
     @Column({ name: 'narration', type: 'varchar', length: 100, default: '' })
     narration: string;
+
+    /** ES-905: 'N' = voucher staged and not passed yet (PENDING); the print refuses it */
+    @Column({ name: 'pass_flag', type: 'varchar', length: 1, nullable: true })
+    pass_flag: string | null;
 }

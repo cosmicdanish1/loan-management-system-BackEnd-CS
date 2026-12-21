@@ -80,7 +80,7 @@ export class PrintVoucherService {
         const allTransactions = await query.orderBy('transaction.trans_no', 'ASC').getMany();
 
         // ES-905: an unposted (PENDING) voucher is not a legal document yet; only posted vouchers print.
-        if (allTransactions.length > 0 && allTransactions.every(trans => String((trans as any).pass_flag || '').trim().toUpperCase() === 'N')) {
+        if (allTransactions.length > 0 && allTransactions.every(trans => String(trans.pass_flag || '').trim().toUpperCase() === 'N')) {
             throw new BadRequestException(`Voucher ${voucherNo} is not posted yet (pending), so it cannot be printed`);
         }
         const transactions = await this.dropCounterLeg(allTransactions);

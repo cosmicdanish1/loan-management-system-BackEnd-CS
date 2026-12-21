@@ -601,7 +601,8 @@ export class PassTransactionService {
                     if (['NONE', 'NEAREST', 'UP', 'DOWN'].includes(configured)) roundingMode = configured;
                 } catch (e) { this.logger.warn('Could not read RULE_LOAN_ROUNDING_MODE, using NEAREST: ' + (e as Error)?.message); }
 
-                const appDate = loan.app_date ? new Date(loan.app_date) : new Date();
+                // ES-458: with no application date, the voucher (working) date is used, never the PC / server clock
+                const appDate = loan.app_date ? new Date(loan.app_date) : loanPostDate;
                 const emiCalc = calculateConstantEmi(combinedPrincipal, rate, noOfInstal, appDate, slot1DelayMonths, slot2DelayMonths, roundingMode, slot1StartDay, slot1EndDay);
                 const instalAmt = round2(emiCalc.monthlyPrincipal);
                 // ES-633: the loan starts on the voucher (working) date, not on the clock of the moment it is passed

@@ -598,7 +598,13 @@ export class LoanEligibilityService {
                FROM member_balances WHERE mbno = $1`,
             [memberNo],
         );
-        return Number(rows[0]?.total || 0);
+        // ES-880: a loan held only in loan_master (Loan Entry, migrated case) counts toward the limit too; the higher figure is used
+        const lm = await this.dataSource.query(
+            `SELECT COALESCE(SUM(balance), 0) AS total FROM loan_master
+              WHERE mbno = $1::numeric AND balance > 0 AND (UPPER(TRIM(loantype)) = 'RLN') = ($2 = 'RLN')`,
+            [memberNo, type === 'RLN' ? 'RLN' : 'ALN'],
+        );
+        return Math.max(Number(rows[0]?.total || 0), Number(lm[0]?.total || 0));
     }
 
     /** Current financial year, per the real yearend table — the same

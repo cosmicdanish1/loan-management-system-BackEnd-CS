@@ -1746,6 +1746,7 @@ export class UtilitiesService {
       const loanCaseNo = Number(maxResult[0]?.next_case ?? 1);
 
       const payDate = data.paymentDate ? new Date(data.paymentDate) : new Date();
+      await assertPostingDateOpen(queryRunner, payDate); // ES-873 / ES-458: no loan on a closed day or in a closed financial year
 
       // Insert into loan_master
       // BUG FIX: openbalance was hardcoded to 0 — should equal loanAmount (original sanctioned amount)

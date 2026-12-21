@@ -122,6 +122,7 @@ export const ALERT_CATALOG: AlertDef[] = [
     { key: 'ai.resumed', group: 'ai', label: 'AI came back', description: 'The AI switched itself on again after the server calmed down, with how long it was paused' },
     { key: 'ai.engine', group: 'ai', label: 'AI engine stopped or crashed', description: 'The AI engine on the server stopped; also when it gives up after 5 restarts in 10 minutes' },
     { key: 'ai.switch', group: 'ai', label: 'AI switched on or off', description: 'An administrator switched every AI feature on or off (who and when)' },
+    { key: 'ai.flag', group: 'ai', label: 'Kova AI request refused', description: 'Someone tried to change the AI\'s rules or asked for something harmful (who, how many strikes, whether the AI is now off for them; never the question)' },
     { key: 'ai.model', group: 'ai', label: 'AI model refused', description: 'The installed model needs more memory than the limit in the AI settings allows' },
     { key: 'ai.job', group: 'ai', label: 'AI install, download or import finished', description: 'The engine install, model download or model import finished or failed' },
     {

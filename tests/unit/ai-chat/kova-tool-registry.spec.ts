@@ -60,6 +60,11 @@ describe('KovaToolRegistry (ES-1181)', () => {
       const r = await reg.execute('fake_ledger', { memberNumber: '610031521' }, ctx('ledger of 610031521'), ['MEMBER_LEDGER']);
       expect(r.status).toBe('ok');
     });
+    it('an answer carries its proof: the read-only service it came from and when', async () => {
+      const r: any = await reg.execute('fake_ledger', { memberNumber: '610031521' }, ctx('610031521'), null);
+      expect(r.source).toEqual({ service: 'FakeService', method: 'get', at: expect.any(String) });
+      expect(Number.isNaN(new Date(r.source.at).getTime())).toBe(false);
+    });
     it('allows an unrestricted level (null)', async () => {
       const r = await reg.execute('fake_ledger', { memberNumber: '610031521' }, ctx('610031521'), null);
       expect(r.status).toBe('ok');

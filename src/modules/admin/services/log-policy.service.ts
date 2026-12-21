@@ -47,6 +47,11 @@ export class LogPolicyService {
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return deny();
   }
 
+  /** True when the developer PIN is right. Wrong PINs are counted and locked per user, like unlock(). Used by Kova AI's switch-back-on for administrators. */
+  verifyPin(pin: string, user: string): boolean {
+    try { this.unlock(pin, user); return true; } catch (e) { if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) throw e; return false; }
+  }
+
   unlock(pin: string, user: string): { token: string; expiresInSeconds: number } {
     const lock = this.fails.get(user);
     if (lock && lock.until > Date.now() && lock.count >= MAX_FAILS) {

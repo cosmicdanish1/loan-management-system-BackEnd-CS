@@ -13,6 +13,10 @@ import { KovaSetupService } from './kova-setup.service';
 import { KovaEngineService } from './kova-engine.service';
 import { KovaImportService } from './kova-import.service';
 import { KovaLoadService } from './kova-load.service';
+import { curatedChecklistAnswer, curatedDiagramAnswer } from './kova-diagrams';
+import { KovaFeedbackService, type FeedbackInput } from './kova-feedback.service';
+import { KovaGuardService } from './kova-guard.service';
+import { LogPolicyService } from '../admin/services/log-policy.service';
 import { AuditLogService } from '../../common/logging/audit.service';
 import { KovaExportService, KOVA_EXPORT_FORMATS, type KovaExportFormat } from './kova-export.service';
 
@@ -50,7 +54,17 @@ export class AiChatController {
     private readonly kovaEngine?: KovaEngineService,
     private readonly kovaImport?: KovaImportService,
     private readonly kovaLoad?: KovaLoadService,
+    private readonly kovaFeedback?: KovaFeedbackService,
+    private readonly kovaGuard?: KovaGuardService,
+    private readonly logPolicy?: LogPolicyService,
   ) {}
+
+  /** Misuse guard (blocked people, prompt injection, harmful requests). Returns the sentence to show when the request must not go on. */
+  private async refused(user: any, question: string): Promise<string | null> {
+    if (!this.kovaGuard || !Number.isFinite(Number(user?.id))) return null;
+    const v = await this.kovaGuard.screen({ id: Number(user.id), username: user?.susername || user?.username, role: user?.role?.name || user?.role || user?.userLevel }, question);
+    return v.allowed === false ? v.text : null;
+  }
 
   // Kova AI tools (ES-1181): one plain-language request -> one read-only tool call, run with the caller's own rights.
   @Post('tools/ask')
@@ -62,7 +76,22 @@ export class AiChatController {
     const userId = Number(user?.id);
     if (!Number.isFinite(userId)) throw new BadRequestException('A signed-in user is required');
     const who = { userId, username: user?.susername || user?.username };
-    const reply = this.kovaLoad ? await this.kovaLoad.run(userId, () => this.kova!.ask(body.question, who)) : await this.kova.ask(body.question, who);
+    const no = await this.refused(user, body.question);
+    if (no) return { kind: 'message', text: no, chatId: body.chatId ?? null };
+    // what earlier dislikes changed for this kind of question
+    const rules = this.kovaFeedback ? await this.kovaFeedback.rulesFor(userId, body.question) : null;
+    // an administrator's corrected answer comes first; then a checklist or diagram request is answered from the checked list before any
+    // tool is tried (a tool would only ask a confusing question)
+    const ready = rules?.correction
+      ? { text: rules.correction, sources: [{ title: 'Answer checked by an administrator', heading: 'Written after staff feedback' }] }
+      : (curatedChecklistAnswer(body.question) ?? curatedDiagramAnswer(body.question));
+    if (ready) {
+      const give = async () => ready;
+      const g = this.kovaLoad ? await this.kovaLoad.guard(userId, give) : await give();
+      const gid = this.kovaData ? await this.kovaData.recordHelp(userId, body.question, g.text, body.chatId, g.sources) : (body.chatId ?? null);
+      return { kind: 'guide', text: g.text, sources: g.sources, chatId: gid };
+    }
+    const reply = this.kovaLoad ? await this.kovaLoad.run(userId, () => this.kova!.ask(body.question, who, { exclude: rules?.avoidTools })) : await this.kova.ask(body.question, who, { exclude: rules?.avoidTools });
     // only an answer from a tool is saved here; when no tool fits the person gets the help answer and the client saves that note
     const chatId = this.kovaData && reply.kind === 'result' ? await this.kovaData.record(userId, body.question, reply, body.chatId) : (body.chatId ?? null);
     // an answer with rows can be downloaded for 10 minutes by the person who asked
@@ -266,14 +295,14 @@ export class AiChatController {
   // A help answer streamed from the guides is saved into the chat as a short note.
   @Post('kova/chats/note')
   @ApiOperation({ summary: 'Save a help answer into a Kova AI chat' })
-  async kovaChatNote(@Body() body: { question: string; answer: string; chatId?: string }, @Req() req?: any) {
+  async kovaChatNote(@Body() body: { question: string; answer: string; chatId?: string; sources?: Array<{ title: string; heading?: string }> }, @Req() req?: any) {
     const userId = this.ownerId(req);
     if (typeof body?.question !== 'string' || !body.question.trim() || typeof body?.answer !== 'string') throw new BadRequestException('question and answer must be text');
-    return { chatId: this.kovaData ? await this.kovaData.recordHelp(userId, body.question, body.answer, body.chatId) : null };
+    return { chatId: this.kovaData ? await this.kovaData.recordHelp(userId, body.question, body.answer, body.chatId, Array.isArray(body.sources) ? body.sources.filter((s) => s && typeof s.title === 'string') : undefined) : null };
   }
 
   @Get('kova/history')
-  @ApiOperation({ summary: 'My Kova AI questions of the last 90 days' })
+  @ApiOperation({ summary: 'My Kova AI questions inside the keep time (3 days unless an administrator changed it)' })
   async kovaHistory(@Query('limit') limit?: string, @Req() req?: any) {
     return this.kovaData ? this.kovaData.history(this.ownerId(req), Number(limit) || 100) : [];
   }
@@ -310,6 +339,24 @@ export class AiChatController {
     return this.kovaData ? this.kovaData.auditList(Number(limit) || 200, userId && /^\d+$/.test(userId) ? Number(userId) : undefined) : [];
   }
 
+  @Get('kova/history-days')
+  @ApiOperation({ summary: 'How many days Kova AI chats are kept' })
+  async kovaHistoryDays() {
+    return { days: this.kovaData ? await this.kovaData.historyDays() : 3 };
+  }
+
+  @Patch('kova/history-days')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Change how many days Kova AI chats are kept, 1 to 365 (administrators); older chats are deleted at once' })
+  async kovaSetHistoryDays(@Body() body: { days: number }, @Req() req?: any) {
+    if (!this.kovaData) throw new BadRequestException('Kova AI data is not available');
+    const days = await this.kovaData.setHistoryDays(Number(body?.days));
+    if (days === null) throw new BadRequestException('days must be a whole number from 1 to 365');
+    this.audit('KOVA_HISTORY_DAYS_CHANGED', req, `Kova AI chats are kept for ${days} day(s)`);
+    return { days };
+  }
+
   @Patch('kova/backup-conversations')
   @UseGuards(RoleGuard)
   @Roles(UserRole.ADMIN)
@@ -326,6 +373,9 @@ export class AiChatController {
   @ApiOperation({ summary: 'Chat with AI assistant' })
   async chat(@Body() body: { messages: Array<{ role: string; content: string }>; route?: string }, @Req() req?: any) {
     const user = req?.user;
+    const sent = assertChatMessages(body?.messages);
+    const no = await this.refused(user, [...sent].reverse().find((m) => m.role === 'user')?.content ?? '');
+    if (no) return { reply: no, provider: 'guard', status: 'OK' };
     const run = () => this.aiChatService.chat(assertChatMessages(body?.messages), {
       userId: user?.id != null ? String(user.id) : undefined,
       username: user?.susername || user?.username,
@@ -365,6 +415,15 @@ export class AiChatController {
       route: typeof body?.route === 'string' ? body.route : undefined,
     };
     try {
+      const sent = assertChatMessages(body?.messages);
+      const no = await this.refused(user, [...sent].reverse().find((m) => m.role === 'user')?.content ?? '');
+      if (no) {
+        begin();
+        write({ type: 'delta', text: no });
+        write({ type: 'done', reply: no, provider: 'guard', status: 'OK' });
+        res.end();
+        return;
+      }
       const runChat = () => this.aiChatService.chat(assertChatMessages(body?.messages), ctx, (text) => {
         begin();
         write({ type: 'delta', text });
@@ -408,6 +467,106 @@ export class AiChatController {
     const r = this.knowledge ? await this.knowledge.reload() : { files: 0, chunks: 0 };
     this.audit('KOVA_KNOWLEDGE_RELOADED', req, `Assistant documents re-indexed: ${(r as any)?.files ?? 0} file(s), ${(r as any)?.chunks ?? 0} passage(s)`);
     return r;
+  }
+
+  // ---- Kova AI misuse guard: who is blocked, and switching people back on ---------------------------------------------------------
+
+  @Get('kova/guard/me')
+  @ApiOperation({ summary: 'Is Kova AI blocked for me (one day or until switched on), and until when' })
+  async kovaGuardMine(@Req() req?: any) {
+    return this.kovaGuard ? this.kovaGuard.mine(this.ownerId(req)) : { blocked: false, level: 'ok', until: null, needsDeveloper: false };
+  }
+
+  @Get('kova/guard')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'People with refused requests or a block, with their latest masked requests (administrators)' })
+  async kovaGuardOverview() {
+    return this.kovaGuard ? this.kovaGuard.overview() : [];
+  }
+
+  @Post('kova/guard/:userId/unlock')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Switch Kova AI back on for a person (administrators). An administrator who was switched off needs the developer PIN' })
+  async kovaGuardUnlock(@Param('userId') userId: string, @Body() body: { pin?: string }, @Req() req?: any) {
+    if (!this.kovaGuard) throw new BadRequestException('Kova AI guard is not available');
+    if (!/^\d{1,9}$/.test(userId)) throw new BadRequestException('Invalid user id');
+    const by = String(req?.user?.susername || req?.user?.username || 'admin');
+    const pin = typeof body?.pin === 'string' && body.pin ? body.pin : '';
+    const developerOk = !!pin && !!this.logPolicy && this.logPolicy.verifyPin(pin, by);
+    return this.kovaGuard.unlock(Number(userId), by, developerOk);
+  }
+
+  // ---- Kova AI answer feedback: like / dislike under every answer, and the administrator's review ----------------------------------
+
+  @Post('kova/feedback')
+  @ApiOperation({ summary: 'Like or dislike one Kova AI answer (value 1 or -1), with an optional reason and comment' })
+  async kovaFeedbackSubmit(@Body() body: FeedbackInput, @Req() req?: any) {
+    if (!this.kovaFeedback) throw new BadRequestException('Feedback is not available');
+    return this.kovaFeedback.submit({ id: this.ownerId(req), username: req?.user?.susername || req?.user?.username }, body);
+  }
+
+  @Get('kova/feedback/review')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Disliked Kova AI answers waiting for review (administrators). status = open | fixed | ignored' })
+  async kovaFeedbackReview(@Query('status') status?: string, @Query('limit') limit?: string) {
+    const s = status === 'fixed' || status === 'ignored' ? status : 'open';
+    return this.kovaFeedback ? this.kovaFeedback.review(s, Number(limit) || 100) : [];
+  }
+
+  @Get('kova/feedback/stats')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Likes, dislikes, open dislikes and corrections of the last 30 days (administrators)' })
+  async kovaFeedbackStats() {
+    return this.kovaFeedback ? this.kovaFeedback.stats() : { likes: 0, dislikes: 0, open: 0, corrections: 0 };
+  }
+
+  @Post('kova/feedback/:id/fix')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Write the right answer for a disliked question; it is used first for that kind of question (administrators)' })
+  async kovaFeedbackFix(@Param('id') id: string, @Body() body: { answer: string }, @Req() req?: any) {
+    if (!this.kovaFeedback) throw new BadRequestException('Feedback is not available');
+    if (!/^\d{1,18}$/.test(id)) throw new BadRequestException('Invalid feedback id');
+    const admin = String(req?.user?.susername || req?.user?.username || 'admin');
+    const r = await this.kovaFeedback.fix(id, body?.answer, admin);
+    this.audit('KOVA_FEEDBACK_FIXED', req, `A corrected Kova AI answer was written for feedback ${id}; ${r.fixed} dislike(s) closed`);
+    return r;
+  }
+
+  @Post('kova/feedback/:id/ignore')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'The dislike was not right: it stops having any effect (administrators)' })
+  async kovaFeedbackIgnore(@Param('id') id: string, @Req() req?: any) {
+    if (!this.kovaFeedback) throw new BadRequestException('Feedback is not available');
+    if (!/^\d{1,18}$/.test(id)) throw new BadRequestException('Invalid feedback id');
+    const done = await this.kovaFeedback.ignore(id, String(req?.user?.susername || req?.user?.username || 'admin'));
+    this.audit('KOVA_FEEDBACK_IGNORED', req, `Kova AI dislike ${id} marked as not right: ${done}`);
+    return { ignored: done };
+  }
+
+  @Get('kova/corrections')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'The corrected answers administrators wrote (administrators)' })
+  async kovaCorrections() {
+    return this.kovaFeedback ? this.kovaFeedback.corrections() : [];
+  }
+
+  @Delete('kova/corrections/:id')
+  @UseGuards(RoleGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Stop using a corrected answer (administrators)' })
+  async kovaCorrectionRemove(@Param('id') id: string, @Req() req?: any) {
+    if (!this.kovaFeedback) throw new BadRequestException('Feedback is not available');
+    if (!/^\d{1,9}$/.test(id)) throw new BadRequestException('Invalid correction id');
+    const removed = await this.kovaFeedback.removeCorrection(Number(id));
+    this.audit('KOVA_CORRECTION_REMOVED', req, `Kova AI corrected answer ${id} removed: ${removed}`);
+    return { removed };
   }
 
   @Post('feedback')

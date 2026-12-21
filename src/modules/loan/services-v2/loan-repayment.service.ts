@@ -3043,14 +3043,7 @@ export class LoanRepaymentService {
             `SELECT
                 lm.loancaseno, lm.loantype, lm.mbno,
                 lm.loan_amt as sanctioned_amount,
-                CASE WHEN schedule.effective_date IS NOT NULL THEN GREATEST(0,
-                       schedule.opening_principal::numeric - COALESCE(
-                         SUM(lrl.principal_amount) FILTER (
-                           WHERE lrl.is_payroll_lag_credit = false
-                             AND lrl.payment_date >= schedule.effective_date
-                         ), 0
-                       ))
-                     ELSE lm.balance END as current_balance, -- ES-977: loan_master.balance already counts tagged receipts
+                lm.balance as current_balance, -- ES-977: loan_master.balance is the loan's balance (it counts payroll-lag receipts); the statement agrees with it
                 lm.no_of_instal as total_installments,
                 lm.instal_amt as emi_amount,
                 COALESCE(SUM(lrl.payment_amount), 0) as total_paid,
@@ -3059,23 +3052,12 @@ export class LoanRepaymentService {
                 COALESCE(SUM(lrl.penal_amount), 0) as total_penal_paid,
                 COUNT(lrl.id) as payments_made
              FROM loan_master lm
-             LEFT JOIN LATERAL (
-               SELECT sv.effective_date, sv.opening_principal
-               FROM loan_schedule_versions sv
-               WHERE sv.mbno = lm.mbno
-                 AND sv.loantype = lm.loantype
-                 AND sv.loancaseno::text = lm.loancaseno::text
-                 AND sv.effective_date <= CURRENT_DATE
-               ORDER BY sv.effective_date DESC, sv.version_no DESC
-               LIMIT 1
-             ) schedule ON TRUE
              LEFT JOIN loan_repayment_ledger lrl
                ON lrl.loancaseno = lm.loancaseno::text AND lrl.mbno = lm.mbno AND lrl.loantype = lm.loantype
              WHERE lm.loancaseno::text = $1
                AND ($2::text IS NULL OR lm.mbno::text = $2::text)
                AND ($3::text IS NULL OR lm.loantype = $3::text)
-             GROUP BY lm.loancaseno, lm.loantype, lm.mbno, lm.loan_amt, lm.balance, lm.no_of_instal, lm.instal_amt,
-                      schedule.effective_date, schedule.opening_principal
+             GROUP BY lm.loancaseno, lm.loantype, lm.mbno, lm.loan_amt, lm.balance, lm.no_of_instal, lm.instal_amt
              ORDER BY (lm.balance > 0) DESC, lm.balance DESC, lm.loantype`,
             [loancaseno, mbno ?? null, loantype || null]
         );

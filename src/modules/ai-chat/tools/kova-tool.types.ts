@@ -71,6 +71,12 @@ export interface KovaToolOutput {
   summary?: string;
   /** windows the screen can offer an Open button for (menu action codes the person may use) */
   openActions?: Array<{ action: string; title: string }>;
+  /** big numbers shown above the table (totals, counts) */
+  cards?: Array<{ label: string; value: string; tone?: 'good' | 'bad' | 'neutral'; note?: string }>;
+  /** a bar or line chart shown above the table */
+  chart?: { kind: 'bar' | 'line'; title: string; points: Array<{ label: string; value: number; group?: string }> };
+  /** the table compares two periods: the last column is a change and is coloured */
+  compare?: boolean;
 }
 
 /** Thrown by a tool when a value is needed that the person has not given yet. The registry turns it into a question. */
@@ -112,6 +118,15 @@ export type KovaResult =
       summary?: string;
       openActions?: Array<{ action: string; title: string }>;
       args: Record<string, unknown>;
+      /** the proof shown under the answer: which read-only service the rows came from and when */
+      source?: { service: string; method: string; at: string };
+      /** how the screen shows it: a sentence for one short row, else a table */
+      shape?: 'value' | 'table';
+      /** the sentence above the table */
+      lead?: string;
+      cards?: Array<{ label: string; value: string; tone?: 'good' | 'bad' | 'neutral'; note?: string }>;
+      chart?: { kind: 'bar' | 'line'; title: string; points: Array<{ label: string; value: number; group?: string }> };
+      compare?: boolean;
       /** set by the controller: the id of the held answer the person can download (CSV, Excel, PDF) for 10 minutes */
       exportId?: string;
     }

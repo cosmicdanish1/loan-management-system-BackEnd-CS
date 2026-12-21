@@ -152,6 +152,7 @@ import { AuthModule } from '../auth/auth.module';
     MemberAdminService,
     MemberFundsService,
     FinancialYearService,
+    LogPolicyService,
   ],
 })
 export class AdminModule { }

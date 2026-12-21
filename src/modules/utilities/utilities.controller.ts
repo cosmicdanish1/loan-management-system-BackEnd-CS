@@ -386,7 +386,10 @@ export class UtilitiesController {
 
   @RequireMenuAction('LOAN_ENTRY', 'LOAN_PAYMENT') // ES-464
   @Post('loan/entry')
-  @UseGuards(JwtAuthGuard)
+  // ES-873: Loan Entry writes the loan record directly (no voucher / ledger leg, like a migrated opening), so only an administrator
+  // may use it; normal loans go through Loan Application, Sanction and Pass Transactions.
+  @UseGuards(JwtAuthGuard, RoleGuard)
+  @Roles(UserRole.ADMIN)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Save loan entry to loan_master and suretymaster' })
   async saveLoanEntry(@Body() body: any, @Req() req: any) {

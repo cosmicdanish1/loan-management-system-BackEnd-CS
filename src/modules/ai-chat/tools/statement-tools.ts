@@ -10,6 +10,7 @@ import { KnowledgeService } from '../knowledge.service';
 import { AiChatService } from '../ai-chat.service';
 import { ANY_WINDOW_RIGHT } from '../../auth/menu-action-map';
 import { KovaNeedsInput, KovaTool, KovaToolOutput } from './kova-tool.types';
+import { inr } from './kova-shape';
 import { KovaToolRegistry } from './kova-tool-registry.service';
 
 const money = (v: unknown): number => Math.round((Number(v) || 0) * 100) / 100;
@@ -42,7 +43,7 @@ export function firstList(result: any): any[] {
 /** A table from plain records: one column per simple value, dates as YYYY-MM-DD, money rounded; nested values are left out. */
 export function tableFrom(list: any[], title: string, summary?: string): KovaToolOutput {
   const sample = list.find((r) => r && typeof r === 'object') ?? {};
-  const keys = Object.keys(sample).filter((k) => !SECRET_KEY.test(k) && (sample[k] === null || typeof sample[k] !== 'object' || sample[k] instanceof Date)).slice(0, 10);
+  const keys = Object.keys(sample).filter((k) => !SECRET_KEY.test(k) && !/^key$/i.test(k) && (sample[k] === null || typeof sample[k] !== 'object' || sample[k] instanceof Date)).slice(0, 10);
   return {
     title,
     summary: summary ?? `${list.length} row(s)`,
@@ -79,7 +80,7 @@ export class KovaStatementTools implements OnModuleInit {
 
   all(): KovaTool[] {
     return [
-      this.memberProfile(), this.savingStatement(), this.rdStatement(), this.generalLedger(), this.balanceSheet(), this.profitLoss(),
+      this.memberProfile(), this.savingStatement(), this.rdStatement(), this.generalLedger(), this.balanceSheet(), this.profitLoss(), this.profitLossCompare(),
       this.newLoans(), this.suretyRegister(), this.emiSchedule(), this.demandList(), this.explainRule(), this.aiUsageReport(),
     ];
   }
@@ -156,8 +157,80 @@ export class KovaStatementTools implements OnModuleInit {
       source: { service: 'FinancialStatementsService', method: 'getBalanceSheet', http: 'GET' },
       run: async (a) => {
         const r: any = await this.statements.getBalanceSheet(a.asOnDate ? String(a.asOnDate) : undefined, false, false);
-        const list = firstList(r?.data ?? r);
-        return tableFrom(list.length ? list : firstList(r), `Balance sheet as on ${a.asOnDate ?? 'today'}`, r?.data?.totals ? JSON.stringify(r.data.totals) : undefined);
+        const d = r?.data ?? r;
+        const title = `Balance sheet as on ${a.asOnDate ?? 'today'}`;
+        // the report returns the two sides as separate lists (liabilities, assets) and the totals as numbers
+        if (Array.isArray(d?.liabilities) || Array.isArray(d?.assets)) {
+          const side = (name: string, list: any[]) => (list ?? []).map((x: any) => ({
+            side: name, code: x.headCode, head: x.headName, opening: money(x.openingBalance), debit: money(x.debit), credit: money(x.credit), closing: money(x.closingBalance),
+          }));
+          const t = d?.totals ?? {};
+          const diff = money(t.difference);
+          return {
+            title,
+            summary: `Total liabilities ${inr(t.totalLiabilities)}, total assets ${inr(t.totalAssets)}${diff ? `. The two sides differ by ${inr(Math.abs(diff))} (assets ${diff > 0 ? 'higher' : 'lower'})` : '. The two sides agree'}`,
+            cards: [
+              { label: 'Total liabilities', value: inr(t.totalLiabilities) },
+              { label: 'Total assets', value: inr(t.totalAssets) },
+              { label: 'Difference', value: inr(Math.abs(diff)), tone: diff ? 'bad' : 'good', note: diff ? (diff > 0 ? 'assets are higher' : 'assets are lower') : 'the two sides agree' },
+            ],
+            chart: { kind: 'bar', title: 'Liabilities and assets', points: [{ label: 'Liabilities', value: money(t.totalLiabilities) }, { label: 'Assets', value: money(t.totalAssets) }] },
+            columns: [{ key: 'side', label: 'Side' }, { key: 'code', label: 'Code' }, { key: 'head', label: 'Head' }, { key: 'opening', label: 'Opening' }, { key: 'debit', label: 'Debit' }, { key: 'credit', label: 'Credit' }, { key: 'closing', label: 'Closing' }],
+            rows: [...side('Liabilities', d.liabilities), ...side('Assets', d.assets)],
+          };
+        }
+        return tableFrom(firstList(d), title);
+      },
+    };
+  }
+
+  profitLossCompare(): KovaTool {
+    return {
+      name: 'profit_loss_compare', group: 'reports', requiredActions: ['P_L_BALANCE_SHEET'], readOnly: true,
+      description: 'Compare the profit and loss of TWO periods side by side: every income and expense head in both periods and the change. Use for "compare profit of April-June with July-September".',
+      parameters: {
+        fromDate: dateParam('the start day of the first period'), toDate: dateParam('the end day of the first period'),
+        compareFromDate: dateParam('the start day of the second period'), compareToDate: dateParam('the end day of the second period'),
+      },
+      required: [],
+      source: { service: 'FinancialStatementsService', method: 'getProfitLoss', http: 'GET' },
+      run: async (a) => {
+        const need: Array<[string, string]> = [['fromDate', 'first period from'], ['toDate', 'first period to'], ['compareFromDate', 'second period from'], ['compareToDate', 'second period to']];
+        for (const [k, w] of need) if (!a[k]) throw new KovaNeedsInput(k, `Which day is the ${w} (YYYY-MM-DD)? Two periods are needed to compare.`);
+        const [ra, rb]: any[] = await Promise.all([
+          this.statements.getProfitLoss(String(a.fromDate), String(a.toDate), false),
+          this.statements.getProfitLoss(String(a.compareFromDate), String(a.compareToDate), false),
+        ]);
+        // the earlier period is always the first one, so "change" always reads as later against earlier, whichever order the question named them
+        const swap = String(a.fromDate) > String(a.compareFromDate);
+        const da = (swap ? rb : ra)?.data ?? (swap ? rb : ra); const db = (swap ? ra : rb)?.data ?? (swap ? ra : rb);
+        const [f1, t1, f2, t2] = swap ? [a.compareFromDate, a.compareToDate, a.fromDate, a.toDate] : [a.fromDate, a.toDate, a.compareFromDate, a.compareToDate];
+        const nameA = `${f1} to ${t1}`; const nameB = `${f2} to ${t2}`;
+        const heads = new Map<string, { side: string; code: string; head: string; a: number; b: number }>();
+        const put = (list: any[], side: string, which: 'a' | 'b') => {
+          for (const x of list ?? []) {
+            const k = `${side}|${x.headCode}`;
+            const cur = heads.get(k) ?? { side, code: String(x.headCode), head: String(x.headName), a: 0, b: 0 };
+            cur[which] = money(x.amount); heads.set(k, cur);
+          }
+        };
+        put(da?.income, 'Income', 'a'); put(da?.expenses, 'Expense', 'a'); put(db?.income, 'Income', 'b'); put(db?.expenses, 'Expense', 'b');
+        const rows = [...heads.values()].map((h) => ({ side: h.side, code: h.code, head: h.head, a: h.a, b: h.b, change: money(h.b - h.a) }));
+        const ta = da?.totals ?? {}; const tb = db?.totals ?? {};
+        const netA = Number(ta.netResult) || 0; const netB = Number(tb.netResult) || 0;
+        const better = netB - netA;
+        return {
+          title: `Profit and loss compared: ${nameA} with ${nameB}`,
+          summary: `Earlier period result ${inr(netA)}, later period ${inr(netB)}: ${better === 0 ? 'no change' : `${better > 0 ? 'better' : 'lower'} by ${inr(Math.abs(better))}`}`,
+          cards: [
+            { label: `Result, ${nameA}`, value: inr(netA), tone: netA >= 0 ? 'good' : 'bad' },
+            { label: `Result, ${nameB}`, value: inr(netB), tone: netB >= 0 ? 'good' : 'bad' },
+            { label: 'Change', value: inr(Math.abs(better)), tone: better >= 0 ? 'good' : 'bad', note: better === 0 ? 'no change' : better > 0 ? 'better in the later period' : 'lower in the later period' },
+          ],
+          compare: true,
+          columns: [{ key: 'side', label: 'Side' }, { key: 'code', label: 'Code' }, { key: 'head', label: 'Head' }, { key: 'a', label: nameA }, { key: 'b', label: nameB }, { key: 'change', label: 'Change' }],
+          rows,
+        };
       },
     };
   }
@@ -179,7 +252,19 @@ export class KovaStatementTools implements OnModuleInit {
         ];
         return {
           title: `Profit and loss, ${a.fromDate} to ${a.toDate}`,
-          summary: `Income ${money(t.totalIncome)}, expense ${money(t.totalExpense)}, ${t.result === 'DEFICIT' ? 'deficit' : 'surplus'} ${money(Math.abs(Number(t.netResult) || 0))}`,
+          summary: `Income ${inr(t.totalIncome)}, expense ${inr(t.totalExpense)}, ${t.result === 'DEFICIT' ? 'deficit' : 'surplus'} ${inr(Math.abs(Number(t.netResult) || 0))}`,
+          cards: [
+            { label: 'Income', value: inr(t.totalIncome) },
+            { label: 'Expense', value: inr(t.totalExpense) },
+            { label: t.result === 'DEFICIT' ? 'Deficit' : 'Surplus', value: inr(Math.abs(Number(t.netResult) || 0)), tone: t.result === 'DEFICIT' ? 'bad' : 'good' },
+          ],
+          chart: {
+            kind: 'bar', title: 'Biggest income and expense heads',
+            points: [
+              ...[...(d?.income ?? [])].sort((x: any, y: any) => Math.abs(y.amount) - Math.abs(x.amount)).slice(0, 5).map((x: any) => ({ label: String(x.headName), value: money(x.amount), group: 'Income' })),
+              ...[...(d?.expenses ?? [])].sort((x: any, y: any) => Math.abs(y.amount) - Math.abs(x.amount)).slice(0, 5).map((x: any) => ({ label: String(x.headName), value: money(x.amount), group: 'Expense' })),
+            ],
+          },
           columns: [{ key: 'side', label: 'Side' }, { key: 'code', label: 'Code' }, { key: 'head', label: 'Head' }, { key: 'amount', label: 'Amount' }],
           rows,
         };
@@ -250,7 +335,14 @@ export class KovaStatementTools implements OnModuleInit {
         const total = list.reduce((s, r) => s + (Number(r.totalDemand) || 0), 0);
         return {
           title: `Demand list ${String(a.month).toUpperCase()} ${a.year}${a.status ? ` (${a.status})` : ''}`,
-          summary: `${list.length} member(s), total demand ${money(total)}`,
+          summary: `${list.length} member(s), total demand ${inr(money(total))}`,
+          cards: [
+            { label: 'Members', value: inr(list.length) },
+            { label: 'Total demand', value: inr(money(total)) },
+            { label: 'Paid', value: inr(list.filter((r) => r.status === 'Paid').length), tone: 'good' },
+            { label: 'Unpaid', value: inr(list.filter((r) => r.status !== 'Paid').length), tone: list.some((r) => r.status !== 'Paid') ? 'bad' : 'neutral', note: `balance ${inr(money(list.reduce((s, r) => s + (Number(r.balance) || 0), 0)))}` },
+          ],
+          chart: { kind: 'bar', title: 'Members paid and unpaid', points: [{ label: 'Paid', value: list.filter((r) => r.status === 'Paid').length }, { label: 'Unpaid', value: list.filter((r) => r.status !== 'Paid').length }] },
           columns: [{ key: 'memberNo', label: 'Member no' }, { key: 'memberName', label: 'Name' }, { key: 'loanCaseNo', label: 'Loan case' }, { key: 'totalDemand', label: 'Demand' }, { key: 'balance', label: 'Balance' }, { key: 'status', label: 'Status' }],
           rows: list.map((r) => ({ memberNo: r.memberNo, memberName: r.memberName, loanCaseNo: r.loanCaseNo ?? '', totalDemand: money(r.totalDemand), balance: money(r.balance), status: r.status })),
         };

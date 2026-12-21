@@ -843,6 +843,15 @@ export class AlertService implements OnModuleInit, OnModuleDestroy {
         this.send('ai.switch', 'activity', `${e.on ? '🟢' : '⚪'} <b>Kova AI switched ${e.on ? 'ON' : 'OFF'}</b>\n${this.by(e.by)}`);
     }
 
+    aiFlagged(e: { username: string; admin: boolean; kind: 'injection' | 'harmful'; strikes: number; level: 'ok' | 'day' | 'permanent'; until?: Date }): void {
+        if (!this.on('ai.flag')) return;
+        const what = e.kind === 'injection' ? 'tried to change the AI\'s rules (prompt injection)' : 'asked the AI for something harmful or unethical';
+        const state = e.level === 'ok' ? `Strike ${e.strikes}. Kova AI is still on for them.`
+            : e.level === 'day' ? `Strike ${e.strikes}. Kova AI is OFF for them for one day.`
+            : e.admin ? `Strike ${e.strikes}. Kova AI is OFF for this administrator. Only the developer PIN can switch it back on.` : `Strike ${e.strikes}. Kova AI is OFF for them until an administrator switches it back on.`;
+        this.send('ai.flag', 'errors', `${e.level === 'ok' ? '⚠️' : '⛔'} <b>Kova AI request refused</b>\n${this.by(e.username)}${e.admin ? ' (administrator)' : ''} ${esc(what)}.\n${esc(state)}`);
+    }
+
     aiModelRefused(e: { model: string; needGb: number; limitGb: number }): void {
         if (!this.on('ai.model') || !this.throttle('ai-model', 6 * 3600_000)) return;
         this.send('ai.model', 'errors', `🚫 <b>AI model refused</b>\n<code>${esc(e.model)}</code> needs about ${e.needGb} GB of memory, more than the ${e.limitGb} GB allowed in the AI settings. AI questions are refused until the limit or the model is changed.`);

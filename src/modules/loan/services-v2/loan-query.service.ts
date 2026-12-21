@@ -266,11 +266,19 @@ export class LoanQueryService {
             [mbno],
         );
         const r = rows[0];
+        // ES-880: loans held only in loan_master (Loan Entry, migrated cases) must count too, so the figure used for the
+        // exposure limit is never lower than what loan_master holds; the higher of the two is used (no double count).
+        const lm = await this.dataSource.query(
+            `SELECT COALESCE(SUM(balance) FILTER (WHERE UPPER(TRIM(loantype)) = 'RLN'), 0)::float8 AS rln,
+                    COALESCE(SUM(balance) FILTER (WHERE UPPER(TRIM(loantype)) = 'ALN'), 0)::float8 AS aln
+               FROM loan_master WHERE mbno = $1::numeric AND balance > 0`,
+            [mbno],
+        );
         return {
             memberNo: String(memberNo),
             shareBalance: r ? Number(r.share_balance) : 0,
-            regularLoanBal: r ? Number(r.regular_loan_bal) : 0,
-            emergencyLoanBal: r ? Number(r.emergency_loan_bal) : 0,
+            regularLoanBal: Math.max(r ? Number(r.regular_loan_bal) : 0, Number(lm[0]?.rln) || 0),
+            emergencyLoanBal: Math.max(r ? Number(r.emergency_loan_bal) : 0, Number(lm[0]?.aln) || 0),
         };
     }
 

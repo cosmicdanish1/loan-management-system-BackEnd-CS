@@ -44,12 +44,13 @@ export class MemberBalanceService {
         const byType: Record<string, number> = {};
         try {
             const loanResult = await this.dataSource.query(
+                // ES-919: 'rln' and 'RLN' are one loan type (case / blank variants), grouped as one head
                 `SELECT
-                    COALESCE(loantype, 'UNKNOWN') as loantype,
+                    COALESCE(NULLIF(UPPER(TRIM(loantype)), ''), 'UNKNOWN') as loantype,
                     SUM(COALESCE(balance, 0)) as total_balance
                  FROM loan_master
                  WHERE mbno = $1 AND balance IS NOT NULL
-                 GROUP BY loantype`,
+                 GROUP BY 1`,
                 [memberNo],
             );
             for (const loan of loanResult) {
@@ -219,16 +220,8 @@ export class MemberBalanceService {
 
             const result = await this.dataSource.query(query, [memberNo]);
 
-            if (result.length === 0) {
-                return {
-                    shares: 0,
-                    compulsoryDeposit: 0,
-                    totalLoans: 0,
-                    netBalance: 0
-                };
-            }
-
-            const data = result[0];
+            // ES-919: a member with no member_balances row can still hold loans in loan_master; they are counted, not shown as 0
+            const data = result[0] ?? { shares: 0, compulsory_deposit: 0, frs_balance: 0, regular_loan: 0, emergency_loan: 0 };
             const shares = parseFloat(data.shares) || 0;
             const compulsoryDeposit = parseFloat(data.compulsory_deposit) || 0;
             const assets = round2(shares + compulsoryDeposit + (parseFloat(data.frs_balance) || 0));

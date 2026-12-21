@@ -22,7 +22,7 @@ describe('Kova AI alerts (ES-1240)', () => {
   it('catalogue: the AI group exists; 1-6 on by default, 7-10 off by default; slow and answers have limits', () => {
     expect(ALERT_GROUPS.some((g) => g.id === 'ai')).toBe(true);
     const ai = ALERT_CATALOG.filter((a) => a.group === 'ai');
-    expect(ai.map((a) => a.key)).toEqual(['ai.paused', 'ai.resumed', 'ai.engine', 'ai.switch', 'ai.model', 'ai.job', 'ai.slow', 'ai.turnedaway', 'ai.answers', 'ai.settings']);
+    expect(ai.map((a) => a.key)).toEqual(['ai.paused', 'ai.resumed', 'ai.engine', 'ai.switch', 'ai.flag', 'ai.model', 'ai.job', 'ai.slow', 'ai.turnedaway', 'ai.answers', 'ai.settings']);
     expect(ai.filter((a) => a.defaultOn === false).map((a) => a.key)).toEqual(['ai.slow', 'ai.turnedaway', 'ai.answers', 'ai.settings']);
     expect(ai.find((a) => a.key === 'ai.slow')!.param!.default).toBe(10);
     expect(ai.find((a) => a.key === 'ai.answers')!.param!.default).toBe(60);

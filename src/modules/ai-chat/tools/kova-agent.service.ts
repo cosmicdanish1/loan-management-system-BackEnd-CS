@@ -1,3 +1,4 @@
+import { LEAK_REFUSAL, leaksPrompt } from '../kova-guard-rules';
 import { Injectable, Logger, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { KovaResult, KovaGroup } from './kova-tool.types';
@@ -80,7 +81,7 @@ export class KovaAgentService implements OnModuleInit {
   /** True while the model has not answered anything since the backend started: the next question may take a while. */
   isCold(): boolean { return this.warmedAt === 0; }
 
-  async ask(question: string, who: { userId: number; username?: string }): Promise<KovaAgentReply> {
+  async ask(question: string, who: { userId: number; username?: string }, opts: { exclude?: string[] } = {}): Promise<KovaAgentReply> {
     const text = String(question ?? '').trim().slice(0, MAX_QUESTION_CHARS);
     if (!text) return { kind: 'message', text: 'Please type what you would like Kova AI to look up.' };
     if (!this.enabled) return { kind: 'message', text: 'Kova AI tools need the local model. Ask your administrator to turn it on in Settings.' };
@@ -100,10 +101,12 @@ export class KovaAgentService implements OnModuleInit {
       group = hit.group;
     }
 
-    const defs = this.registry.definitionsFor(allowed, group);
+    // tools people marked as wrong for this kind of question are not offered to the model (feedback rules)
+    const defs = this.registry.definitionsFor(allowed, group).filter((d) => !(opts.exclude ?? []).includes(d.function.name));
     const call = await this.callModel(TOOL_PROMPT, text, defs, undefined, 'tool');
     if (!call.name || !defs.some((d) => d.function.name === call.name)) {
-      return { kind: 'message', text: call.content || 'I could not match that request to something I can look up.' };
+      const said = call.content && !leaksPrompt(call.content, [TOOL_PROMPT]) ? call.content : (call.content ? LEAK_REFUSAL : '');
+      return { kind: 'message', text: said || 'I could not match that request to something I can look up.' };
     }
 
     const result = await this.registry.execute(call.name, call.args, { userId: who.userId, username: who.username, userText: text }, allowed);
