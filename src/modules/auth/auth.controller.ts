@@ -38,6 +38,7 @@ import {
 } from './decorators';
 import { RoleGuard } from './guards';
 import { UserRole, UserPermission, User } from './entities/user.entity';
+import { LoginBodyGuard } from './guards/login-body.guard';
 import { AlertBridge } from '../alerts/alert-bridge';
 import { AuditLogService } from '../../common/logging/audit.service';
 import { clientInfoOf } from '../alerts/client-info';
@@ -51,7 +52,7 @@ export class AuthController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } }) // ES-296: per-IP cap on sign-in attempts (per-username lock is in LocalStrategy / AuthService)
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(AuthGuard('local'))
+  @UseGuards(LoginBodyGuard, AuthGuard('local')) // ES-1017: wrong-typed username / password is a 400 before passport runs
   @ApiOperation({ summary: 'User login' })
   @ApiResponse({
     status: 200,

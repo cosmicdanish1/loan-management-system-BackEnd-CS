@@ -322,9 +322,10 @@ describe('LoanReportsService', () => {
       const cert = await service.getLoanNilCertificate('610021192');
       expect(cert.isNil).toBe(false);
       expect(cert.outstandingLoans).toEqual([
-        { headName: 'Regular Loan', headCode: '889295', balance: 200000 },
-        { headName: 'Emergency Loan', headCode: '20095', balance: 345997 },
-        { headName: 'Loan Against RD', headCode: '7', balance: 10.01 },
+        // ES-896: each loan also carries the interest and the penalty due on it (0 when the loan has no overdue installment).
+        { headName: 'Regular Loan', headCode: '889295', balance: 200000, interestDue: 0, penalDue: 0 },
+        { headName: 'Emergency Loan', headCode: '20095', balance: 345997, interestDue: 0, penalDue: 0 },
+        { headName: 'Loan Against RD', headCode: '7', balance: 10.01, interestDue: 0, penalDue: 0 },
       ]);
     });
 

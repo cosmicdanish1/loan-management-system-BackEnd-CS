@@ -183,6 +183,7 @@ export class RoleManagementService {
     }
 
     async getDefaultRights(userLevelId: number) {
+        if (userLevelId > 32767 || userLevelId < -32768) return []; // ES-961: beyond the smallint column no level can exist
         const rights = await this.defaultRightsRepository.find({
             where: { userlevelid: userLevelId },
         });
@@ -198,6 +199,8 @@ export class RoleManagementService {
             throw new BadRequestException('menuIds must be a list of menu ids');
         }
         const menuIds = [...new Set(updateDto.menuIds)];
+        // ES-961: userlevelid is a smallint; a number beyond it (99999) made the lookup fail as a "Database Error", but it is just an unknown level
+        if (userlevelid > 32767) throw new NotFoundException(`User level with ID ${userlevelid} not found`);
 
         // Check if user level exists
         const userLevel = await this.userLevelRepository.findOne({

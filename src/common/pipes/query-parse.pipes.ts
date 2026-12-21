@@ -46,6 +46,9 @@ export class BoundedIntQueryPipe implements PipeTransform<any, number> {
     constructor(private readonly name: string, private readonly def: number, private readonly min: number, private readonly max: number) {}
     transform(value: any): number {
         if (value === undefined || value === null || value === '') return this.def;
+        // ES-1102: the global ValidationPipe turns a missing query value of a `number` parameter into NaN BEFORE this pipe runs,
+        // so NaN is "not sent" and the default applies (text such as "abc" also reaches here as NaN: the default is used).
+        if (typeof value === 'number' && Number.isNaN(value)) return this.def;
         const s = String(value).trim();
         if (!/^-?\d+$/.test(s)) throw new BadRequestException(`${this.name} must be a whole number`);
         const n = Number(s);
