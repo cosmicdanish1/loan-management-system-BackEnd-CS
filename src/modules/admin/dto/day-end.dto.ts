@@ -15,6 +15,16 @@ import {
 
 export class InitiateDayEndDto {
   @ApiProperty({
+    description: 'ES-1014: true = the user has seen that vouchers dated on or before this day are still PENDING and wants to close the day anyway. Without it such a day is refused.',
+    example: false,
+    required: false,
+  })
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })
+  @IsBoolean()
+  @IsOptional()
+  confirmPendingVouchers?: boolean;
+
+  @ApiProperty({
     description: 'Date for which day-end processing should be performed',
     example: '2024-01-15',
   })

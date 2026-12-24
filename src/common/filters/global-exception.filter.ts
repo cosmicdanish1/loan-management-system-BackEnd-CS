@@ -89,8 +89,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       error = 'Database Error';
       if (status === HttpStatus.CONFLICT) {
         message = 'Record already exists';
+        error = 'Conflict'; // ES-1119: the title never says "Database Error" for something the person can correct
       } else if (exception.message.includes('foreign key')) {
         message = 'Referenced record not found';
+        error = 'Bad Request';
       } else if (status >= 500) {
         const rid = GlobalExceptionFilter.requestIdOf(request);
         message = `Something went wrong on the server while handling this request${rid ? ` (reference ${rid})` : ''}. Please try again. If it keeps happening, tell support.`;

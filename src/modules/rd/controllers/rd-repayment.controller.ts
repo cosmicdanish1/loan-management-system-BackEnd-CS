@@ -1,3 +1,4 @@
+import { withDeadlockRetry } from '../../shared/utils/deadlock-retry';
 import { ParseIdPipe, parseDateInput, parseAmountInput } from '../../../common/pipes/query-parse.pipes';
 import { MemberNoPipe } from '../../member/pipes/member-no.pipe';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
@@ -48,11 +49,11 @@ export class RdRepaymentController {
         // the acting user is the logged-in user, never a name sent in the body (ES-464)
         const recordedBy = String(req.user?.username || body.recordedBy || '').trim();
         if (!recordedBy) throw new BadRequestException('The logged-in user could not be identified.');
-        const result = await this.service.recordPayment(
+        const result = await withDeadlockRetry(() => this.service.recordPayment(
             mbno, yearcode, body.installmentMonth, body.installmentYear, parseAmountInput(body?.amount, 'amount'),
             body.paidDate ? parseDateInput(body.paidDate, 'paidDate') : new Date(),
             body.narration, recordedBy,
-        );
+        ));
         return { ...result, message: `RD/CD payment recorded. Voucher ${result.voucherNo}.` };
     }
 }

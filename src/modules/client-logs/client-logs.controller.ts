@@ -69,7 +69,7 @@ export class ClientLogsController {
     }
 
     this.logger.debug(`Received ${entries.length} log entries from ${hostname}`);
-    await this.clientLogsService.writeClientLogs(hostname, entries, (req as any).requestId);
+    await this.clientLogsService.writeClientLogs(hostname, entries, (req as any).requestId, req.ip);
 
     // Desktop-app errors → Telegram (grouped; the alert service never throws).
     try {

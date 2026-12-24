@@ -13,6 +13,10 @@ import { OpeningBalanceInterestResult } from '../rd-opening-balance-interest';
 import { SequenceGeneratorService } from '../../shared/services';
 import { postRdCdInterest } from '../rd-cd-receipt';
 import { toDateOnlyString } from '../rd-date-math';
+import { assertYearHasEnded } from '../../shared/utils/year-ended';
+
+/** The interest is dated the year's last day, and nothing can be posted on a day whose Day-End is done (ES-458). */
+const CLOSING_WHEN = "on the last day of the year, before that day's Day-End";
 
 export interface AuthorityOverride {
     eligible: boolean;
@@ -87,6 +91,12 @@ export function closingFilterMatches(filter: ClosingFilter, m: Pick<MemberYearCl
  *   - The member's RD money itself (opening balance + both interests) DOES
  *     roll forward into next year's opening balance — only the DUES don't.
  */
+/** ES-1107: both reason columns hold at most this many letters; a longer text used to fail in the database with an unclear message. */
+export const MAX_REASON_LENGTH = 250;
+function assertReasonLength(reason: string): void {
+    if (reason.length > MAX_REASON_LENGTH) throw new BadRequestException(`The reason is too long (${reason.length} letters). Use at most ${MAX_REASON_LENGTH}.`);
+}
+
 @Injectable()
 export class RdFinancialYearClosingService {
     private readonly logger = new Logger(RdFinancialYearClosingService.name);
@@ -177,6 +187,7 @@ export class RdFinancialYearClosingService {
         if (decision !== 'ALLOW' && decision !== 'DENY') throw new BadRequestException('The decision must be ALLOW or DENY.');
         const why = String(reason ?? '').trim();
         if (decision === 'ALLOW' && why.length < 3) throw new BadRequestException('Enter the reason for allowing the full interest.');
+        assertReasonLength(why); // ES-1107
         if (!String(by ?? '').trim()) throw new BadRequestException('The deciding user is missing.');
         const member = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno::numeric = $1::numeric LIMIT 1`, [mbno]);
         if (member.length === 0) throw new NotFoundException(`Member ${mbno} not found.`);
@@ -280,6 +291,7 @@ export class RdFinancialYearClosingService {
         if (override && (!String(override.reason ?? '').trim() || !String(override.by ?? '').trim())) {
             throw new BadRequestException('An authority override needs a reason and the name of the person who approved it.');
         }
+        if (override) assertReasonLength(String(override.reason).trim()); // ES-1107
         const existing = await this.dataSource.query(
             `SELECT closed_at FROM rd_financial_year_summary WHERE mbno = $1 AND yearcode = $2`,
             [mbno, yearcode],
@@ -293,6 +305,8 @@ export class RdFinancialYearClosingService {
         const fyRows = await this.dataSource.query(`SELECT end_date FROM yearend WHERE yearcode = $1`, [yearcode]);
         if (!fyRows[0]?.end_date) throw new NotFoundException(`Financial year ${yearcode} not found.`);
         const fyEndDate: Date = new Date(fyRows[0].end_date);
+        // the same rule as Transfer Entries / P&L Year End (ES-969): the interest is dated the year's last day, so not before it
+        await assertYearHasEnded(this.dataSource, yearcode, 'The RD/CD year closing', CLOSING_WHEN);
 
         const patternEvaluation = await this.interestCalculation.evaluatePattern(mbno, yearcode);
         // ES-629: the employee's saved decision (else the default: Deny, or Allow for a fully regular member while automatic posting is on)
@@ -479,6 +493,7 @@ export class RdFinancialYearClosingService {
         // ES-775: an unknown year is a 404 up front, not a 201 with every member failed
         const yr = await this.dataSource.query(`SELECT 1 FROM yearend WHERE yearcode = $1 LIMIT 1`, [yearcode]);
         if (!yr.length) throw new NotFoundException(`Financial Year ${yearcode} not found.`);
+        await assertYearHasEnded(this.dataSource, yearcode, 'The RD/CD year closing', CLOSING_WHEN); // once, before any member is touched
         const mbnos = await this.listMembersWithActivity(yearcode);
         const succeeded: MemberYearClosingResult[] = [];
         const failed: Array<{ mbno: string; error: string }> = [];

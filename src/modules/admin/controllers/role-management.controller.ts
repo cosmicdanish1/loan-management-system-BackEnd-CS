@@ -33,9 +33,8 @@ import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
 export class RoleManagementController {
     constructor(private readonly roleManagementService: RoleManagementService) { }
 
+    @RequireMenuAction('USER_MANAGEMENT', 'ROLE_MANAGEMENT') // ES-787: the Create/Modify Users window reads these lists, so its right decides
     @Get('levels')
-    @Roles(UserRole.ADMIN, 'sample_1' as any)
-    @RequirePermissions(UserPermission.MANAGE_USERS)
     @ApiOperation({ summary: 'Get all user levels' })
     @ApiResponse({
         status: HttpStatus.OK,
@@ -55,9 +54,8 @@ export class RoleManagementController {
         return this.roleManagementService.createUserLevel(body?.roleName);
     }
 
+    @RequireMenuAction('USER_MANAGEMENT', 'ROLE_MANAGEMENT') // ES-787
     @Get('menus')
-    @Roles(UserRole.ADMIN, 'sample_1' as any)
-    @RequirePermissions(UserPermission.MANAGE_USERS)
     @ApiOperation({ summary: 'Get all menu items' })
     @ApiResponse({
         status: HttpStatus.OK,

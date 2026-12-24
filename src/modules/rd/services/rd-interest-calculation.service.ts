@@ -285,6 +285,16 @@ export class RdInterestCalculationService {
         return rdMemo(`pat:${mbno}:${yearcode}`, () => this.readPattern(mbno, yearcode)); // ES-1040
     }
 
+    /** ES-918: the pattern answer of the API: the same months as the interest preview, a 404 for an unknown member, and no
+     *  "fully regular" verdict for a member who has nothing to judge in that year. */
+    async patternForScreen(mbno: string, yearcode: number): Promise<Omit<PatternEvaluation, 'detectedPattern'> & { detectedPattern: PatternEvaluation['detectedPattern'] | 'NO_INSTALMENTS' }> {
+        const member = await this.dataSource.query(`SELECT 1 FROM member_master WHERE mbno::numeric = $1::numeric LIMIT 1`, [mbno]);
+        if (member.length === 0) throw new NotFoundException(`Member ${mbno} not found.`);
+        const p = await this.evaluatePattern(mbno, yearcode);
+        if (p.totalDue > 0) return p;
+        return { ...p, autoEligibleFullInterest: false, detectedPattern: 'NO_INSTALMENTS', disqualifyingReasons: ['The member has no RD/CD instalment or deposit in this financial year.'] };
+    }
+
     private async readPattern(mbno: string, yearcode: number): Promise<PatternEvaluation> {
         const inputs = await this.loadLedgerInputs(mbno, yearcode);
         const [{ records }, rules] = await Promise.all([this.depositItems(mbno, yearcode, inputs), this.rdRules.getAllRules()]);

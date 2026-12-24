@@ -1,3 +1,4 @@
+import { withDeadlockRetry } from '../../shared/utils/deadlock-retry';
 import { ParseIdPipe, parseDateInput, parseAmountInput } from '../../../common/pipes/query-parse.pipes';
 import { MemberNoPipe } from '../../member/pipes/member-no.pipe';
 import { RequireMenuAction } from '../../auth/guards/menu-right.guard';
@@ -49,12 +50,12 @@ export class RdBalanceEventsController {
         // ES-579: the acting user is the logged-in user, never a name sent in the body (that one used to default to "system")
         const username = String(req.user?.username || body.createdBy || '').trim();
         if (!username) throw new BadRequestException('The logged-in user could not be identified.');
-        const result = await this.service.withdrawAndPost(
+        const result = await withDeadlockRetry(() => this.service.withdrawAndPost(
             mbno, yearcode, parseAmountInput(body?.amount, 'amount'),
             body.asOfDate ? parseDateInput(body.asOfDate, 'asOfDate') : new Date(),
             username,
             body.narration,
-        );
+        ));
         const parts: string[] = [];
         if (result.fromOpeningPot > 0) parts.push(`₹${result.fromOpeningPot.toLocaleString('en-IN')} from the opening-balance pot`);
         if (result.fromInstallments > 0) parts.push(`₹${result.fromInstallments.toLocaleString('en-IN')} from paid installments`);

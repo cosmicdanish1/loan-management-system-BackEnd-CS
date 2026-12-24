@@ -1,4 +1,4 @@
-import { ExecutionContext, Injectable, UnauthorizedException, createParamDecorator } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException, Injectable, UnauthorizedException, createParamDecorator } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { MEMBER_JWT_STRATEGY } from '../mobile.constants';
 import { CurrentMemberInfo } from './member-jwt.strategy';
@@ -10,6 +10,7 @@ import { CurrentMemberInfo } from './member-jwt.strategy';
 @Injectable()
 export class MemberJwtGuard extends AuthGuard(MEMBER_JWT_STRATEGY) {
   handleRequest<T = CurrentMemberInfo>(err: unknown, user: T): T {
+    if (err instanceof ForbiddenException) throw err; // ES-908: a blocked phone is told so, not asked to sign in again
     if (err || !user) throw new UnauthorizedException('Please sign in again');
     return user;
   }

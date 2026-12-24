@@ -1,7 +1,7 @@
 import { RD_COUNTER_REMARKS, RD_WITHDRAWAL_REMARKS, undoRdVoucherEffects, reapplyRdVoucherEffects } from '../../rd/rd-voucher-effects';
 import { assertRdDebitsKeepLien } from '../../shared/utils/rd-lien-guard';
 import { AuditLogService } from '../../../common/logging/audit.service';
-import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
 import { assertPostingDateOpen, getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
 import { DataSource, QueryRunner } from 'typeorm';
@@ -14,6 +14,8 @@ import { LoanReagreementService } from '../../loan/services-v2/reagreement/loan-
 import { applyMemberBalanceLine } from './member-balance-line';
 import { assertVoucherBalanced } from './voucher-balance-check';
 import { EARLY_CLOSURE_SOURCE_MODULE, LoanEarlyClosureHoldService } from '../../loan/services-v2/early-closure/loan-early-closure-hold.service';
+import { recordRdInstalmentFromDemand, RD_FROM_RECEIPT } from './rd-demand-instalment.util';
+import { ensurePenalOverrideColumn } from '../../loan/services-v2/penal-override-column.util';
 import { LOAN_REPAYMENT_SOURCE_MODULE, LoanRepaymentHoldService } from '../../loan/services-v2/repayment-hold/loan-repayment-hold.service';
 import { RdBalanceEventsService } from '../../rd/services/rd-balance-events.service';
 import { RdLienService } from '../../rd/services/rd-lien.service';
@@ -22,7 +24,7 @@ import { isDebitNormal } from '../../shared/utils/balance-direction';
 import { lockLedgerIds } from '../../shared/utils/ledger-lock';
 import { formatDateForDB } from '../../shared/utils/date-utils';
 import { MEMBER_BALANCE_TRANSFER_SOURCE_MODULE } from './member-balance-transfer.service';
-import { interestHeadForLoanType, principalHeadForLoanType, wrongLoanLineHead } from '../../loan/loan-interest-heads';
+import { ALL_LOAN_INTEREST_HEADS, interestHeadForLoanType, principalHeadForLoanType, wrongLoanLineHead } from '../../loan/loan-interest-heads';
 import { assertCaseMembersUsable, activateBorrowerIfInactive } from '../../loan/loan-member-status';
 import { logCaught } from '../../../common/logging/log-caught';
 import { assertBankHead } from '../../loan/services-v2/loan-pending-voucher.util';
@@ -33,7 +35,7 @@ import { assertBankHead } from '../../loan/services-v2/loan-pending-voucher.util
  * @version 2.1 - Refactored to use standard legacy tables (vouchers, transactions, ledger, tblcashbook)
  */
 @Injectable()
-export class PassTransactionService {
+export class PassTransactionService implements OnModuleInit {
     private readonly logger = new Logger('PassTransactionService');
 
     constructor(
@@ -56,6 +58,10 @@ export class PassTransactionService {
             // auto-pass on the awaited EMI goes through the real Pass so every guard applies
             LoanEarlyClosureHoldService.passTransactionProvider = () => (voucherNo: string, postedBy: string) => this.passTransaction(voucherNo, postedBy);
         }
+    }
+
+    async onModuleInit(): Promise<void> {
+        await ensurePenalOverrideColumn(this.dataSource, this.logger); // ES-1001
     }
 
     /** Current financial year per the real yearend table, read within the
@@ -228,6 +234,8 @@ export class PassTransactionService {
                     closureInterest: number;
                 }>;
             } | null = null;
+
+            let receiptOnLoans: Array<{ loancaseno: string; principal: number; interest: number; excess: number }> | null = null; // ES-551
 
             if (header.sourceModule === EARLY_CLOSURE_SOURCE_MODULE) {
                 // ==================== LOAN EARLY CLOSURE (ES-556) ====================
@@ -651,8 +659,7 @@ export class PassTransactionService {
                 // so the penalty engine charges it. Without a reason the stored penalrate is just the snapshot and
                 // Business Rules keep applying.
                 if (!isNaN(lpPenal) && lpPenal >= 0 && String(loan.rate_override_reason ?? '').trim() !== '') {
-                    // ES-1001: the column comes from an idempotent migration; Pass must not fail on a database that has not run it yet
-                    await queryRunner.query(`ALTER TABLE loan_master ADD COLUMN IF NOT EXISTS penal_override numeric(6,2)`);
+                    // ES-1001: the column is made sure of at server start (onModuleInit); an ALTER TABLE here locked every loan
                     // ES-1001: by member + case + type (case numbers are shared by several members), never by case number alone
                     await queryRunner.query(
                         `UPDATE loan_master SET penal_override = $1 WHERE mbno = $3 AND loancaseno::text = $2 AND loantype = $4`,
@@ -1321,6 +1328,20 @@ export class PassTransactionService {
                 const isDemandReceipt = voucherKindForPosting === 'RECEIPT' && /RECEIPT_TYPE:DEMAND/.test(header.remarks || '');
                 const ledgerVchrType = isDemandReceipt ? 'D' : voucherKindForPosting === 'RECEIPT' ? 'R' : voucherKindForPosting === 'PAYMENT' ? 'P' : 'JV';
 
+                // ES-551: before the ledger ids are locked, so the loan work does not hold up other postings (ES-497)
+                if (voucherKindForPosting === 'RECEIPT' && header.memberId) {
+                    const credits = details.filter((d: any) => ['CR', 'R'].includes(String(d.trans_type || '').trim().toUpperCase()));
+                    if (credits.some((d: any) => ['A1002', 'A1047'].includes(String(d.code).trim().toUpperCase()) || ALL_LOAN_INTEREST_HEADS.includes(String(d.code).trim().toUpperCase()))) {
+                        const dm = isDemandReceipt ? String(header.remarks || '').match(/DEMAND_MONTH:([A-Za-z0-9]+)\|DEMAND_YEAR:(\d{4})/) : null;
+                        const names = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+                        receiptOnLoans = await this.loanRepaymentService.applyReceiptToLoans(queryRunner, {
+                            voucherNo, mbno: String(header.memberId), asOf: postDate, postedBy, source: dm ? 'DEMAND' : 'CASH',
+                            month: dm ? names.indexOf(dm[1].toUpperCase().slice(0, 3)) + 1 || Number(dm[1]) : undefined, year: dm ? Number(dm[2]) : undefined,
+                            lines: credits.map((d: any) => ({ code: d.code, accType: d.acc_type, amount: parseMoney(d.trans_amt) })),
+                        });
+                    }
+                }
+
                 await takeLedgerIds(); // ES-497
                 for (const detail of (isJournalVoucher ? [] : details)) {
                     const amt = parseMoney(detail.trans_amt);
@@ -1390,6 +1411,11 @@ export class PassTransactionService {
                 }
             }
 
+            // ES-551: loan heads on a receipt voucher also pay the member's loans, and money above the dues is recorded
+            if (receiptOnLoans) {
+                receiptOnLoans.forEach(r => this.logger.log(`Receipt ${voucherNo}: loan ${r.loancaseno} principal ${r.principal}, interest ${r.interest}, above the dues ${r.excess}`));
+            }
+
             // ES-1109: an RD/CD counter payment or withdrawal that was reversed and is passed again gets its instalment month /
             // balance event back (what Reverse removed); a first pass has nothing undone and does nothing here.
             if (header.remarks === RD_COUNTER_REMARKS || header.remarks === RD_WITHDRAWAL_REMARKS) {
@@ -1421,6 +1447,9 @@ export class PassTransactionService {
                     if (h[0]) await this.loanRepaymentService.runAfterPaymentHooks(h[0].mbno, h[0].loancaseno);
                 } catch { /* logged by the hook */ }
             }
+            for (const r of receiptOnLoans ?? []) { // ES-551
+                try { await this.loanRepaymentService.runAfterPaymentHooks(String(header.memberId), r.loancaseno); } catch { /* logged by the hook */ }
+            }
 
             return {
                 success: true,
@@ -1429,6 +1458,7 @@ export class PassTransactionService {
                 ...(reagreementSummary ? { reagreement: reagreementSummary } : {}),
                 ...(earlyClosureSummary ? { earlyClosure: earlyClosureSummary } : {}),
                 ...(repaymentSummary ? { repayment: repaymentSummary } : {}),
+                ...(receiptOnLoans?.length ? { loanReceipts: receiptOnLoans } : {}),
             };
 
         } catch (error: any) {
@@ -1559,14 +1589,19 @@ export class PassTransactionService {
                     `Voucher ${voucherNo} is the RD/CD year-closing interest of a closed year and cannot be reversed here. Please contact support to reopen the year.`);
             }
 
-            // ES-558: reversing a passed repayment (loan balance, ledger rows, cash book) is not defined yet.
-            if (header.sourceModule === LOAN_REPAYMENT_SOURCE_MODULE) {
-                throw new BadRequestException(
-                    `Voucher ${voucherNo} is a posted loan repayment and cannot be reversed here yet. Please contact support.`);
-            }
-
             // ES-749: keep a copy of everything this reversal is about to remove (all paths below, re-agreement included)
             await this.archiveBeforeReverse(queryRunner, voucherNo, header, reversedBy, reason);
+
+            // ES-558: a loan repayment is undone by its own service and waits in Past Transaction again.
+            if (header.sourceModule === LOAN_REPAYMENT_SOURCE_MODULE) {
+                const undone = await this.repaymentHold!.reverseInTransaction(queryRunner, voucherNo);
+                await queryRunner.query(`UPDATE vouchers SET status = 'PENDING', "authorizedAt" = NULL WHERE "voucherNumber" = $1`, [voucherNo]);
+                await queryRunner.query(`UPDATE transactions SET pass_flag = 'N' WHERE receipt_vchr_no = $1`, [voucherNo]);
+                await queryRunner.commitTransaction();
+                this.logger.log(`Loan repayment reversed: ${voucherNo}`);
+                AuditLogService.record('VOUCHER_REVERSED', reversedBy, `Loan repayment ${voucherNo} reversed${reason ? ': ' + String(reason).slice(0, 200) : ''}`); // ES-910
+                return { success: true, message: 'Loan repayment reversed and moved back to pending status', repayment: undone };
+            }
 
             // ES-844: an RD/CD counter payment or withdrawal also changed the RD instalment ledger / balance events;
             // put those back too (or refuse, with the reason, when that is not possible), in this same transaction.
@@ -1811,6 +1846,7 @@ export class PassTransactionService {
                     this.logger.log(`Reversed ${balCol.col}: ${curBal} → ${newBal} for mbno ${detail.mbno}`);
                 }
                 await queryRunner.query(`DELETE FROM tblcashbook WHERE voucher_no = $1`, [voucherNo]);
+                if (reversalKind === 'RECEIPT') await this.loanRepaymentService.undoReceiptOnLoans(queryRunner, voucherNo); // ES-551
                 if (/RECEIPT_TYPE:DEMAND/.test(header.remarks || '')) await this.undoDemandReceipt(queryRunner, voucherNo);
             }
 
@@ -1872,6 +1908,10 @@ export class PassTransactionService {
                 [transNo++, header.voucherDate, mbno, year, monthNo, d.code, Math.trunc(Number(d.acc_no) || 0), d.acc_type, d.trans_amt, voucherNo, postedBy]);
         }
 
+        // ES-834: the RD/CD of the month is paid with this receipt, so its instalment is recorded here as the bulk posting does
+        const rdPaid = sum(['CD', 'RD']);
+        if (rdPaid > 0) await recordRdInstalmentFromDemand(queryRunner, mbno, monthNo, year, rdPaid, `${RD_FROM_RECEIPT} ${voucherNo}`, this.logger, true);
+
         const rows = await queryRunner.query(
             `SELECT demand_posted FROM demand_master WHERE mbno = $1 AND demand_for_year = $2 AND demand_for_month = $3 FOR UPDATE`,
             [mbno, year, monthNo]);
@@ -1906,6 +1946,7 @@ export class PassTransactionService {
         const paid = Number((await queryRunner.query(
             `SELECT COALESCE(SUM(trans_amt), 0) AS t FROM demand_receipt WHERE receipt_vchr_no = $1`, [voucherNo]))[0]?.t) || 0;
         await queryRunner.query(`DELETE FROM demand_receipt WHERE receipt_vchr_no = $1`, [voucherNo]);
+        await queryRunner.query(`DELETE FROM rd_installment_ledger WHERE narration = $1`, [`${RD_FROM_RECEIPT} ${voucherNo}`]); // ES-834
         await queryRunner.query(`DELETE FROM demand_master WHERE receipt_vchr_no = $1 AND sd = 'H'`, [voucherNo]);
         await queryRunner.query(
             `UPDATE demand_master SET demand_posted = 'N', passflag = 'N', dmnd_post_date = NULL, receipt_vchr_no = '',

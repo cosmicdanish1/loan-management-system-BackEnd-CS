@@ -1,4 +1,5 @@
 import { BadRequestException, HttpException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { assertOneMember } from './loan-case-pick';
 import { DataSource } from 'typeorm';
 import { canonicalMemberNo, isRealSurety, normaliseSurety, requireCaseNo } from './case-no.util';
 import { logCaught } from '../../../common/logging/log-caught';
@@ -180,7 +181,7 @@ export class LoanSuretyService {
     /**
      * Get current sureties for a loan case
      */
-    async getLoanSureties(caseNo: string) {
+    async getLoanSureties(caseNo: string, memberNo?: string) {
         try {
             const query = `
         SELECT 
@@ -194,9 +195,11 @@ export class LoanSuretyService {
         LEFT JOIN member_master s1 ON lp.g1mbno = s1.mbno
         LEFT JOIN member_master s2 ON lp.g2mbno = s2.mbno
         WHERE lp.loancaseno::text = $1
+          AND ($2::numeric IS NULL OR lp.mbno = $2::numeric)
       `;
 
-            const result = await this.dataSource.query(query, [caseNo]);
+            const result = await this.dataSource.query(query, [caseNo, memberNo || null]);
+            assertOneMember(result, caseNo, memberNo); // ES-906
 
             if (result.length === 0) {
                 // ES-778: an unknown case is a 404, not 200 with null

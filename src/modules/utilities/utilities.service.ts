@@ -1095,6 +1095,19 @@ export class UtilitiesService {
     return { date, mode };
   }
 
+  /** ES-862: cheque number (10 characters at most) and cheque date (a real date, not years away), the same for every voucher window. */
+  private assertChequeInput(data: { cheqNo?: any; cheqDate?: any }): void {
+    if (String(data.cheqNo ?? '').trim().length > 10) throw new BadRequestException('Cheque number can be at most 10 characters.');
+    if (data.cheqDate === undefined || data.cheqDate === null || String(data.cheqDate).trim() === '') return;
+    const cd = new Date(data.cheqDate);
+    // JavaScript turns 31 February into 3 March, so the day must still be the same after reading it back
+    const typed = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(data.cheqDate).trim());
+    const rolledOver = typed && new Date(Date.UTC(+typed[1], +typed[2] - 1, +typed[3])).toISOString().slice(0, 10) !== typed[0];
+    if (Number.isNaN(cd.getTime()) || rolledOver) throw new BadRequestException('The cheque date is not a valid date.');
+    const y = cd.getFullYear();
+    if (y < 2000 || y > new Date().getFullYear() + 1) throw new BadRequestException('The cheque date is out of range.');
+  }
+
   async assertVoucherInput(data: any): Promise<void> {
     if (!data || typeof data !== 'object') throw new BadRequestException('Request body is required.');
 
@@ -1114,14 +1127,7 @@ export class UtilitiesService {
     }
 
     // ES-862: cheque number (10 characters at most) and cheque date (a real date, not years away) are checked here, not by the database
-    const chequeNoText = String(data.cheqNo ?? '').trim();
-    if (chequeNoText.length > 10) throw new BadRequestException('Cheque number can be at most 10 characters.');
-    if (data.cheqDate !== undefined && data.cheqDate !== null && String(data.cheqDate).trim() !== '') {
-      const cd = new Date(data.cheqDate);
-      if (Number.isNaN(cd.getTime())) throw new BadRequestException('The cheque date is not a valid date.');
-      const y = cd.getFullYear();
-      if (y < 2000 || y > new Date().getFullYear() + 1) throw new BadRequestException('The cheque date is out of range.');
-    }
+    this.assertChequeInput(data);
 
     if (data.transDate) {
       const d = new Date(data.transDate);
@@ -1159,6 +1165,12 @@ export class UtilitiesService {
     const manualNo = String(data.voucherNo ?? '').trim();
     if (manualNo) {
       if (manualNo.length > 20) throw new BadRequestException('Voucher number can be at most 20 characters.');
+      // ES-861: a number of another kind (R... on a payment) would be taken for that kind and block its own numbering
+      const letter = data.paymentType !== undefined ? 'P' : data.receiptType === 'demand' ? 'D' : 'R';
+      const typed = (/^([RPJDG])\d+$/i.exec(manualNo) || [])[1]?.toUpperCase();
+      if (typed && typed !== letter) {
+        throw new BadRequestException(`Voucher number ${manualNo} starts with ${typed}, but a ${letter === 'P' ? 'payment' : letter === 'D' ? 'demand receipt' : 'receipt'} voucher number starts with ${letter}. Leave it empty to get the next number.`);
+      }
       // ES-861: also against the ledger (migrated vouchers have rows there but no vouchers header)
       const dup = await this.dataSource.query(`SELECT 1 FROM vouchers WHERE "voucherNumber" = $1 LIMIT 1`, [manualNo]);
       const inLedger = dup.length > 0 ? [] : await this.dataSource.query(`SELECT 1 FROM transactions WHERE receipt_vchr_no = $1 LIMIT 1`, [manualNo]);
@@ -1636,7 +1648,7 @@ export class UtilitiesService {
       if (!String(data.cheqNo || '').trim()) throw new BadRequestException('Enter the cheque number for a bank / cheque payment.');
       await assertBankHead(this.dataSource, bankCode); // ES-858
     }
-    if (data.cheqDate && Number.isNaN(new Date(data.cheqDate).getTime())) throw new BadRequestException('The cheque date is not a valid date.');
+    this.assertChequeInput(data); // ES-862
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -2496,16 +2508,26 @@ export class UtilitiesService {
   private assertLoanRulesComplete(data: Record<string, any>): void {
     const missing: string[] = [];
     const invalid: string[] = [];
+    const tooBig: string[] = [];
     for (const k of UtilitiesService.REQUIRED_LOAN_RULE_KEYS) {
       const v = data?.[k];
       if (v === undefined || v === null || v === '') { missing.push(k); continue; }
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) invalid.push(k);
     }
-    if (missing.length || invalid.length) {
+    // ES-1119: every other loan rule that is sent (medium term, loan on deposit, slabs) must fit too; "abc", -5 and 1000 % used to reach the table
+    for (const [k, v] of Object.entries(data ?? {})) {
+      if (!/^RULE_LOAN_.*_(MAX_AMT|RATE|INSTALLMENTS|GUARANTORS|GRACE_DAYS|SM_PCT|SM_DIV)$/.test(k) || v === undefined || v === null || v === '') continue;
+      const n = Number(v);
+      const max = /_(RATE|SM_PCT)$/.test(k) ? 100 : /_SM_DIV$/.test(k) ? 999.99 : /_MAX_AMT$/.test(k) ? 999_999_999_999 : 9999;
+      if (Number.isFinite(n) && n > max) tooBig.push(`${k} (at most ${max})`);
+      else if ((!Number.isFinite(n) || n < 0) && !invalid.includes(k)) invalid.push(k);
+    }
+    if (missing.length || invalid.length || tooBig.length) {
       const parts: string[] = [];
       if (missing.length) parts.push('missing: ' + missing.join(', '));
       if (invalid.length) parts.push('must be a number, zero or more: ' + invalid.join(', '));
+      if (tooBig.length) parts.push('too large: ' + tooBig.join(', '));
       throw new BadRequestException('Business rules were not saved. Loan limits are required (' + parts.join('; ') + ').');
     }
   }

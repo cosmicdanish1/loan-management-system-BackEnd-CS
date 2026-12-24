@@ -1,3 +1,4 @@
+import { lockNextId } from '../../shared/utils/ledger-lock';
 import { BadRequestException, HttpException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { ensureVoucherAuditTable } from '../../shared/utils/voucher-audit';
 import { DataSource } from 'typeorm';
@@ -242,7 +243,7 @@ export class VoucherService {
             };
 
         } catch (error: any) {
-            await queryRunner.rollbackTransaction();
+            if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
             logCaught(this.logger, `Error creating generic voucher`, error);
             throw error instanceof HttpException ? error : new Error('Failed to create voucher: ' + error.message);
         } finally {
@@ -451,7 +452,7 @@ export class VoucherService {
             };
 
         } catch (error: any) {
-            await queryRunner.rollbackTransaction();
+            if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
             logCaught(this.logger, `Error generating voucher`, error);
             throw error instanceof HttpException ? error : new Error('Failed to generate voucher: ' + error.message);
         } finally {
@@ -468,7 +469,7 @@ export class VoucherService {
 
         // On the voucher's own transaction, under a lock held until commit: two vouchers staged at the same
         // moment can not read the same MAX and get the same id (ES-413).
-        await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${tableName}.${idColumn}`]);
+        await lockNextId(queryRunner, tableName, idColumn);
         const result = await queryRunner.query(`SELECT COALESCE(MAX(${idColumn}), 0) + 1 as next_id FROM ${tableName}`);
         return parseInt(result[0].next_id);
     }
@@ -550,7 +551,7 @@ export class VoucherService {
             return { success: true, message: `Voucher ${voucherNo} rejected. It is kept as REJECTED and cannot be passed.` };
 
         } catch (error: any) {
-            await queryRunner.rollbackTransaction();
+            if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
             logCaught(this.logger, `Error deleting voucher`, error);
             throw error instanceof HttpException ? error : new Error('Failed to delete voucher: ' + error.message);
         } finally {

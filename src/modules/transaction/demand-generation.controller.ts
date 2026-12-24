@@ -4,6 +4,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiResponse, ApiConsumes } from '@nestjs/swagger';
 import { DemandGenerationService, DemandGenerationDto } from './services-v2/demand-generation.service';
 import { DemandImportService } from './services-v2/demand-import.service';
+import { assertDemandYear } from './demand-year.util';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 
 const MONTH_MAP: Record<string, number> = {
@@ -80,10 +81,7 @@ export class DemandGenerationController {
             throw new BadRequestException(`Invalid month/year: ${body.month} ${body.year}`);
         }
         // ES-902: a demand year must be a sensible year around today (a typo like 2030 created months that never post)
-        const thisYear = new Date().getFullYear();
-        if (yearNum < 2015 || yearNum > thisYear + 1) {
-            throw new BadRequestException(`Demand year ${yearNum} is outside the allowed range 2015 to ${thisYear + 1}`);
-        }
+        assertDemandYear(yearNum);
         if (!body.data || body.data.length === 0) {
             return { success: false, message: 'No records to process.' };
         }
@@ -100,7 +98,12 @@ export class DemandGenerationController {
             batchId: result.batchId,
             strictness: result.strictness,
             skippedDetails: result.skippedDetails.slice(0, 50),
-            message: `Saved ${result.saved} record(s)${result.skipped > 0 ? `, skipped ${result.skipped} row(s)` : ''}${result.flagged > 0 ? `; ${result.flagged} row(s) need checking (possible old/new EMI mix-up)` : ''}.`,
+            notInFile: result.notInFile, // ES-1070
+            message: `Saved ${result.saved} record(s)${result.skipped > 0 ? `, skipped ${result.skipped} row(s)` : ''}${result.flagged > 0 ? `; ${result.flagged} row(s) need checking (possible old/new EMI mix-up)` : ''}.` +
+                // ES-1070: demand of the month that this file does not cover is still there and would be posted with it
+                (result.notInFile?.count > 0
+                    ? ` ${result.notInFile.count} member(s) with an unposted demand for this month (₹${result.notInFile.amount.toLocaleString('en-IN')}) are not in the file; Ledger Posting would post them too. Check them first.`
+                    : ''),
         };
     }
 }

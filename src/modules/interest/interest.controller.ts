@@ -1,3 +1,4 @@
+import { withDeadlockRetry } from '../shared/utils/deadlock-retry';
 import {
   Controller,
   Get,
@@ -44,7 +45,7 @@ export class InterestController {
   async updateSavingInterest(
     @Body() dto: UpdateSavingInterestDto,
   ): Promise<InterestRunSummaryDto> {
-    return this.interestService.updateSavingInterest(dto);
+    return withDeadlockRetry(() => this.interestService.updateSavingInterest(dto));
   }
 
   // ES-866: undo a wrong interest run (contra voucher + audit row); the period can then be run again

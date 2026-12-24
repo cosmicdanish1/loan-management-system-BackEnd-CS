@@ -12,9 +12,9 @@ import { DocumentBuilder } from '@nestjs/swagger';
  */
 export function buildSwaggerConfig() {
   return new DocumentBuilder()
-    .setTitle('The Kova Studio - LMS API')
+    .setTitle('Kova - LMS API')
     .setDescription(
-      'Comprehensive API for the The Kova Studio Loan Management System. ' +
+      'Comprehensive API for the FIBE Loan Management System. ' +
         'Use the Authorize button (JWT-auth) with a Bearer token obtained from POST /auth/login.',
     )
     .setVersion('1.0')

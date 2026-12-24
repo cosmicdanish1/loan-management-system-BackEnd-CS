@@ -9,7 +9,7 @@ import { KovaChat } from './entities/kova-chat.entity';
 import { KovaFeedback } from './entities/kova-feedback.entity';
 import { KovaCorrection } from './entities/kova-correction.entity';
 import { KovaFeedbackService } from './kova-feedback.service';
-import { KovaAccess, KovaStrike } from './entities/kova-guard.entities';
+import { KovaAccess, KovaStrike } from './entities/kova-guard.entity';
 import { KovaGuardService } from './kova-guard.service';
 import { KovaDataService } from './kova-data.service';
 import { KovaExportService } from './kova-export.service';

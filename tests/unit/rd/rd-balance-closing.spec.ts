@@ -88,6 +88,8 @@ describe('rd/RdFinancialYearClosingService', () => {
       calls.push([sql, p]);
       if (/closed_at FROM rd_financial_year_summary/.test(sql)) return o.closed ?? [];
       if (/SELECT end_date FROM yearend/.test(sql)) return o.fy ?? [{ end_date: '2027-03-31' }];
+      // the year may be closed only when its last day is the working date or behind it
+      if (/::text AS d FROM yearend/.test(sql) || /::text AS d FROM getworkingdate/.test(sql)) return [{ d: '2027-03-31' }];
       if (/event_type = 'OPENING' ORDER BY event_date ASC/.test(sql)) return [];
       // ES-581: the closing balance is the member's real RD/CD balance
       if (/SELECT COALESCE\(compulsory_deposit, 0\)::float AS bal FROM member_balances/.test(sql)) return [{ bal: o.closing ?? 11000 }];
@@ -105,7 +107,8 @@ describe('rd/RdFinancialYearClosingService', () => {
     const cfg: any = { getCurrentAmount: jest.fn().mockResolvedValue(500) };
     const ev: any = { recordInterestCredit: jest.fn().mockResolvedValue(0), recordOpeningBalance: jest.fn().mockResolvedValue(0), getCurrentBalance: jest.fn().mockResolvedValue(0) };
     const pat: any = { evaluateMember: jest.fn().mockResolvedValue(o.pattern ?? eval0) };
-    const ic: any = { calculateInstallmentInterest: jest.fn().mockResolvedValue({ totalInterest: o.inst ?? 780 }), calculateOpeningBalanceInterest: jest.fn().mockResolvedValue({ totalInterest: o.open ?? 700 }), previewTotalInterest: jest.fn(), getLedgerOpeningBalance: jest.fn().mockResolvedValue(9000) };
+    const pt = o.pattern ?? eval0;
+    const ic: any = { evaluatePattern: jest.fn().mockResolvedValue(pt), resolveEffective: jest.fn().mockResolvedValue({ saved: null, effective: pt.autoEligibleFullInterest ? 'ALLOW' : 'DENY' }), calculateInstallmentInterest: jest.fn().mockResolvedValue({ totalInterest: o.inst ?? 780 }), calculateOpeningBalanceInterest: jest.fn().mockResolvedValue({ totalInterest: o.open ?? 700 }), previewTotalInterest: jest.fn(), getLedgerOpeningBalance: jest.fn().mockResolvedValue(9000) };
     const seq: any = { getNextVoucherNumber: jest.fn().mockResolvedValue('VCH800') };
     return { svc: new RdFinancialYearClosingService(ds, rules, cfg, ev, pat, ic, seq), qr, calls, ev, ic };
   }
@@ -167,7 +170,7 @@ describe('rd/RdFinancialYearClosingService', () => {
     expect(t.calls.some((c) => /pg_advisory_xact_lock|FOR UPDATE/.test(c[0]))).toBe(true);
   });
   it('closeFinancialYear continues after one member fails and reports each result', async () => {
-    const t = mk(); (t.svc as any).dataSource = { query: jest.fn().mockResolvedValue([{ '?column?': 1 }]) }; (t.svc as any).listMembersWithActivity = jest.fn().mockResolvedValue(['1', '2']);
+    const t = mk(); (t.svc as any).dataSource = { query: jest.fn().mockResolvedValue([{ '?column?': 1, d: '2027-03-31' }]) }; (t.svc as any).listMembersWithActivity = jest.fn().mockResolvedValue(['1', '2']);
     (t.svc as any).closeMemberYear = jest.fn().mockResolvedValueOnce({ mbno: '1' }).mockRejectedValueOnce(new Error('bad'));
     jest.spyOn((t.svc as any).logger, 'warn').mockImplementation(() => undefined);
     expect(await t.svc.closeFinancialYear(3, 'u')).toEqual({ succeeded: [{ mbno: '1' }], failed: [{ mbno: '2', error: 'bad' }] });

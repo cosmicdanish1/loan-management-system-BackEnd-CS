@@ -188,8 +188,8 @@ export class LoanV2Controller {
     @Get('surety/:caseNo')
     @RequireMenuAction(...ANY_WINDOW_RIGHT) // ES-957
     @ApiOperation({ summary: 'Get current sureties for a loan case' })
-    async getLoanSureties(@Param('caseNo') caseNo: string) {
-        return this.loanSuretyService.getLoanSureties(caseNo);
+    async getLoanSureties(@Param('caseNo') caseNo: string, @Query('memberNo') memberNo?: string) {
+        return this.loanSuretyService.getLoanSureties(caseNo, memberNo); // ES-906
     }
 
     @Get('member/:memberNo/surety-cases')

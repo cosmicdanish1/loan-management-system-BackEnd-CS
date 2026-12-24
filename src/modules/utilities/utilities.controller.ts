@@ -16,6 +16,7 @@ import { RoleGuard } from '../auth/guards/role.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../auth/entities/user.entity';
 import { SbEnabledGuard } from '../shared/utils/sb-feature';
+import { requireFields } from '../shared/utils/require-fields';
 
 @ApiTags('Utilities')
 @Controller('utilities')
@@ -167,11 +168,8 @@ export class UtilitiesController {
   @Get('system-settings/:key')
   @ApiOperation({ summary: 'Get global system setting' })
   async getSystemSetting(@Param('key') key: string) {
-    const value = await this.utilitiesService.getSystemSetting(key);
-    return {
-      success: true,
-      data: value
-    };
+    // ES-940: the plain value; the response interceptor adds the envelope once
+    return this.utilitiesService.getSystemSetting(key);
   }
 
   @Patch('system-settings/:key')
@@ -263,6 +261,7 @@ export class UtilitiesController {
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Create FD receipt — inserts into fdmaster + ledger (CR A003/FD)' })
   async createFdReceipt(@Body() body: any, @Req() req: any) {
+    requireFields(body, { memberNo: 'Member number', rate: 'Interest rate', depositPeriod: 'Deposit period', depositAmount: 'Deposit amount', maturityAmount: 'Maturity amount', depositDate: 'Deposit date', maturityDate: 'Maturity date', paymentMode: 'Payment mode' }); // ES-1022
     const username = req.user?.susername || req.user?.username || 'system';
     this.logger.log(`[FDReceipt] POST member=${body.memberNo} amount=${body.depositAmount} by ${username}`);
     const result = await this.utilitiesService.createFixedDepositReceipt(body, username);
@@ -334,6 +333,8 @@ export class UtilitiesController {
   async savePaymentVoucher(@Body() body: any, @Req() req: any) {
     const username = req.user?.susername || req.user?.username || 'system';
     this.logger.log(`[PaymentVoucher] POST member=${body.memberNo} rows=${body.rows?.length} by ${username}`);
+    // ES-861: this route only makes payment vouchers, so the number and balance checks for payments always apply
+    if (body && typeof body === 'object' && body.paymentType === undefined) body.paymentType = 'member';
     await this.utilitiesService.assertVoucherInput(body);
     const result = await this.utilitiesService.savePaymentVoucher(body, username);
     return result;
@@ -425,6 +426,7 @@ export class UtilitiesController {
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Save FD/RD/SB ledger entry' })
   async saveFdRdSbEntry(@Body() body: any, @Req() req: any) {
+    requireFields(body, { entryType: 'Entry type', memberNo: 'Member number', transDate: 'Transaction date', transType: 'Transaction type', amount: 'Amount' }); // ES-1022
     const username = req.user?.susername || req.user?.username || 'system';
     this.logger.log(`[FdRdSbEntry] POST entry type=${body.entryType} member=${body.memberNo} by ${username}`);
     const result = await this.utilitiesService.saveFdRdSbEntry(body, username);

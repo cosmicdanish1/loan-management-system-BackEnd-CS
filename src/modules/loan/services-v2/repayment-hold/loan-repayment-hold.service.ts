@@ -281,6 +281,7 @@ export class LoanRepaymentHoldService {
         }
 
         // 1. loan sub-ledger: replay the frozen rows (dated on the pass date)
+        const demandCuts: Array<{ month: number; year: number; amount: number }> = [];
         for (const r of plan.rows) {
             await qr.query(
                 `INSERT INTO loan_repayment_ledger
@@ -289,10 +290,15 @@ export class LoanRepaymentHoldService {
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'CASH')`,
                 [hold.mbno, hold.loancaseno, hold.loantype, today, r.month, r.year, r.amount, r.principal, r.interest, r.penal,
                     r.monthsOverdue, receiptNo, r.narration, postedBy]);
-            await qr.query(
-                `UPDATE demand_master SET balance_for_month = GREATEST(0, balance_for_month - $1)
-                  WHERE mbno = $2 AND demand_for_month = $3 AND demand_for_year = $4`,
+            // what the open demand really went down by is kept, so a reversal can give back exactly that
+            const cut = await qr.query(
+                `UPDATE demand_master d SET balance_for_month = GREATEST(0, d.balance_for_month - $1)
+                   FROM (SELECT ctid AS c, balance_for_month AS b FROM demand_master
+                          WHERE mbno = $2 AND demand_for_month = $3 AND demand_for_year = $4 FOR UPDATE) o
+                  WHERE d.ctid = o.c RETURNING (o.b - d.balance_for_month)::float AS cut`,
                 [r.principal + r.interest, hold.mbno, r.month, r.year]);
+            const cutRow = (Array.isArray(cut?.[0]) ? cut[0] : cut)?.[0];
+            demandCuts.push({ month: r.month, year: r.year, amount: num(cutRow?.cut) });
         }
 
         // 2. loan account balance, member loan balance, RD lien
@@ -306,7 +312,7 @@ export class LoanRepaymentHoldService {
                 ? `UPDATE member_balances SET emergency_loan_balance = GREATEST(0, COALESCE(emergency_loan_balance, 0) - $1) WHERE mbno = $2`
                 : `UPDATE member_balances SET regularloan = GREATEST(0, COALESCE(regularloan, 0) - $1) WHERE mbno = $2`,
             [plan.principal, hold.mbno]);
-        await this.loanRepayment.releaseRdLienIfClosed(qr, hold.loancaseno, hold.mbno, hold.loantype, postedBy, 'LOAN FULLY REPAID');
+        await this.loanRepayment.releaseRdLienIfClosed(qr, hold.loancaseno, hold.mbno, hold.loantype, postedBy, `LOAN FULLY REPAID ${voucherNo}`);
 
         // 3. general ledger + cash book (all of it is cash / bank received; no RD or Share is touched)
         await lockLedgerIds(qr);
@@ -346,13 +352,61 @@ export class LoanRepaymentHoldService {
                 [code, text, mode === 'C' ? amt : 0, mode === 'C' ? 0 : amt, today, voucherNo, postedBy]);
         }
 
-        await qr.query(`UPDATE loan_repayment_holds SET status = 'POSTED', passed_at = NOW() WHERE id = $1`, [hold.id]);
+        await qr.query(`UPDATE loan_repayment_holds SET status = 'POSTED', passed_at = NOW(), plan = $2::jsonb WHERE id = $1`, [hold.id, JSON.stringify({ ...plan, demandCuts })]);
         this.logger.log(`Loan repayment ${voucherNo} passed: loan ${hold.loancaseno}, principal ${plan.principal}, interest ${plan.interest}, penal ${plan.penal}`);
         return {
             voucherNo, loancaseno: hold.loancaseno, amount: plan.amount,
             principal: plan.principal, interest: plan.interest, penal: plan.penal,
             newBalance: round2(Math.max(0, num(loan.balance) - plan.principal)),
         };
+    }
+
+    /**
+     * ES-558: undoes a passed repayment, inside the caller's transaction: the loan, member and demand balances get back exactly what
+     * Pass took, the repayment rows, ledger rows and cash book lines of the voucher go, and the repayment waits in Past Transaction
+     * again (it can be passed once more, or rejected). Only the LAST payment on a loan can be reversed: how a later payment was split
+     * into penalty, interest and principal depended on this one.
+     */
+    async reverseInTransaction(qr: QueryRunner, voucherNo: string) {
+        const hold = await this.getByVoucher(qr, voucherNo, true);
+        if (!hold || hold.status !== 'POSTED') throw new BadRequestException(`Loan repayment ${voucherNo} is not a posted repayment, so it cannot be reversed.`);
+        const plan: RepaymentPlan & { demandCuts?: Array<{ month: number; year: number; amount: number }> } = typeof hold.plan === 'string' ? JSON.parse(hold.plan) : hold.plan;
+        const pending = await this.getPendingForLoan(hold.mbno, hold.loancaseno, qr);
+        if (pending) throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed while repayment ${pending.voucher_no} of the same loan is waiting in Past Transaction. Pass or reject it first.`);
+
+        const key = [hold.mbno, hold.loancaseno, hold.loantype];
+        const receiptNo = hold.receipt_no || voucherNo;
+        const own = await qr.query(
+            `SELECT id FROM loan_repayment_ledger WHERE mbno = $1 AND loancaseno::text = $2 AND loantype = $3 AND receipt_no = $4 ORDER BY id`, [...key, receiptNo]);
+        if (own.length !== plan.rows.length) {
+            throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed: ${own.length} repayment row(s) found for receipt ${receiptNo}, ${plan.rows.length} were posted.`);
+        }
+        const ids = own.map((r: any) => Number(r.id));
+        const later = await qr.query(
+            `SELECT receipt_no FROM loan_repayment_ledger WHERE mbno = $1 AND loancaseno::text = $2 AND loantype = $3 AND id > $4 AND NOT (id = ANY($5::int[])) ORDER BY id DESC LIMIT 1`,
+            [...key, ids[0], ids]);
+        if (later.length > 0) {
+            throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed: loan ${hold.loancaseno} has a later payment (${later[0].receipt_no || 'no receipt number'}). Reverse that one first.`);
+        }
+
+        await this.loanRepayment.giveBackLoanPrincipal(qr, voucherNo, { mbno: hold.mbno, loancaseno: hold.loancaseno, loantype: hold.loantype, principal: plan.principal });
+        const lt = String(hold.loantype || '').toUpperCase();
+        const col = ['ELN', 'ALN', 'A', 'E', 'EMR', 'ADD'].includes(lt) || lt.includes('EMERGENCY') ? 'emergency_loan_balance' : 'regularloan';
+        await qr.query(`UPDATE member_balances SET ${col} = COALESCE(${col}, 0) + $1 WHERE mbno = $2`, [plan.principal, hold.mbno]);
+        // a repayment passed before the reductions were kept gets its rows' own figures back, never above the month's demand
+        const cuts = plan.demandCuts ?? plan.rows.map(r => ({ month: r.month, year: r.year, amount: round2(r.principal + r.interest) }));
+        for (const c of cuts) {
+            if (!(c.amount > 0)) continue;
+            await qr.query(
+                `UPDATE demand_master SET balance_for_month = LEAST(COALESCE(totaldemand, 0), COALESCE(balance_for_month, 0) + $1)
+                  WHERE mbno = $2 AND demand_for_month = $3 AND demand_for_year = $4 AND COALESCE(demand_posted, 'N') <> 'Y'`,
+                [c.amount, hold.mbno, c.month, c.year]);
+        }
+        await qr.query(`DELETE FROM loan_repayment_ledger WHERE id = ANY($1::int[])`, [ids]);
+        await qr.query(`DELETE FROM ledger WHERE receipt_vchr_no = $1`, [voucherNo]);
+        await qr.query(`DELETE FROM tblcashbook WHERE voucher_no = $1`, [voucherNo]);
+        await qr.query(`UPDATE loan_repayment_holds SET status = 'PENDING', passed_at = NULL WHERE id = $1`, [hold.id]);
+        return { voucherNo, loancaseno: hold.loancaseno, principal: plan.principal, interest: plan.interest, penal: plan.penal };
     }
 
     /** Voucher deleted / rejected in Past Transaction: the repayment is cancelled, nothing was posted. */

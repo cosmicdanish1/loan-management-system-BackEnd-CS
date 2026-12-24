@@ -1,3 +1,4 @@
+import { ensureRdMonthlyAmount, RD_FROM_IMPORT } from './rd-demand-instalment.util';
 import { Injectable, Logger, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { DataSource, QueryRunner } from 'typeorm';
 import { randomUUID } from 'crypto';
@@ -688,7 +689,7 @@ export class DemandImportService implements OnModuleInit {
         return cmp.strictIssues.length > 0 ? cmp.strictIssues.join('; ') : null;
     }
 
-    /** loan balance per member and loan kind (RLN / ALN), keyed "mbno|KIND" */
+    /** loan balance per member and loan kind (RLN / ALN / ELN), keyed "mbno|KIND" */
     private async loanBalancesFor(runner: { query: (sql: string, p?: any[]) => Promise<any> }, memberIds: string[]): Promise<Map<string, number>> {
         const out = new Map<string, number>();
         const ids = [...new Set(memberIds)];
@@ -709,9 +710,13 @@ export class DemandImportService implements OnModuleInit {
             problems.push('INTT (interest) is given without an R/LOAN or E/LOAN amount, so it cannot be tied to a loan');
         }
         const rlnHeld = loanBalance.get(`${r.memberId}|RLN`) ?? 0;
-        const alnHeld = loanBalance.get(`${r.memberId}|ALN`) ?? 0;
+        // ES-1043: the file has one E/LOAN column. The posting gives it to the emergency loan (ALN), or to the Loan Against RD (ELN)
+        // when the member has no emergency loan, so the same loan is the limit here.
+        const emergencyHeld = loanBalance.get(`${r.memberId}|ALN`) ?? 0;
+        const alnHeld = emergencyHeld > 0 ? emergencyHeld : loanBalance.get(`${r.memberId}|ELN`) ?? 0;
+        const alnName = emergencyHeld > 0 || alnHeld === 0 ? 'emergency loan' : 'Loan Against RD';
         if (Number(r.rlnAmount) > rlnHeld + 0.005) problems.push(`R/LOAN ₹${r.rlnAmount} is more than the member's regular loan balance ₹${rlnHeld.toFixed(2)}`);
-        if (Number(r.alnAmount) > alnHeld + 0.005) problems.push(`E/LOAN ₹${r.alnAmount} is more than the member's emergency loan balance ₹${alnHeld.toFixed(2)}`);
+        if (Number(r.alnAmount) > alnHeld + 0.005) problems.push(`E/LOAN ₹${r.alnAmount} is more than the member's ${alnName} balance ₹${alnHeld.toFixed(2)}`);
         return problems;
     }
 
@@ -865,24 +870,14 @@ export class DemandImportService implements OnModuleInit {
                     );
                 }
 
-                // The RD/CD figure of the file is the operator's own record of what
-                // the member actually paid this month — per the user's
-                // explicit instruction, recorded exactly as given, with NO
-                // auto-calculation or validation against the member's
-                // configured monthly amount. A blank/zero value means
-                // "didn't pay via this import" (possibly paid at the counter
-                // instead, or genuinely missed) — nothing is written for it,
-                // rather than recording a misleading paid_amount=0 row.
-                if (row.cdAmount > 0) {
-                    await this.recordRdInstallmentFromImport(queryRunner, row.memberId, month, year, row.cdAmount);
-                } else {
-                    // ES-834: a corrected re-import with no RD/CD figure takes back the instalment an earlier import of this month recorded
-                    // (only the row written by an import, never one paid at the counter)
-                    await queryRunner.query(
-                        `DELETE FROM rd_installment_ledger WHERE mbno = $1 AND installment_month = $2 AND installment_year = $3 AND narration = 'Collected via demand import'`,
-                        [row.memberId, month, year],
-                    );
-                }
+                // ES-834: the file only says what the payroll is asked to recover. The RD/CD instalment is recorded as paid when the
+                // month is really posted (Updation / Ledger Posting), not here. An instalment an older version recorded at import for
+                // this still unposted month is taken back (never one paid at the counter); the member's monthly amount is set as before.
+                await queryRunner.query(
+                    `DELETE FROM rd_installment_ledger WHERE mbno = $1 AND installment_month = $2 AND installment_year = $3 AND narration = $4`,
+                    [row.memberId, month, year, RD_FROM_IMPORT],
+                );
+                if (row.cdAmount > 0) await ensureRdMonthlyAmount(queryRunner, row.memberId, month, year, row.cdAmount, this.logger);
                 saved++;
                 savedRows.push(row);
                 record(row, 'SAVED', null);
@@ -934,78 +929,5 @@ export class DemandImportService implements OnModuleInit {
         } finally {
             await queryRunner.release();
         }
-    }
-
-    /** Writes one member's RD/CD figure into rd_installment_ledger as a
-     *  PAID installment for the given calendar month/year — the amount is
-     *  used exactly as given (no auto-calculation), matching the user's
-     *  explicit instruction that the operator's Excel figure is the source
-     *  of truth. Upserts so re-importing a corrected file for the same
-     *  month updates rather than duplicates. */
-    private async recordRdInstallmentFromImport(
-        queryRunner: QueryRunner,
-        mbno: string,
-        month: number,
-        year: number,
-        amount: number,
-    ): Promise<void> {
-        const dueDate = new Date(year, month - 1, 5);
-
-        const yearRows = await queryRunner.query(
-            `SELECT yearcode FROM yearend WHERE start_date <= $1 AND end_date >= $1 LIMIT 1`,
-            [dueDate],
-        );
-        if (!yearRows[0]) {
-            this.logger.warn(`No financial year found covering ${month}/${year} — RD installment for member ${mbno} was NOT recorded`);
-            return;
-        }
-        const yearcode = yearRows[0].yearcode;
-
-        // expected_amount is informational (used by the pattern engine to
-        // judge on-time vs. shortfall) — it comes from the member's
-        // configured monthly amount, never from this import. If nothing is
-        // configured yet, the paid amount stands in for it so an
-        // unconfigured member is never unfairly flagged as underpaid.
-        const configRows = await queryRunner.query(
-            `SELECT monthly_rd_amount FROM rd_member_config
-             WHERE mbno = $1 AND yearcode = $2 AND effective_from_date <= $3
-             ORDER BY effective_from_date DESC, id DESC LIMIT 1`,
-            [mbno, yearcode, dueDate],
-        );
-        const expectedAmount = configRows[0] ? Number(configRows[0].monthly_rd_amount) : amount;
-
-        // ES-574: a member whose RD/CD arrives through the monthly demand and who has no monthly amount for this
-        // financial year gets one now, from this first amount, effective from this month. An amount that is already set
-        // (even one that starts in a later month) is never changed by an import.
-        if (!configRows[0]) {
-            const anyConfig = await queryRunner.query(
-                `SELECT 1 FROM rd_member_config WHERE mbno = $1 AND yearcode = $2 LIMIT 1`,
-                [mbno, yearcode],
-            );
-            if (anyConfig.length === 0) {
-                await queryRunner.query(
-                    `INSERT INTO rd_member_config (mbno, yearcode, monthly_rd_amount, effective_from_date, set_by)
-                     VALUES ($1, $2, $3, $4::date, 'DEMAND IMPORT')`,
-                    [mbno, yearcode, amount, `${year}-${String(month).padStart(2, '0')}-01`],
-                );
-            }
-        }
-
-        // due_date/paid_date are DATE columns — pass 'YYYY-MM-DD' strings,
-        // never the raw Date object (node-postgres serializes a JS Date
-        // into a date column via UTC components, silently losing a day for
-        // any positive UTC offset — the same bug already found and fixed in
-        // rd-balance-events.service.ts's appendEvent()).
-        const dueDateStr = toDateOnlyString(dueDate);
-        await queryRunner.query(
-            `INSERT INTO rd_installment_ledger
-                (mbno, yearcode, installment_month, installment_year, due_date, expected_amount, paid_amount, paid_date, is_arrear_clearance, narration)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $5, false, 'Collected via demand import')
-             ON CONFLICT (mbno, yearcode, installment_month, installment_year) DO UPDATE SET
-                paid_amount = EXCLUDED.paid_amount,
-                paid_date = EXCLUDED.paid_date,
-                narration = EXCLUDED.narration`,
-            [mbno, yearcode, month, year, dueDateStr, expectedAmount, amount],
-        );
     }
 }

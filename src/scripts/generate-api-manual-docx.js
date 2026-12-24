@@ -221,7 +221,7 @@ const children = [];
 // Cover page
 children.push(new Paragraph({ spacing: { before: 1600 }, children: [] }));
 children.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 24, color: COLORS.teal } }, spacing: { after: 200 }, children: [] }));
-children.push(new Paragraph({ alignment: AlignmentType.LEFT, spacing: { after: 60 }, children: [new TextRun({ text: 'The Kova Studio', size: 26, color: COLORS.teal, bold: true, font: BODY, characterSpacing: 20 })] }));
+children.push(new Paragraph({ alignment: AlignmentType.LEFT, spacing: { after: 60 }, children: [new TextRun({ text: 'Kova', size: 26, color: COLORS.teal, bold: true, font: BODY, characterSpacing: 20 })] }));
 children.push(new Paragraph({ children: [new TextRun({ text: 'Loan Management System', size: 64, bold: true, color: COLORS.navy, font: BODY })] }));
 children.push(new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: 'API Reference & Usage Manual', size: 40, color: COLORS.grayText, font: BODY })] }));
 children.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: COLORS.hair } }, spacing: { after: 240 }, children: [] }));
@@ -327,7 +327,7 @@ tags.forEach((tag, ti) => {
 
 // -------- assemble & write -----------------------------------------------
 const document = new Document({
-  creator: 'The Kova Studio',
+  creator: 'Kova',
   title: 'LMS API Reference & Usage Manual',
   description: 'Auto-generated API documentation',
   features: { updateFields: true },

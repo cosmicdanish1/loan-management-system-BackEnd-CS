@@ -1,3 +1,4 @@
+import { assertDemandYear } from '../demand-year.util';
 import { BadRequestException, ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -42,10 +43,8 @@ export class DemandGenerationService {
         if (!monthNum) {
             throw new BadRequestException(`Invalid month '${dto.month}'. Use JAN to DEC.`);
         }
-        const thisYear = new Date().getFullYear();
-        if (!yearNum || yearNum < thisYear - 5 || yearNum > thisYear + 10) {
-            throw new BadRequestException(`Invalid year '${dto.year}'. Use a 4-digit year between ${thisYear - 5} and ${thisYear + 10}.`);
-        }
+        if (!yearNum) throw new BadRequestException(`Invalid year '${dto.year}'. Use a 4-digit year.`);
+        assertDemandYear(yearNum); // ES-902: the same years as Import
 
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();

@@ -51,8 +51,9 @@ describe('loan lookups by case number (ES-391)', () => {
   afterEach(() => jest.restoreAllMocks());
   const two = [{ loancaseno: '55', mbno: '9', loantype: 'RLN' }, { loancaseno: '55', mbno: '5', loantype: 'RLN' }];
   it('without a member an ambiguous case number is not guessed; with one the member is a bound parameter', async () => {
-    expect(await mk(two).svc.getMemberLoanFromMaster('55')).toBeNull();
-    expect(await mk(two).svc.getMemberLoanFromPending('55')).toBeNull();
+    // ES-906: it says that the member number is needed instead of answering "nothing found"
+    await expect(mk(two).svc.getMemberLoanFromMaster('55')).rejects.toThrow(/2 members; the member number is required/);
+    await expect(mk(two).svc.getMemberLoanFromPending('55')).rejects.toThrow(/member number is required/);
     const t = mk([two[1]]); expect(await t.svc.getMemberLoanFromMaster('55', '5')).toMatchObject({ memberNo: '5' });
     expect(t.ds.query.mock.calls[0][1]).toEqual(['55', '5', null]); // ES-945: loan type slot
   });

@@ -1,3 +1,4 @@
+import { withDeadlockRetry } from '../shared/utils/deadlock-retry';
 import { RequireMenuAction } from '../auth/guards/menu-right.guard';
 import { Controller, Get, Post, Body, UseGuards, Request } from '@nestjs/common';
 import { CompulsoryDepositService } from './services-v2/compulsory-deposit.service';
@@ -35,7 +36,7 @@ export class CompulsoryDepositController {
     @ApiOperation({ summary: "Bulk CD charge: debit each member's Compulsory Deposit, credit the head (RD/CD Transaction Legacy)" })
     async postCharge(@Body() dto: PostCDTransactionDto, @Request() req: any) {
         const username = req.user?.username || 'admin';
-        return this.cdService.postCDInterestAction(dto, username, 'charge');
+        return withDeadlockRetry(() => this.cdService.postCDInterestAction(dto, username, 'charge'));
     }
 
     @RequireMenuAction('COMPULSORY_DEPOSIT_TRANSACTION') // ES-464
@@ -43,6 +44,6 @@ export class CompulsoryDepositController {
     @ApiOperation({ summary: 'Execute bulk CD interest/incentive posting' })
     async postCD(@Body() dto: PostCDTransactionDto, @Request() req: any) {
         const username = req.user?.username || 'admin';
-        return this.cdService.postCDInterestAction(dto, username);
+        return withDeadlockRetry(() => this.cdService.postCDInterestAction(dto, username));
     }
 }

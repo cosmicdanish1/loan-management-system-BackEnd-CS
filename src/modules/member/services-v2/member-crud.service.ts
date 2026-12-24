@@ -633,34 +633,46 @@ export class MemberCrudService {
             const o = await this.dataSource.query(`SELECT 1 FROM division_master WHERE officeno::text = $1 LIMIT 1`, [office]);
             if (!o || o.length === 0) problems.push({ field: 'officeno', label: 'Office', code: 'OFFICE_UNKNOWN', message: `Office "${office}" does not exist.` });
         }
-        for (const [field, label] of [['aadharno', 'Aadhaar number'], ['pan_no', 'PAN']] as const) {
-            const v = String(d?.[field] ?? '').trim();
-            if (!v || (existing && String(existing[field] ?? '').trim().toUpperCase() === v.toUpperCase())) continue;
-            const dup = await this.dataSource.query(
-                `SELECT mbno FROM member_master WHERE upper(btrim(${field})) = upper($1) AND ($2::text IS NULL OR mbno::text <> $2) LIMIT 1`,
-                [v, mbno],
-            );
-            if (dup?.length) problems.push({ field, label, code: 'FIELD_DUPLICATE', message: `This ${label} is already registered to member ${dup[0].mbno}.` });
-        }
-        // ES-886: one mobile number belongs to one member. Only a new or changed number is checked, so members already
-        // stored with a shared number can still be edited (untouched phone is never compared).
-        {
-            const digits = String(d?.phoneno ?? '').replace(/\D/g, '');
-            const oldDigits = String(existing?.phoneno ?? '').replace(/\D/g, '');
-            if (digits.length >= 10 && (!existing || digits !== oldDigits)) {
-                const dup = await this.dataSource.query(
-                    `SELECT mbno FROM member_master WHERE regexp_replace(COALESCE(phoneno, ''), '\\D', '', 'g') = $1 AND ($2::text IS NULL OR mbno::text <> $2) LIMIT 1`,
-                    [digits, mbno],
-                );
-                if (dup?.length) problems.push({ field: 'phoneno', label: 'Phone number', code: 'FIELD_DUPLICATE', message: `This mobile number is already registered to member ${dup[0].mbno}. Two members cannot share one mobile number.` });
-            }
-        }
+        problems.push(...await this.findTakenIdentity(this.dataSource, d, existing, mbno));
         // ES-883: the Active switch must not change a member's status silently; Member Status keeps the reason and the history
         const flagOf = (v: any): string => { const s = String(v ?? '').trim().toUpperCase(); return s === '1' ? 'Y' : s === '0' ? 'N' : s; };
         // a member stored with no flag at all (blank) may still be given one, which repairs the row
         if (existing && flagOf(d?.isactive) !== '' && flagOf(existing.isactive) !== '' && flagOf(d.isactive) !== flagOf(existing.isactive)) {
             problems.push({ field: 'isactive', label: 'Active flag', code: 'USE_MEMBER_STATUS', message: 'Active / Inactive cannot be changed here. Use the Member Status window, which records the reason and the history.' });
         }
+        if (problems.length) {
+            throw new BadRequestException({ statusCode: 400, error: 'Bad Request', code: 'VALIDATION_FAILED', message: problems.map((p) => p.message), errors: problems });
+        }
+    }
+
+    /** ES-886: Aadhaar, PAN and mobile number belong to one member. Only a new or changed value is checked, so members already stored with a shared one stay editable. */
+    private async findTakenIdentity(runner: { query: (sql: string, params?: any[]) => Promise<any> }, d: any, existing: any, mbno: string | null): Promise<any[]> {
+        const taken: any[] = [];
+        for (const [field, label] of [['aadharno', 'Aadhaar number'], ['pan_no', 'PAN']] as const) {
+            const v = String(d?.[field] ?? '').trim();
+            if (!v || (existing && String(existing[field] ?? '').trim().toUpperCase() === v.toUpperCase())) continue;
+            const dup = await runner.query(
+                `SELECT mbno FROM member_master WHERE upper(btrim(${field})) = upper($1) AND ($2::text IS NULL OR mbno::text <> $2) LIMIT 1`,
+                [v, mbno],
+            );
+            if (dup?.length) taken.push({ field, label, code: 'FIELD_DUPLICATE', message: `This ${label} is already registered to member ${dup[0].mbno}.` });
+        }
+        const digits = String(d?.phoneno ?? '').replace(/\D/g, '');
+        const oldDigits = String(existing?.phoneno ?? '').replace(/\D/g, '');
+        if (digits.length >= 10 && (!existing || digits !== oldDigits)) {
+            const dup = await runner.query(
+                `SELECT mbno FROM member_master WHERE regexp_replace(COALESCE(phoneno, ''), '\\D', '', 'g') = $1 AND ($2::text IS NULL OR mbno::text <> $2) LIMIT 1`,
+                [digits, mbno],
+            );
+            if (dup?.length) taken.push({ field: 'phoneno', label: 'Phone number', code: 'FIELD_DUPLICATE', message: `This mobile number is already registered to member ${dup[0].mbno}. Two members cannot share one mobile number.` });
+        }
+        return taken;
+    }
+
+    /** ES-1293: saves that arrive together all pass the check above, so it is repeated inside the save's own transaction, one save at a time. */
+    private async assertIdentityStillFree(runner: QueryRunner, d: any, existing: any, mbno: string | null): Promise<void> {
+        await runner.query(`SELECT pg_advisory_xact_lock(hashtext('member.identity'))`);
+        const problems = await this.findTakenIdentity(runner, d, existing, mbno);
         if (problems.length) {
             throw new BadRequestException({ statusCode: 400, error: 'Bad Request', code: 'VALIDATION_FAILED', message: problems.map((p) => p.message), errors: problems });
         }
@@ -731,6 +743,7 @@ export class MemberCrudService {
                 await updateRunner.startTransaction();
                 let updatedRows: any[];
                 try {
+                await this.assertIdentityStillFree(updateRunner, memberData, existing, String(memberData.mbno).trim());
                 const result = await updateRunner.query(updateQuery, [
                     memberData.mbno, m.prefix, m.f_name, m.m_name,
                     m.l_name, m.sex, m.desig, m.present_address,
@@ -786,6 +799,7 @@ export class MemberCrudService {
                 await queryRunner.connect();
                 await queryRunner.startTransaction();
                 try {
+                    await this.assertIdentityStillFree(queryRunner, memberData, null, null);
                     // ES-887: the number is taken inside the transaction, so a failed save hands it back (no gaps)
                     const memberNumber = await this.sequenceGenerator.generateNextMemberNumber(queryRunner);
                     // BUG FIX 2: INSERT was missing aadharno, phoneno, pan_no, frs_no,

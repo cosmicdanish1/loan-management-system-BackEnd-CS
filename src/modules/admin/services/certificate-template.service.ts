@@ -57,18 +57,9 @@ export class CertificateTemplateService {
             relations: ['fields'],
         });
 
+        // ES-1136: "default" means the one marked as default. Another template of that type is not the default, so say there is none.
         if (!template) {
-            // Fallback to the first one available for this type if no default is marked
-            const fallback = await this.templateRepository.findOne({
-                where: { accountType },
-                relations: ['fields'],
-                order: { createdAt: 'ASC' },
-            });
-
-            if (!fallback) {
-                throw new NotFoundException(`No certificate templates found for account type ${accountType}`);
-            }
-            return fallback;
+            throw new NotFoundException(`No default certificate template is set for account type ${accountType}`);
         }
 
         return template;

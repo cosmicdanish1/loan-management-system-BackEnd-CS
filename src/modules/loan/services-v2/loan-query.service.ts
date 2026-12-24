@@ -3,7 +3,8 @@ import { loanHeadOpeningSql } from '../loan-opening-balance';
 import { DataSource } from 'typeorm';
 import { CalculationService } from '../../utility/services/calculation.service';
 import { installmentDueMonth } from './loan-rb-schedule.util';
-import { assertOneOpenLoanType } from './loan-case-pick';
+import { getWorkingDateText, systemDateText } from '../../shared/utils/posting-date';
+import { assertOneMember, assertOneOpenLoanType } from './loan-case-pick';
 import { logCaught } from '../../../common/logging/log-caught';
 import { buildInstalmentPlan } from './emi-chart-rows.util';
 
@@ -48,12 +49,9 @@ export class LoanQueryService {
             const result = await this.dataSource.query(query, [loanCaseNo, memberNo ?? null, loantype || null]);
             assertOneOpenLoanType(result, loanCaseNo, memberNo, loantype); // ES-945
 
+            assertOneMember(result, loanCaseNo, memberNo); // ES-906
             if (result.length === 0) {
                 return null;
-            }
-            if (memberNo === undefined || memberNo === null || memberNo === '') {
-                const members = new Set(result.map((r: any) => String(r.mbno)));
-                if (members.size > 1) return null;
             }
 
             const loan = result[0];
@@ -98,12 +96,9 @@ export class LoanQueryService {
 
             const result = await this.dataSource.query(query, [loanCaseNo, memberNo ?? null]);
 
+            assertOneMember(result, loanCaseNo, memberNo); // ES-906
             if (result.length === 0) {
                 return null;
-            }
-            if (memberNo === undefined || memberNo === null || memberNo === '') {
-                const members = new Set(result.map((r: any) => String(r.mbno)));
-                if (members.size > 1) return null;
             }
 
             const loan = result[0];
@@ -433,6 +428,7 @@ export class LoanQueryService {
             `;
 
             const loanResult = await this.dataSource.query(loanQuery, [loanCaseNo, scope?.mbno ?? null, scope?.loantype || null]);
+            assertOneMember(loanResult, loanCaseNo, scope?.mbno); // ES-906
             assertOneOpenLoanType(loanResult, loanCaseNo, scope?.mbno, scope?.loantype); // ES-945
 
             if (loanResult.length === 0) {
@@ -440,6 +436,10 @@ export class LoanQueryService {
             }
 
             const loanMaster = loanResult[0];
+
+            // ES-744: "overdue" is judged on the Day-End working date, like the penalty and repayment figures, not on the server clock
+            const workDay = (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText();
+            const asOfDay = new Date(`${String(workDay).slice(0, 10)}T00:00:00`);
 
             // Use the due-month frozen with this loan's active agreement when
             // available. This is the source used by repayment/closure status;
@@ -530,7 +530,7 @@ export class LoanQueryService {
                 if (status !== 'Paid' && loanIsClosed) {
                     // Repaid early or closed into a new agreement: nothing is owed on it any more.
                     status = 'Closed';
-                } else if (status === 'Pending' && dueDate < new Date()) {
+                } else if (status === 'Pending' && dueDate < asOfDay) {
                     // If due date is past and status is pending, mark as overdue
                     status = 'Overdue';
                 }

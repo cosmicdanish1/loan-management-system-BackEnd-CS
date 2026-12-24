@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, MoreThan, Repository } from 'typeorm';
 import { AuditLogService } from '../../common/logging/audit.service';
 import { AlertBridge } from '../alerts/alert-bridge';
-import { KovaAccess, KovaStrike } from './entities/kova-guard.entities';
+import { KovaAccess, KovaStrike } from './entities/kova-guard.entity';
 import { GuardHit, STANDARD_REFUSAL, isOffTopic, screenQuestion } from './kova-guard-rules';
 import { maskIdentifiers } from './kova-similarity';
 

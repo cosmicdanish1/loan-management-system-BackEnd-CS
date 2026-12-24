@@ -1,5 +1,8 @@
-import { IsString, IsBoolean, IsArray, ValidateNested, IsOptional, IsInt, IsNotEmpty, MaxLength, Min, Max, Matches } from 'class-validator';
+import { IsString, IsBoolean, IsArray, ValidateNested, IsOptional, IsInt, IsNotEmpty, MaxLength, Min, Max, IsIn } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
+
+/** The account types the certificate settings window offers. */
+export const CERTIFICATE_ACCOUNT_TYPES = ['FIXED_DEPOSIT', 'RECURRING_DEPOSIT', 'SHARE'];
 
 export class CertificateFieldDto {
     @Type(() => Number)
@@ -51,7 +54,7 @@ export class CreateCertificateTemplateDto {
     @IsString()
     @IsNotEmpty()
     @MaxLength(20)
-    @Matches(/^[A-Za-z0-9_ -]+$/, { message: 'accountType may contain letters, digits, space, - and _ only' })
+    @IsIn(CERTIFICATE_ACCOUNT_TYPES, { message: `accountType must be one of: ${CERTIFICATE_ACCOUNT_TYPES.join(', ')}` }) // ES-1119
     accountType: string;
 
     @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value), { toClassOnly: true })

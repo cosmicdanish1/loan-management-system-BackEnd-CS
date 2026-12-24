@@ -967,7 +967,7 @@ export class LoanReagreementService {
             `SELECT penalrate, rate_override_reason FROM loan_pending WHERE loancaseno::text = $1 AND application_kind = 'REAGREEMENT' LIMIT 1`,
             [String(newCase)]);
         if (lpOverride[0] && lpOverride[0].penalrate !== null && String(lpOverride[0].rate_override_reason ?? '').trim() !== '') {
-            await qr.query(`ALTER TABLE loan_master ADD COLUMN IF NOT EXISTS penal_override numeric(6,2)`); // ES-1001: idempotent, as the migration
+            // ES-1001: the column is made sure of at server start (Pass service), never inside this transaction
             await qr.query(`UPDATE loan_master SET penal_override = $1 WHERE mbno = $3 AND loancaseno::text = $2 AND loantype = $4`, [num(lpOverride[0].penalrate), String(newCase), mbno, ra.loantype]); // ES-1001: member + type too
         }
 

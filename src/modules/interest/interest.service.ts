@@ -992,12 +992,8 @@ export class InterestService implements OnModuleInit {
     if (inTransaction && !held) { held = new Set<string>(); this.lockedKeysByManager.set(manager, held); }
     const key = `${table}.${col}`;
     if (!held?.has(key)) {
-      await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [key]);
+      await lockNextId(manager, table, col); // the shared helper: same keys and same lock order as every other posting (ES-445)
       held?.add(key);
-    }
-    if (table === 'ledger' && !held?.has('@shared-ledger-ids')) {
-      await lockLedgerIds(manager); // ES-445: the one shared ledger id lock
-      held?.add('@shared-ledger-ids');
     }
     const res = await manager.query(`SELECT COALESCE(MAX(${col}), 0) + 1 as next_id FROM ${table}`);
     return parseInt(res[0].next_id);
@@ -1276,6 +1272,7 @@ export class InterestService implements OnModuleInit {
         if (offset + 200 >= page.total) break;
       }
     } else {
+      // refused here while the year is still running (YEAR_NOT_ENDED), before any member is touched
       const res = await this.rdClosing.closeFinancialYear(yearcode, username);
       for (const r of res.succeeded) {
         const interest = Number(r.totalInterestCredited || 0);

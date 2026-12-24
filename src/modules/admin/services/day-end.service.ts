@@ -101,6 +101,21 @@ export class DayEndService implements OnModuleInit {
     return Array.isArray(res?.[0]) ? res[0].length : (Array.isArray(res) ? res.length : 0);
   }
 
+  /**
+   * ES-1014: PENDING vouchers that closing `day` would strand: dated on it, or on a date after the last closed day (a holiday
+   * that was skipped). Vouchers of a day that is already closed are left out: closing one more day changes nothing for them.
+   */
+  private async pendingVouchersOfOpenDay(
+    runner: { query: (sql: string, params?: any[]) => Promise<any> }, day: string,
+  ): Promise<{ count: number; sample: string[] }> {
+    const rows = await runner.query(
+      `SELECT "voucherNumber" AS v, COUNT(*) OVER ()::int AS n FROM vouchers
+        WHERE status = 'PENDING' AND "voucherDate"::date <= $1::date
+          AND "voucherDate"::date > COALESCE((SELECT MAX(working_date::date) FROM getworkingdate WHERE dayend_flag = 'Y' AND working_date::date < $1::date), DATE '1900-01-01')
+        ORDER BY "voucherNumber" LIMIT 5`, [day]);
+    return { count: Number(rows?.[0]?.n) || 0, sample: (rows ?? []).map((r: any) => String(r.v)) };
+  }
+
   async initiateDayEnd(
     initiateDayEndDto: InitiateDayEndDto,
     userId: number,
@@ -172,6 +187,17 @@ export class DayEndService implements OnModuleInit {
         );
         if (closed.length > 0) {
           throw new BadRequestException(`${processDate.toDateString()} is already closed by Day-End.`);
+        }
+      }
+
+      // ES-1014: a voucher of this day that is still PENDING can never be passed once the day is closed, so the person closing
+      // the day must say that they have seen it. The unattended 11:30 PM job (user 0) has nobody to ask: it closes and logs.
+      const pending = await this.pendingVouchersOfOpenDay(queryRunner, localDateText(processDate));
+      if (pending.count > 0) {
+        const text = `${pending.count} voucher(s) of ${localDateText(processDate)} are still pending (${pending.sample.join(', ')}${pending.count > pending.sample.length ? ', ...' : ''})`;
+        if (userId === 0) this.logger.warn(`Automatic day-end closes the day although ${text}.`);
+        else if (initiateDayEndDto?.confirmPendingVouchers !== true) {
+          throw new BadRequestException(`${text}. After the day is closed they can no longer be passed. Pass or reject them first, or confirm that the day should be closed anyway.`);
         }
       }
 
@@ -336,9 +362,11 @@ export class DayEndService implements OnModuleInit {
       const totalDebit = await this.calculateTodayDebits(workingDate);
       const closingBalance = openingBalance + totalCredit - totalDebit;
       const reconciliation = await this.cashReconciliation(currentRow?.d ?? systemDateText());
+      const pendingVouchers = await this.pendingVouchersOfOpenDay(this.dataSource, currentRow?.d ?? systemDateText()); // ES-1014
 
       return {
         reconciliation,
+        pendingVouchers,
         // ES-625: read as text. toISOString() on a local-midnight Date printed the day BEFORE the open day.
         date: currentRow?.d ?? systemDateText(),
         openingBalance: Number(openingBalance.toFixed(2)),

@@ -388,7 +388,7 @@ export class DepositService {
   }
 
   // Interest calculation methods
-  async calculateAndPostInterest(): Promise<void> {
+  async calculateAndPostInterest(asOf: Date = new Date()): Promise<void> {
     // Calculate interest for all active deposits
     const activeFixedDeposits = await this.fixedDepositRepository.find({
       where: { status: 'ACTIVE' },
@@ -399,7 +399,7 @@ export class DepositService {
     });
 
     for (const fd of activeFixedDeposits) {
-      await this.calculateFixedDepositInterest(fd);
+      await this.calculateFixedDepositInterest(fd, asOf);
     }
 
     for (const rd of activeRecurringDeposits) {
@@ -407,8 +407,7 @@ export class DepositService {
     }
   }
 
-  private async calculateFixedDepositInterest(fd: FixedDeposit): Promise<void> {
-    const today = new Date();
+  private async calculateFixedDepositInterest(fd: FixedDeposit, today: Date): Promise<void> {
     const lastCalculationDate = fd.lastInterestCalculationDate || fd.depositDate;
 
     if (lastCalculationDate >= today) return;

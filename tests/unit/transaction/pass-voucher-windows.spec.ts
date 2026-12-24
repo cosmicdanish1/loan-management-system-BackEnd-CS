@@ -42,7 +42,10 @@ const build = (opts: {
   };
   const dataSource: any = { createQueryRunner: jest.fn().mockReturnValue(qr), query: jest.fn().mockResolvedValue([]) };
   const service = new PassTransactionService(
-    dataSource, { getConfigValue: jest.fn() } as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+    dataSource, { getConfigValue: jest.fn() } as any, {} as any, {} as any,
+    // ES-551: a receipt on a loan head also goes to the loan itself; the loan part has its own tests
+    { applyReceiptToLoans: jest.fn(async () => []), undoReceiptOnLoans: jest.fn(async () => undefined), runAfterPaymentHooks: jest.fn(async () => undefined) } as any,
+    {} as any, {} as any,
   );
   return { service, qr, calls };
 };

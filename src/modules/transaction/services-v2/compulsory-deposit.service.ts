@@ -1,3 +1,4 @@
+import { assertRdDebitsKeepLien } from '../../shared/utils/rd-lien-guard';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
 import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
@@ -125,6 +126,7 @@ export class CompulsoryDepositService {
                 }
                 // A charge can not take more than the member holds: the balances are locked and checked before anything is written.
                 if (isCharge) {
+                    await lockLedgerIds(queryRunner); // the id locks come before the balance rows, the order the payroll posting uses
                     const held = await queryRunner.query(
                         `SELECT mbno::numeric AS mbno, COALESCE(compulsory_deposit, 0)::float AS bal FROM member_balances WHERE mbno::numeric = ANY($1::numeric[]) FOR UPDATE`, [memberNos],
                     );
@@ -134,6 +136,8 @@ export class CompulsoryDepositService {
                         const sample = short.slice(0, 10).map((d) => `${d.memberNo} (has ${round2(heldMap.get(Number(d.memberNo)) ?? 0)}, charge ${d.postAmount})`).join(', ');
                         throw new BadRequestException(`The Compulsory Deposit of ${short.length} member(s) is less than the charge: ${sample}${short.length > 10 ? ', ...' : ''}`);
                     }
+                    // ES-1105: RD/CD locked for a Loan Against RD (plus the minimum balance) can not be charged away either
+                    await assertRdDebitsKeepLien(queryRunner, new Map(postingRows.map((d) => [String(Number(d.memberNo)), round2(Number(d.postAmount))])));
                 }
             }
 
@@ -235,8 +239,7 @@ export class CompulsoryDepositService {
     private async getNextId(queryRunner: any, table: string, col: string): Promise<number> {
         // ES-420: lock (held until commit) before reading MAX, with the same key the other posting services use for
         // this table, so two postings at the same moment can not both get the same id.
-        await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${table}.${col}`]);
-        if (table === 'ledger') await lockLedgerIds(queryRunner); // ES-445: the one shared ledger id lock
+        await lockNextId(queryRunner, table, col);
         const res = await queryRunner.query(`SELECT COALESCE(MAX(${col}), 0) + 1 as next_id FROM ${table}`);
         return parseInt(res[0].next_id);
     }

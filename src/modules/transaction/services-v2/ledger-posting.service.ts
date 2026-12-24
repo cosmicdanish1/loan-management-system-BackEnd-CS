@@ -1,4 +1,5 @@
 import { BadRequestException, HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { recordRdInstalmentFromDemand, RD_FROM_POSTING } from './rd-demand-instalment.util';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { notifyLoanPayments } from '../../shared/utils/loan-payment-hooks';
 import { assertPostingDateOpen, postingDateAsDate, resolvePostingDate } from '../../shared/utils/posting-date';
@@ -126,7 +127,7 @@ export class LedgerPostingService implements OnModuleInit {
             // request for the same month waits here, then finds the demands already marked posted and is refused by
             // the amount check, so the month can never be posted twice. The id lock below keeps trans_no/ledgerid unique.
             await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`demand_posting:${monthNum}:${yearNum}`]);
-            await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, ['ledger.trans_no']);
+            await lockNextId(queryRunner, 'ledger', 'trans_no');
             // ES-615: dated on the Day-End working date (or today when Day End > Date settings says so for this window);
             // a closed day or year refuses it.
             const posting = await resolvePostingDate(queryRunner, 'UPDATION_LEDGER_POSTING');
@@ -362,6 +363,8 @@ export class LedgerPostingService implements OnModuleInit {
                 if (!updated[1]) {
                     await queryRunner.query(`INSERT INTO member_balances (mbno, ${part.balanceColumn}) VALUES ($1, $2)`, [row.mbno, amount]);
                 }
+                // ES-834: the RD/CD instalment of the month is paid now that its money is posted (it used to be marked paid at import)
+                if (part.key === 'cd') await recordRdInstalmentFromDemand(queryRunner, row.mbno, monthNum, yearNum, amount, RD_FROM_POSTING, this.logger);
                 total = round2(total + amount);
             }
             if (total > 0) {
@@ -370,6 +373,24 @@ export class LedgerPostingService implements OnModuleInit {
             }
         }
         return { transNo, ledgerId, postedHeads };
+    }
+
+    /**
+     * ES-1048: after a consolidation or re-agreement the payroll can go on deducting the OLD EMI until payroll_lag_watch_until. The
+     * first recovery in that time that equals the old EMI is that stray deduction, the same rule Loan Repayment uses: it lowers the
+     * balance but does not pay an instalment of the new loan.
+     */
+    private async isPayrollLagEmi(
+        queryRunner: { query: (sql: string, params?: any[]) => Promise<any> },
+        mbno: any, l: { loancaseno: string; loantype: string; principal: number; interest: number }, postDay: string,
+    ): Promise<boolean> {
+        const r = await queryRunner.query(
+            `SELECT (COALESCE(payroll_lag_old_principal, 0) + COALESCE(payroll_lag_old_interest, 0))::float AS old_emi FROM loan_master m
+              WHERE m.loancaseno::text = $1 AND m.mbno::text = $2 AND m.loantype = $3 AND m.payroll_lag_watch_until::date >= $4::date
+                AND NOT EXISTS (SELECT 1 FROM loan_repayment_ledger x WHERE x.loancaseno::text = $1 AND x.mbno::text = $2 AND x.loantype = $3 AND x.is_payroll_lag_credit)`,
+            [l.loancaseno, String(mbno), l.loantype, postDay]);
+        const oldEmi = Number(r?.[0]?.old_emi) || 0;
+        return oldEmi > 0 && Math.abs(l.principal + l.interest - oldEmi) < 1;
     }
 
     /**
@@ -530,16 +551,19 @@ export class LedgerPostingService implements OnModuleInit {
             }
 
             for (const l of perLoan.values()) {
+                const lag = await this.isPayrollLagEmi(queryRunner, row.mbno, l, postDay);
                 await queryRunner.query(
                     `INSERT INTO loan_repayment_ledger
                         (mbno, loancaseno, loantype, payment_date, payment_month, payment_year, payment_amount,
                          principal_amount, interest_amount, penal_amount, months_overdue,
-                         receipt_no, narration, posted_by, payment_source)
-                     VALUES ($1, $2, $3, $11::date, $4, $5, $6, $7, $8, 0, 0, $9, $10, 'SYSTEM-BULK', 'DEMAND')`,
+                         receipt_no, narration, posted_by, payment_source, is_payroll_lag_credit)
+                     VALUES ($1, $2, $3, $11::date, $4, $5, $6, $7, $8, 0, 0, $9, $10, 'SYSTEM-BULK', 'DEMAND', $12)`,
                     [
                         row.mbno, l.loancaseno, l.loantype, monthNum, yearNum,
                         round2(l.principal + l.interest), l.principal, l.interest,
-                        voucherNo, 'Bulk Demand Recovery Posting', postDay,
+                        voucherNo,
+                        lag ? 'Bulk Demand Recovery Posting - old EMI still deducted by payroll (payroll-lag credit), not counted as an instalment of this loan' : 'Bulk Demand Recovery Posting',
+                        postDay, lag,
                     ],
                 );
                 summary.loanCases++;

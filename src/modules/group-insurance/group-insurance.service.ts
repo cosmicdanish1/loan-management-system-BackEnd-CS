@@ -130,6 +130,8 @@ export class GroupInsuranceService {
   private resolvePostingDate(o: RunOptions, fyStart: string, fyEnd: string) {
     const d = o.postingDate || fyEnd;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new BadRequestException('Posting date must be YYYY-MM-DD');
+    const real = new Date(`${d}T00:00:00Z`); // ES-862: 2027-02-30 has the right shape but is not a date
+    if (Number.isNaN(real.getTime()) || real.toISOString().slice(0, 10) !== d) throw new BadRequestException(`Posting date ${d} is not a real date.`);
     if (d < fyStart || d > fyEnd) throw new BadRequestException(`Posting date must fall inside the financial year (${fyStart} to ${fyEnd})`);
     return d;
   }

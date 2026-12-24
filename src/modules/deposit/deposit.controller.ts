@@ -6,6 +6,8 @@ import {
   Patch,
   Param,
   Body,
+  BadRequestException,
+  HttpCode,
   Query,
   ParseIntPipe,
   UseGuards,
@@ -333,14 +335,22 @@ export class DepositController {
 
   // Utility Endpoints
   @Post('calculate-interest')
+  @HttpCode(HttpStatus.OK) // ES-763: nothing is created
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
   @ApiOperation({ summary: 'Calculate and post interest for all deposits' })
   @ApiResponse({
     status: HttpStatus.OK,
     description: 'Interest calculation completed',
   })
-  async calculateAndPostInterest() {
-    await this.depositService.calculateAndPostInterest();
+  async calculateAndPostInterest(@Body() body: { asOfDate?: string }) {
+    // ES-763: an empty call used to answer "completed". The caller must say up to which day the interest is worked out.
+    const day = String(body?.asOfDate ?? '').trim();
+    const at = new Date(`${day}T00:00:00`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || isNaN(at.getTime()) || at.getDate() !== Number(day.slice(8))) {
+      throw new BadRequestException('asOfDate is required (YYYY-MM-DD): the day up to which the interest is worked out.');
+    }
+    if (at.getTime() > Date.now()) throw new BadRequestException('asOfDate cannot be in the future.');
+    await this.depositService.calculateAndPostInterest(at);
     return { message: 'Interest calculation completed successfully' };
   }
 }

@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, Logger } from '@nes
 import { ensureChangeAuditTable, writeChangeAudit } from '../../shared/utils/change-audit';
 import { lockLedgerIds, lockNextId } from '../../shared/utils/ledger-lock';
 import { assertPostingDateOpen, resolvePostingDate } from '../../shared/utils/posting-date';
+import { assertYearHasEnded } from '../../shared/utils/year-ended';
 import { generateVoucherNo } from '../../shared/utils/voucher-utils';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -187,34 +188,6 @@ export class FinancialYearService {
     }
 
     /**
-     * ES-969: year-end (Transfer Entries and P&L Year End) is allowed only once the year's last day is the open working date
-     * or already behind it, so a running year can no longer be closed months early (its profit and carry-forward would be
-     * taken from a half-finished year and a year starting in the future would be created). A year that has not ended is
-     * also refused here when someone picks a future year in Transfer Entries.
-     * The rule RULE_YEAR_END_ALLOW_EARLY = 'true' in system_configs lifts it (off by default; meant for a test database).
-     */
-    private async assertYearHasEnded(runner: { query: (sql: string, params?: any[]) => Promise<any> }, yearCode: number): Promise<void> {
-        const end = await runner.query(`SELECT (${FY_DATE('end_date')})::text AS d FROM yearend WHERE yearcode = $1`, [yearCode]);
-        const endDate: string | undefined = end?.[0]?.d;
-        if (!endDate) throw new NotFoundException(`Financial Year with code '${yearCode}' not found`);
-        const wd = await runner.query(`SELECT working_date::date::text AS d FROM getworkingdate WHERE dayend_flag = 'N' ORDER BY working_date ASC LIMIT 1`);
-        let today: string | undefined = wd?.[0]?.d;
-        if (!today) today = (await runner.query(`SELECT CURRENT_DATE::text AS d`))?.[0]?.d;
-        if (!today || endDate <= today) return;
-        const rule = await runner.query(`SELECT value FROM system_configs WHERE key = 'RULE_YEAR_END_ALLOW_EARLY' AND "isActive" = true LIMIT 1`).catch(() => []);
-        if (['true', '1', 'y'].includes(String(rule?.[0]?.value ?? '').toLowerCase())) {
-            this.logger.warn(`Year-end for Financial Year ${yearCode} allowed before its last day (${endDate}) by RULE_YEAR_END_ALLOW_EARLY`);
-            return;
-        }
-        throw new BadRequestException({
-            statusCode: 400,
-            code: 'YEAR_NOT_ENDED',
-            error: 'Bad Request',
-            message: `Financial Year ${yearCode} has not ended: its last day is ${endDate} and the open working date is ${today}. Year-end can be run only on the last day of the year or after it.`,
-        });
-    }
-
-    /**
      * ES-876: closing balance of every head as at the last day of the year, from the same query the reports use.
      * Returns the rows (head_code, parent_code, closingbalance) and that last day (YYYY-MM-DD).
      */
@@ -249,7 +222,7 @@ export class FinancialYearService {
 
         try {
             await this.assertEarlierYearsClosed(queryRunner, yearCode);
-            await this.assertYearHasEnded(queryRunner, yearCode); // ES-969
+            await assertYearHasEnded(queryRunner, yearCode); // ES-969
             // ES-876: closing = the Balance Sheet figure as at the last day of the year (opening balance + the ledger
             // since the last closed year, or all of it for the first year), NOT one year of ledger on top of a lifetime opening
             const { endDate: yearEndDay, rows: headBalances } = await this.closingBalancesAtYearEnd(queryRunner, yearCode);
@@ -637,7 +610,7 @@ export class FinancialYearService {
 
             // ES-969: not before the year's last day; and the years before it must already be closed
             await this.assertEarlierYearsClosed(queryRunner, yearCode);
-            await this.assertYearHasEnded(queryRunner, yearCode);
+            await assertYearHasEnded(queryRunner, yearCode);
 
             // ES-876: the archive must still equal the books. It was written by Transfer Entries; if the ledger has changed
             // since (a late or backdated posting), or the rows were typed in by hand, carrying them forward would put figures

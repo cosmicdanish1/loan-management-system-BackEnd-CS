@@ -12,3 +12,15 @@ export function assertOneOpenLoanType(rows: any[], caseNo: string, mbno?: string
         throw new BadRequestException(`Loan case ${caseNo} exists under more than one loan type for member ${mbno}; the loan type is required.`);
     }
 }
+
+/**
+ * ES-906: loan case numbers are not unique across members in the migrated data. Every route that takes a case number answers the
+ * same way when it belongs to more than one member and no member was given: 400, asking for the member. No row is guessed.
+ */
+export function assertOneMember(rows: any[], caseNo: string, mbno?: string | number | null): void {
+    if (mbno !== undefined && mbno !== null && String(mbno).trim() !== '') return;
+    const members = new Set(rows.map(r => String(r.mbno)));
+    if (members.size > 1) {
+        throw new BadRequestException(`Loan case ${caseNo} is used by ${members.size} members; the member number is required.`);
+    }
+}

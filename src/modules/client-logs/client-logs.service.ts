@@ -60,6 +60,10 @@ const CLIENT_ID = /^web-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 /** Most service_log rows one upload can create (the file keeps every line). */
 const MAX_DB_ROWS_PER_UPLOAD = 50;
 
+/** ES-912: limits on new per-computer log files (see fileNameFor). */
+const MAX_NEW_NAMES_PER_IP = 5;
+const MAX_LOG_FILES = Math.max(10, Number(process.env.CLIENT_LOG_MAX_COMPUTERS) || 300);
+
 @Injectable()
 export class ClientLogsService {
   private readonly logger = new Logger(ClientLogsService.name);
@@ -111,6 +115,26 @@ export class ClientLogsService {
     await fs.promises.rename(logFile, `${logFile}.1`);
   }
 
+  /** Names each caller address opened a new log file for since the server started. */
+  private readonly newNamesByIp = new Map<string, number>();
+
+  /**
+   * ES-912: this route needs no sign-in and the computer name is whatever the caller sends, so invented names could fill the folder
+   * with files. A name that already has a file keeps it. A new name gets its own file only while the caller opened fewer than
+   * MAX_NEW_NAMES_PER_IP and the folder holds fewer than MAX_LOG_FILES computers; every other new name shares one file.
+   */
+  private async fileNameFor(name: string, callerIp?: string): Promise<string> {
+    const files = await fs.promises.readdir(this.logDir).catch(() => [] as string[]);
+    if (files.some((f) => f.toLowerCase() === `${name}.log`.toLowerCase())) return name;
+    const ip = callerIp || 'unknown';
+    const opened = this.newNamesByIp.get(ip) ?? 0;
+    const computers = files.filter((f) => f.endsWith('.log')).length;
+    if (opened >= MAX_NEW_NAMES_PER_IP || computers >= MAX_LOG_FILES) return 'other-computers';
+    if (this.newNamesByIp.size > 5000) this.newNamesByIp.clear();
+    this.newNamesByIp.set(ip, opened + 1);
+    return name;
+  }
+
   async writeClientLogs(
     hostname: string,
     entries: Array<{
@@ -121,8 +145,9 @@ export class ClientLogsService {
       data?: any;
     }>,
     uploadRequestId?: string,
+    callerIp?: string,
   ): Promise<void> {
-    const safeHostname = hostname.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeHostname = await this.fileNameFor(hostname.replace(/[^a-zA-Z0-9._-]/g, '_'), callerIp);
     const logFile = path.join(this.logDir, `${safeHostname}.log`);
 
     const redacted = entries.map((e) => ({ ...e, data: limitData(redactData(dropAiChatBodies(e.message, e.data))) }));

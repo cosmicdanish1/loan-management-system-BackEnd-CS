@@ -40,13 +40,14 @@ describe('ES-1119 masters ranges', () => {
     expect(await fields(CreateDesignationDto, { code: 'D1', name: 'x', level: 3 })).toEqual([]);
     expect(await fields(CreateCastCategoryDto, { id: 99999999, name: 'x' })).toContain('id');
     expect(await fields(CreateCastCategoryDto, { id: 5, name: 'x' })).toEqual([]);
-    const cert = { templateName: 'n'.repeat(51), accountType: 'SB', fields: [] };
+    const cert = { templateName: 'n'.repeat(51), accountType: 'SHARE', fields: [] };
     expect(await fields(CreateCertificateTemplateDto, cert)).toContain('templateName');
-    expect(await fields(CreateCertificateTemplateDto, { ...cert, templateName: 'ok', accountType: 'SB;DROP' })).toContain('accountType');
+    expect(await fields(CreateCertificateTemplateDto, { ...cert, templateName: 'ok', accountType: 'BOGUS' })).toContain('accountType');
     expect(await fields(CreateCertificateTemplateDto, { ...cert, templateName: 'ok' })).toEqual([]);
-    const pb = { templateName: 'n'.repeat(51), accountType: 'SB', pageSettings: {}, fields: [] };
+    const pb = { templateName: 'n'.repeat(51), accountType: 'Saving Bank - SE', pageSettings: {}, fields: [] };
     expect(await fields(CreatePassbookTemplateDto, pb)).toContain('templateName');
     expect(await fields(CreatePassbookTemplateDto, { ...pb, templateName: 'ok' })).toEqual([]);
+    expect(await fields(CreatePassbookTemplateDto, { ...pb, templateName: 'ok', accountType: 'BOGUS' })).toContain('accountType');
   });
 });
 

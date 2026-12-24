@@ -11,7 +11,11 @@ import { RdLienService } from '../../rd/services/rd-lien.service';
 import { RdRulesService } from '../../rd/rd-rules.service';
 import { LoanPaymentFlagService, LoanPaymentFlag } from './loan-payment-flag.service';
 import { AuditLogService } from '../../../common/logging/audit.service';
+import { ALL_LOAN_INTEREST_HEADS, interestHeadForLoanType, LOAN_INTEREST_PARENT_HEAD } from '../loan-interest-heads';
 import { LoanRoundingMode, LOAN_ROUNDING_MODES, applyLoanRounding, installmentDueMonth, round2 } from './loan-rb-schedule.util';
+
+/** ES-551: marks the repayment rows a receipt voucher wrote, so Reverse takes back exactly those. */
+const RECEIPT_VOUCHER_NARRATION = 'Receipt voucher';
 
 /**
  * ES-556: everything an early closure would post, frozen at quote time. The Past Transaction voucher keeps this and
@@ -635,6 +639,123 @@ export class LoanRepaymentService {
     }
 
     /** ES-1055: keeps member_balances in step with loan_master.balance when principal is taken off a loan. */
+    /**
+     * ES-551: a receipt voucher on a loan head is a payment on the loan itself. Pass already lowers the member's loan balance and
+     * the ledger; this also lowers the loan (loan_master), writes its repayment row and, when the receipt brings more than was due,
+     * the excess record that the loan history and the staff notification read. Runs inside Pass' transaction. The member balance is
+     * NOT touched here. Money no loan can take is kept on the excess record as "unapplied".
+     */
+    async applyReceiptToLoans(qr: QueryRunner, a: {
+        voucherNo: string; mbno: string; asOf: Date; postedBy: string; source: 'CASH' | 'DEMAND'; month?: number; year?: number;
+        lines: Array<{ code: string; accType?: string | null; amount: number }>;
+    }): Promise<Array<{ loancaseno: string; principal: number; interest: number; excess: number }>> {
+        const headOf = (t: string) => (String(t).toUpperCase() === 'RLN' ? 'A1002' : 'A1047');
+        const loans: any[] = await qr.query(
+            `SELECT * FROM loan_master WHERE mbno::text = $1 AND COALESCE(balance, 0)::numeric > 0 ORDER BY payment_date ASC, loancaseno ASC FOR UPDATE`, [String(a.mbno)]);
+        const parts = new Map<any, { principal: number; interest: number; unapplied: number }>();
+        const add = (loan: any, k: 'principal' | 'interest' | 'unapplied', amt: number) => {
+            const cur = parts.get(loan) ?? { principal: 0, interest: 0, unapplied: 0 };
+            cur[k] = round2(cur[k] + amt);
+            parts.set(loan, cur);
+        };
+        for (const line of a.lines) {
+            const code = String(line.code || '').trim().toUpperCase();
+            if (!['A1002', 'A1047'].includes(code)) continue;
+            const type = String(line.accType || '').trim().toUpperCase();
+            let mine = loans.filter(l => headOf(l.loantype) === code);
+            if (mine.some(l => String(l.loantype).toUpperCase() === type)) mine = mine.filter(l => String(l.loantype).toUpperCase() === type);
+            let left = round2(line.amount);
+            for (const loan of mine) {
+                if (left <= 0) break;
+                const take = round2(Math.min(left, (parseFloat(loan.balance) || 0) - (parts.get(loan)?.principal ?? 0)));
+                if (take <= 0) continue;
+                add(loan, 'principal', take);
+                left = round2(left - take);
+            }
+            if (left > 0 && mine.length > 0) add(mine[mine.length - 1], 'unapplied', left);
+            if (left > 0 && mine.length === 0) this.logger.warn(`Receipt ${a.voucherNo}: member ${a.mbno} has no active loan on ${code}; ₹${left} moved only the member balance`);
+        }
+        // interest goes to the loan type of its head (I1013 regular, I1014 emergency); I1002 to whichever loan the receipt pays
+        for (const line of a.lines) {
+            const code = String(line.code || '').trim().toUpperCase();
+            if (!ALL_LOAN_INTEREST_HEADS.includes(code)) continue;
+            const own = loans.filter(l => interestHeadForLoanType(l.loantype) === code);
+            const loan = own.find(l => parts.has(l)) ?? own[0] ?? (code === LOAN_INTEREST_PARENT_HEAD ? [...parts.keys()][0] ?? loans[0] : undefined);
+            if (loan) add(loan, 'interest', line.amount);
+        }
+
+        const done: Array<{ loancaseno: string; principal: number; interest: number; excess: number }> = [];
+        const isDemand = a.source === 'DEMAND' && !!a.month && !!a.year;
+        for (const [loan, p] of parts) {
+            const caseNo = String(loan.loancaseno);
+            const dues = (await this.getInstallmentStatus(qr, caseNo, loan, a.asOf, false, false)).filter(i => !i.isFullyPaid);
+            const due = round2(dues.reduce((s, i) => s + i.principalDue + i.interestDue + i.penalDue, 0));
+            if (p.principal > 0 || p.interest > 0) {
+                await qr.query(
+                    `INSERT INTO loan_repayment_ledger
+                        (mbno, loancaseno, loantype, payment_date, payment_month, payment_year, payment_amount,
+                         principal_amount, interest_amount, penal_amount, months_overdue, receipt_no, narration, posted_by, payment_source)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,$10,$11,$12,$13)`,
+                    [loan.mbno, caseNo, loan.loantype, a.asOf, isDemand ? a.month : a.asOf.getMonth() + 1, isDemand ? a.year : a.asOf.getFullYear(),
+                        round2(p.principal + p.interest), p.principal, p.interest, a.voucherNo, `${RECEIPT_VOUCHER_NARRATION} ${a.voucherNo}`,
+                        a.postedBy, isDemand ? 'DEMAND' : 'CASH']);
+            }
+            if (p.principal > 0) {
+                await qr.query(
+                    `UPDATE loan_master SET balance = GREATEST(0, COALESCE(balance, 0) - $1) WHERE loancaseno::text = $2 AND mbno = $3 AND loantype = $4`,
+                    [p.principal, caseNo, loan.mbno, loan.loantype]);
+                await this.releaseRdLienIfClosed(qr, caseNo, loan.mbno, loan.loantype, a.postedBy, `LOAN FULLY REPAID ${a.voucherNo}`);
+            }
+            const received = round2(p.principal + p.interest + p.unapplied);
+            const excess = round2(Math.max(0, received - due));
+            if (excess > 0.004) {
+                const cleared = new Set(dues.map(i => i.installmentNo));
+                const ahead = (await this.getInstallmentStatus(qr, caseNo, loan, a.asOf, true, false))
+                    .filter(i => !i.isDue && !cleared.has(i.installmentNo) && i.principalPaid > 0).map(i => i.installmentNo);
+                await this.insertExcessEvent(qr, {
+                    mbno: String(loan.mbno), loancaseno: caseNo, loantype: loan.loantype, paymentDate: a.asOf, receiptNo: a.voucherNo, source: a.source,
+                    received, dueCleared: round2(received - excess), excess, applied: round2(Math.max(0, excess - p.unapplied)), unapplied: p.unapplied,
+                    installments: ahead, narration: `${RECEIPT_VOUCHER_NARRATION} ${a.voucherNo}`, postedBy: a.postedBy,
+                });
+            }
+            done.push({ loancaseno: caseNo, principal: p.principal, interest: p.interest, excess });
+        }
+        return done;
+    }
+
+    /** ES-551: takes back what applyReceiptToLoans did for a voucher (a voucher passed before that existed has no rows: nothing to do). */
+    async undoReceiptOnLoans(qr: QueryRunner, voucherNo: string): Promise<void> {
+        const rows = await qr.query(
+            `SELECT id, mbno, loancaseno::text AS loancaseno, loantype, principal_amount::float AS principal FROM loan_repayment_ledger
+              WHERE receipt_no = $1 AND narration = $2`, [voucherNo, `${RECEIPT_VOUCHER_NARRATION} ${voucherNo}`]);
+        for (const r of rows) await this.giveBackLoanPrincipal(qr, voucherNo, r);
+        if (rows.length > 0) await qr.query(`DELETE FROM loan_repayment_ledger WHERE id = ANY($1::int[])`, [rows.map((r: any) => Number(r.id))]);
+        const has = await qr.query(`SELECT to_regclass('loan_excess_payment') IS NOT NULL AS ok`);
+        if (has?.[0]?.ok) await qr.query(`DELETE FROM loan_excess_payment WHERE receipt_no = $1 AND narration = $2`, [voucherNo, `${RECEIPT_VOUCHER_NARRATION} ${voucherNo}`]);
+    }
+
+    /** Puts the principal of a reversed payment back on the loan, and locks the RD of a Loan Against RD again if this payment had freed it. */
+    async giveBackLoanPrincipal(qr: QueryRunner, voucherNo: string, r: { mbno: any; loancaseno: string; loantype: string; principal: number }): Promise<void> {
+        const loan = (await qr.query(
+            `SELECT balance::float AS balance, loan_amt::float AS loan_amt, consolidated_into_loancaseno::text AS absorbed FROM loan_master
+              WHERE loancaseno::text = $1 AND mbno = $2 AND loantype = $3 FOR UPDATE`, [r.loancaseno, r.mbno, r.loantype]))[0];
+        if (!loan) throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed: loan ${r.loancaseno} no longer exists.`);
+        if (loan.absorbed) throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed: loan ${r.loancaseno} has since been closed into loan ${loan.absorbed}.`);
+        const closed = await qr.query(
+            `SELECT voucher_no FROM loan_early_closure_holds WHERE loancaseno::text = $1 AND mbno::text = $2 AND loantype = $3 AND status IN ('POSTED', 'PASSED') LIMIT 1`,
+            [r.loancaseno, String(r.mbno), r.loantype]);
+        if (closed.length > 0) throw new BadRequestException(`Voucher ${voucherNo} cannot be reversed: loan ${r.loancaseno} has since been closed by early closure ${closed[0].voucher_no}.`);
+        await qr.query(
+            `UPDATE loan_master SET balance = COALESCE(balance, 0) + $1 WHERE loancaseno::text = $2 AND mbno = $3 AND loantype = $4`,
+            [r.principal, r.loancaseno, r.mbno, r.loantype]);
+        if (String(r.loantype).toUpperCase() === 'ELN') {
+            await qr.query(
+                `UPDATE rd_lien SET status = 'ACTIVE', released_at = NULL, released_by = NULL, release_reason = NULL
+                  WHERE loancaseno = $1 AND mbno = $2 AND status = 'RELEASED' AND release_reason = $3`,
+                [r.loancaseno, r.mbno, `LOAN FULLY REPAID ${voucherNo}`]);
+        }
+    }
+
     private async reduceMemberLoanBalance(runner: QueryRunner, loantype: string, mbno: string, amount: number): Promise<void> {
         if (!(amount > 0)) return;
         const t = String(loantype || '').toUpperCase();

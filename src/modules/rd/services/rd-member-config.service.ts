@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import { assertTwoDecimals } from '../../shared/utils/money';
 import { DataSource, QueryRunner } from 'typeorm';
+import { AuditLogService } from '../../../common/logging/audit.service';
 import { RdRulesService } from '../rd-rules.service';
 import { resolvePostingDate } from '../../shared/utils/posting-date';
 
@@ -91,12 +92,15 @@ export class RdMemberConfigService {
             const wd = String(workDate).slice(0, 10);
             effective = n === 0 ? `${wd.slice(0, 7)}-01` : (last > wd ? last : wd);
         }
+        const firstEver = (await runner.query(`SELECT 1 FROM rd_member_config WHERE mbno = $1 LIMIT 1`, [mbno])).length === 0;
         await runner.query(
             `INSERT INTO rd_member_config (mbno, yearcode, monthly_rd_amount, effective_from_date, set_by)
              VALUES ($1, $2, $3, $4::date, $5)`,
             [mbno, yearcode, monthlyRdAmount, effective, setBy],
         );
         this.logger.log(`Monthly RD amount for member ${mbno}, year ${yearcode}: ${monthlyRdAmount} from ${String(effective).slice(0, 10)} (set by ${setBy})`);
+        // ES-1154: the first monthly amount of a member is the opening of the RD/CD account
+        if (firstEver) AuditLogService.record('RD_OPENED', String(setBy || 'system'), `RD/CD account opened for member ${mbno}: ${monthlyRdAmount} a month from ${String(effective).slice(0, 10)}`);
     }
 
     /** True when the member already has any monthly amount for this financial year. */

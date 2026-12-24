@@ -12,8 +12,19 @@ export const RD_WITHDRAWAL_REMARKS = 'RD_CD_WITHDRAWAL';
 export type RdEffectKind = 'PAID' | 'WITHDRAWN_INST' | 'WITHDRAWN_POT';
 
 let ensured = false;
+async function isReady(runner: SqlRunner): Promise<boolean> {
+    const rows = await runner.query(
+        `SELECT COUNT(*)::int AS n FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'rd_voucher_effects' AND column_name IN ('undone_at', 'event_snapshot')`);
+    return Number(rows?.[0]?.n) === 2;
+}
 export async function ensureRdVoucherEffects(runner: SqlRunner): Promise<void> {
     if (ensured) return;
+    // ALTER TABLE locks the whole table even when the column is already there. This runs inside live RD postings, so after a
+    // server start two payments at the same moment stopped each other ("deadlock detected", a 500). Look first; only a
+    // database that really misses something is changed, by one posting at a time.
+    if (await isReady(runner)) { ensured = true; return; }
+    await runner.query(`SELECT pg_advisory_xact_lock(hashtext('rd_voucher_effects.schema'))`);
     await runner.query(`CREATE TABLE IF NOT EXISTS rd_voucher_effects (
         id serial PRIMARY KEY,
         voucher_no varchar(30) NOT NULL,

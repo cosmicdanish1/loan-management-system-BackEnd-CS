@@ -42,17 +42,9 @@ export class PassbookTemplateService {
             relations: ['fields', 'pageSettings'],
         });
 
+        // ES-1136: "default" means the one marked as default. Another template of that type is not the default, so say there is none.
         if (!template) {
-            const fallback = await this.templateRepository.findOne({
-                where: { accountType },
-                relations: ['fields', 'pageSettings'],
-                order: { createdAt: 'ASC' },
-            });
-
-            if (!fallback) {
-                throw new NotFoundException(`No passbook templates found for account type ${accountType}`);
-            }
-            return fallback;
+            throw new NotFoundException(`No default passbook template is set for account type ${accountType}`);
         }
 
         return template;

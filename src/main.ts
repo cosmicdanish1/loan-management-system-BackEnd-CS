@@ -95,10 +95,10 @@ async function bootstrap() {
 
   // Easter egg: credits for anyone inspecting traffic or visiting /humans.txt
   (app.getHttpAdapter().getInstance() as any).use((req: any, res: any, next: any) => {
-    res.setHeader('X-Crafted-By', 'The Kova Studio');
+    res.setHeader('X-Crafted-By', 'Kova');
     if (req.path === '/humans.txt') {
       res.type('text/plain').send(
-        '/* TEAM */\nMD Danish Qureshi\nAkshay Kumar\n\n/* STUDIO */\nThe Kova Studio\n\n/* NOTE */\nOur first application to go into production, built with love.\n\n/* RIDDLE */\nOpen the glass window of the browser (F12) and read the art.\n',
+        '/* TEAM */\nMD Danish Qureshi\nAkshay Kumar\n\n/* COMPANY */\nKova\n\n/* NOTE */\nOur first application to go into production, built with love.\n\n/* RIDDLE */\nOpen the glass window of the browser (F12) and read the art.\n',
       );
       return;
     }
@@ -139,8 +139,8 @@ async function bootstrap() {
 
   // Swagger documentation
   const config = new DocumentBuilder()
-    .setTitle('The Kova Studio - LMS API')
-    .setDescription('Comprehensive API for The Kova Studio Loan Management System')
+    .setTitle('Kova - LMS API')
+    .setDescription('Comprehensive API for the FIBE Loan Management System')
     .setVersion('1.0')
     .addBearerAuth(
       {
@@ -159,6 +159,7 @@ async function bootstrap() {
   const swaggerOn = String(configService.get('SWAGGER_ENABLED', 'false')).toLowerCase() === 'true';
   if (swaggerOn) {
     const document = SwaggerModule.createDocument(app, config);
+    enrichOpenApiDocument(app, document); // ES-766: the live docs show the same request bodies and query fields as the exported files
     SwaggerModule.setup('api/docs', app, document);
   }
 

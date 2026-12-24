@@ -10,6 +10,8 @@ export const REQUIRE_MENU_ACTION_KEY = 'requireMenuAction';
  * per-user rights). Until now those rights only decided which windows the app SHOWED; anybody with a
  * token could call the API directly. Mark a sensitive endpoint with the menu action that unlocks its
  * window (e.g. 'LOAN_EARLY_CLOSURE'): a user whose level/rights do not include it gets 403.
+ * It can also be put on a whole controller: every route then needs it, unless the route has its own (ES-957: a right on the
+ * controller used to be ignored).
  * Levels in BYPASS_USER_LEVEL_IDS (administrators) are unrestricted, same as in the app.
  */
 export const RequireMenuAction = (...actions: string[]) => SetMetadata(REQUIRE_MENU_ACTION_KEY, actions);
@@ -23,7 +25,7 @@ export class MenuRightGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const actions = this.reflector.get<string[] | undefined>(REQUIRE_MENU_ACTION_KEY, context.getHandler());
+    const actions = this.reflector.getAllAndOverride<string[] | undefined>(REQUIRE_MENU_ACTION_KEY, [context.getHandler(), context.getClass()]);
     if (!actions || actions.length === 0) return true;
     const user = context.switchToHttp().getRequest().user;
     if (!user) return true; // not signed in: the JWT guard has already decided
