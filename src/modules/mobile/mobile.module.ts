@@ -61,6 +61,7 @@ import { PriorityMiddleware } from './queue/priority.middleware';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
+        name: MOBILE_DS, // ES-1255: needed again here, or closing this connection at shutdown fails
         type: 'postgres' as const,
         host: config.get<string>('DB_HOST', 'localhost'),
         port: Number(config.get('DB_PORT', 5432)),

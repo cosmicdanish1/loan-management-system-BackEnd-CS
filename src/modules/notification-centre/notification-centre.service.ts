@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { RETIREMENT_DATE_RECORDED_SQL } from '../member-status/member-status.service';
 import { runAsJob } from '../../common/logging/job-context';
+import { staffCertificateNotice } from '../staff-app/staff-certificate-notice';
 import { detectEarlyClosureNotices } from '../loan/services-v2/early-closure/early-closure-notifications';
 
 /**
@@ -15,7 +16,7 @@ import { detectEarlyClosureNotices } from '../loan/services-v2/early-closure/ear
  */
 export type NotificationKind =
   | 'MEMBER_READY_INACTIVE' | 'MEMBER_RETIRING_SOON' | 'INSURANCE_DUE'
-  | 'MEMBER_NO_RETIREMENT_DATE' | 'NEGATIVE_RD' | 'MESSAGES_FAILED' | 'MESSAGES_PENDING' | 'DAYEND_PENDING' | 'LOAN_EXCESS_PAYMENT' | 'EARLY_CLOSURE_PENDING';
+  | 'MEMBER_NO_RETIREMENT_DATE' | 'NEGATIVE_RD' | 'MESSAGES_FAILED' | 'MESSAGES_PENDING' | 'DAYEND_PENDING' | 'LOAN_EXCESS_PAYMENT' | 'EARLY_CLOSURE_PENDING' | 'STAFF_CERTIFICATE';
 
 interface Desired {
   kind: NotificationKind;
@@ -199,6 +200,9 @@ export class NotificationCentreService {
     } catch (e: any) {
       this.logger.warn(`Early-closure notices skipped: ${e?.message || e}`);
     }
+
+    // 9. ES-1246: the staff phone certificate is missing, ending within 60 days, ended, or for another address
+    out.push(...staffCertificateNotice());
 
     return out;
   }

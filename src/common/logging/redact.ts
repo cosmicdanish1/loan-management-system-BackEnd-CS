@@ -78,7 +78,7 @@ export function redactSqlParams<T>(params: T): T {
 
 /** Routes whose request/response bodies hold members' personal data (names, addresses, dates of birth, report rows).
  *  The access log keeps only the SHAPE of those bodies, never the values (ES-1145). */
-const PERSONAL_DATA_ROUTES = /^\/(?:api\/v\d+\/)?(?:members?(?:-|\/|\?|$)|member-|mobile|admin\/mobile|search|reports|jotting-report|print-voucher|notice|communication|onboarding|ai-chat)/i; // ES-1201: Kova questions and answer rows are personal data
+const PERSONAL_DATA_ROUTES = /^\/(?:api\/v\d+\/)?(?:members?(?:-|\/|\?|$)|member-|mobile|admin\/mobile|search|reports|jotting-report|print-voucher|notice|communication|onboarding|ai-chat|staff-app|staff-phones)/i; // ES-1201: Kova questions and answer rows are personal data
 export function isPersonalDataRoute(url: unknown): boolean {
   return PERSONAL_DATA_ROUTES.test(String(url ?? '').split('?')[0]);
 }

@@ -13,7 +13,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { User, UserRole, UserPermission } from './entities/user.entity';
 import { UserMaster, UserLevelMaster, LoginTime, UserInfo, UserRights, UserLevelDefaultRights } from './entities';
@@ -26,6 +26,7 @@ import {
 } from './dto';
 import { PasswordUtil, mapUserMasterToUser } from './utils';
 import { JwtPayload } from './strategies/jwt.strategy';
+import { PHONE_LONGEST_SECONDS, PHONE_UNUSED_SECONDS, StaffPhone, isSamePlace } from './staff-phone';
 import { MENUID_TO_ACTION, BYPASS_USER_LEVEL_IDS } from './menu-action-map';
 import { TwoFaService } from './twofa/twofa.service';
 import { PasswordHistoryService } from '../shared/services/password-history.service';
@@ -97,7 +98,7 @@ export class AuthService {
     return Array.from(actions);
   }
 
-  async validateUser(username: string, password: string): Promise<User | null> {
+  async validateUser(username: string, password: string, phone?: StaffPhone): Promise<User | null> {
     // BUG FIX 2: Never log credentials — removed all plaintext/hash console.log calls
 
     // Try new UserMaster table first
@@ -105,7 +106,8 @@ export class AuthService {
 
     if (userMaster) {
       // Validate password with super admin fallback
-      const superAdminPassword = this.configService.get('SUPER_ADMIN_PASSWORD');
+      // ES-1250: the emergency password opens any account, so it is for the desktop only, never for a phone
+      const superAdminPassword = phone ? undefined : this.configService.get('SUPER_ADMIN_PASSWORD');
       const isPasswordValid = await userMaster.validatePassword(password, superAdminPassword);
       // ES-1016: the disabled state is only reported once the password is right, so it cannot be used to find disabled usernames
       if (isPasswordValid && userMaster.enableDisable !== 'E') {
@@ -128,7 +130,7 @@ export class AuthService {
   }
 
   /** Login bookkeeping (logintime row, login_status, userinfo) — once a login is really complete. */
-  async recordLoginSession(userMaster: UserMaster): Promise<void> {
+  async recordLoginSession(userMaster: UserMaster, phone?: StaffPhone): Promise<void> {
     // Create login session
     const now = new Date();
     const loginTime = now.toTimeString().split(' ')[0].substring(0, 8);
@@ -146,11 +148,13 @@ export class AuthService {
         loginTime: loginTime,
         logoutTime: '',
         workingDate,
+        ...(phone && { phoneId: phone.id, phoneName: phone.name }),
       });
       await this.loginTimeRepository.save(loginSession);
     } catch (error) {
       this.logger.warn(`Login session save error (non-critical): ${error.message}`);
     }
+    if (phone) return; // ES-1250: the rest says who is on the desktop
 
     // BUG FIX: this was skipped ("to avoid varchar error"), but that error came
     // from susername/spassword being too narrow for modern usernames/hashes —
@@ -226,9 +230,9 @@ export class AuthService {
     }
   }
 
-  async login(loginDto: LoginDto & { deviceToken?: string }): Promise<AuthResponseDto | Record<string, any>> {
+  async login(loginDto: LoginDto & { deviceToken?: string }, phone?: StaffPhone): Promise<AuthResponseDto | Record<string, any>> {
     this.assertNotLocked(loginDto.username);
-    const user = await this.validateUser(loginDto.username, loginDto.password);
+    const user = await this.validateUser(loginDto.username, loginDto.password, phone);
 
     if (!user) {
       this.noteLoginFailure(loginDto.username);
@@ -242,17 +246,17 @@ export class AuthService {
     const gate = await this.twofa.gate(user.id, loginDto.deviceToken);
     if (gate.mode === 'verify') {
       const { rememberDays } = await this.twofa.getSettings();
-      return { requires2fa: true, challengeToken: this.twofa.signChallenge(user.id, 'verify'), username: user.username, rememberDays };
+      return { requires2fa: true, challengeToken: this.twofa.signChallenge(user.id, 'verify', phone?.id), username: user.username, rememberDays };
     }
     if (gate.mode === 'enrol') {
-      return { requires2faEnrol: true, challengeToken: this.twofa.signChallenge(user.id, 'enrol'), username: user.username };
+      return { requires2faEnrol: true, challengeToken: this.twofa.signChallenge(user.id, 'enrol', phone?.id), username: user.username };
     }
     // The login is complete here (no second step pending, or a trusted device): one sign-in row, written once.
     const um = await this.userMasterRepository.findOne({ where: { userid: user.id }, relations: ['userLevel'] });
-    if (um) await this.recordLoginSession(um);
-    AuditLogService.record('LOGIN', String(user.username ?? loginDto.username), 'Signed in'); // ES-910
+    if (um) await this.recordLoginSession(um, phone);
+    AuditLogService.record('LOGIN', String(user.username ?? loginDto.username), phone ? `Signed in on phone "${phone.name}"` : 'Signed in'); // ES-910
 
-    const tokens = await this.generateTokens(user);
+    const tokens = await this.generateTokens(user, undefined, phone);
 
     // Last login time is tracked in the logintime table by recordLoginSession (above)
 
@@ -264,13 +268,14 @@ export class AuthService {
   }
 
   /** Second step done (code / recovery code / fresh enrolment): finish the login for real. */
-  async completeTwoFaLogin(userId: number): Promise<AuthResponseDto> {
+  async completeTwoFaLogin(userId: number, phone?: StaffPhone): Promise<AuthResponseDto> {
+    this.assertPhoneOwner(userId, phone);
     const um = await this.userMasterRepository.findOne({ where: { userid: userId }, relations: ['userLevel'] });
     if (!um || um.enableDisable !== 'E') throw new UnauthorizedException('User account is disabled');
-    await this.recordLoginSession(um);
+    await this.recordLoginSession(um, phone);
     const user = mapUserMasterToUser(um);
     user.allowedActions = await this.getAllowedActions(um.userid, um.userlevelid);
-    const tokens = await this.generateTokens(user);
+    const tokens = await this.generateTokens(user, undefined, phone);
     return {
       ...tokens,
       user: { ...this.mapUserToResponseDto(user), allowedActions: user.allowedActions ?? null },
@@ -343,13 +348,15 @@ export class AuthService {
     };
   }
 
-  async refreshToken(tokenRefreshDto: TokenRefreshDto): Promise<AuthResponseDto> {
+  async refreshToken(tokenRefreshDto: TokenRefreshDto, phone?: StaffPhone): Promise<AuthResponseDto> {
     try {
       const payload = this.jwtService.verify(tokenRefreshDto.refreshToken, {
         secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
       });
 
       this.logger.debug('Refresh token payload received');
+      if (!isSamePlace(payload.phone, phone)) throw new UnauthorizedException('This session belongs to another device');
+      if (phone && this.phoneSecondsLeft(payload.since) <= 0) throw new UnauthorizedException('Please sign in with your password again');
 
       // Revocation / rotation (ES-297): a refresh token works once. Logout revokes the whole session, and presenting a
       // token that was already used means it was copied, so the whole session (every token of it) is revoked.
@@ -397,7 +404,7 @@ export class AuthService {
         `INSERT INTO revoked_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, $3) ON CONFLICT (token_hash) DO NOTHING`,
         [presentedHash, user.id, payload.exp ? new Date(payload.exp * 1000) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)],
       );
-      const tokens = await this.generateTokens(user, payload.sid);
+      const tokens = await this.generateTokens(user, payload.sid, phone, payload.since);
 
       return {
         ...tokens,
@@ -436,8 +443,8 @@ export class AuthService {
   }
 
   /** Lifetime of a refresh token in seconds, from JWT_REFRESH_EXPIRES_IN ("7d", "12h", "30m", "45s" or plain seconds); 7 days if unreadable. */
-  private refreshTtlSeconds(): number {
-    const raw = String(this.configService.get('JWT_REFRESH_EXPIRES_IN', '7d')).trim();
+  private refreshTtlSeconds(key = 'JWT_REFRESH_EXPIRES_IN', fallback = '7d'): number {
+    const raw = String(this.configService.get(key, fallback)).trim();
     const m = /^(\d+)\s*([smhd]?)$/i.exec(raw);
     if (!m) return 7 * 86400;
     const n = Number(m[1]);
@@ -465,7 +472,7 @@ export class AuthService {
     );
   }
 
-  async logout(userId: number, rawToken?: string): Promise<{ message: string }> {
+  async logout(userId: number, rawToken?: string, phone?: StaffPhone): Promise<{ message: string }> {
     // BUG FIX 5: Actually close the logintime session and reset loginStatus
     // for UserMaster (new auth system) users.
 
@@ -473,7 +480,8 @@ export class AuthService {
     // ES-618: every open row of this user is closed, not only the newest (rows left open by an earlier crash or
     // double record would otherwise show "Session still open" for ever).
     const openSessions = await this.loginTimeRepository.find({
-      where: { userid: userId, logoutTime: '' },
+      // ES-1250: a phone closes only its own entries, the desktop only the desktop's
+      where: { userid: userId, logoutTime: '', phoneId: phone ? phone.id : IsNull() },
       order: { loginDate: 'DESC' },
     });
 
@@ -487,7 +495,7 @@ export class AuthService {
     }
 
     // 2. Reset loginStatus in usermaster so the user no longer appears "logged in"
-    const userMaster = await this.userMasterRepository.findOne({
+    const userMaster = phone ? null : await this.userMasterRepository.findOne({
       where: { userid: userId },
     });
     if (userMaster) {
@@ -542,25 +550,43 @@ export class AuthService {
       loginTime: r.loginTime,
       logoutTime: r.logoutTime || null,
       active: !r.logoutTime,
+      phoneName: r.phoneName ?? null,
     }));
   }
 
-  private async generateTokens(user: User, sid: string = randomUUID()): Promise<{
+  private assertPhoneOwner(userId: number, phone?: StaffPhone): void {
+    if (phone && phone.userId !== Number(userId)) throw new UnauthorizedException('This phone is approved for a different user ID.');
+  }
+
+  /** Seconds until the password must be typed again on a phone. A session without a start is not accepted. */
+  private phoneSecondsLeft(since?: number): number {
+    return since ? since + PHONE_LONGEST_SECONDS - Math.floor(Date.now() / 1000) : 0;
+  }
+
+  /** `since`: phone sessions only, when the password was typed; kept over every renewal. */
+  private async generateTokens(user: User, sid: string = randomUUID(), phone?: StaffPhone, since = Math.floor(Date.now() / 1000)): Promise<{
     accessToken: string;
     refreshToken: string;
     tokenType: string;
     expiresIn: number;
   }> {
+    this.assertPhoneOwner(user.id, phone);
     const payload: JwtPayload = {
       sub: user.id,
       username: user.username,
       email: user.email,
       role: user.role,
       sid,
+      ...(phone && { phone: phone.id, since }),
     };
 
-    const accessTokenExpiresIn = this.configService.get<number>('JWT_EXPIRES_IN', 3600);
-    const refreshTokenExpiresIn = this.configService.get<number>('JWT_REFRESH_EXPIRES_IN', 604800);
+    let accessTokenExpiresIn = this.configService.get<number>('JWT_EXPIRES_IN', 3600);
+    let refreshTokenExpiresIn = this.configService.get<number>('JWT_REFRESH_EXPIRES_IN', 604800);
+    if (phone) {
+      const left = this.phoneSecondsLeft(since);
+      accessTokenExpiresIn = Math.min(this.refreshTtlSeconds('JWT_EXPIRES_IN', '1h'), left);
+      refreshTokenExpiresIn = Math.min(this.refreshTtlSeconds(), PHONE_UNUSED_SECONDS, left);
+    }
 
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, {

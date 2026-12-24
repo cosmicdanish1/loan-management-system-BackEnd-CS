@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { Throttle } from '@nestjs/throttler';
@@ -7,6 +7,7 @@ import { Public, CurrentUser, Roles } from '../decorators';
 import { RoleGuard } from '../guards';
 import { User, UserRole } from '../entities/user.entity';
 import { AuthService } from '../auth.service';
+import { staffPhoneOf } from '../staff-phone';
 import { TwoFaService } from './twofa.service';
 import { TwoFaManageGuard, canManageTwoFactor, isAdminUser } from './manage.guard';
 import type { TwoFaSettings, GuardConfig } from './twofa.service';
@@ -97,11 +98,11 @@ export class TwoFaController {
   @Throttle(LOGIN_STEP_LIMIT)
   @Post('login/verify')
   @HttpCode(HttpStatus.OK)
-  async loginVerify(@Body() dto: VerifyDto) {
-    const userId = this.twofa.readChallenge(dto.challengeToken, 'verify');
+  async loginVerify(@Body() dto: VerifyDto, @Req() req: any) {
+    const userId = this.twofa.readChallenge(dto.challengeToken, 'verify', staffPhoneOf(req)?.id);
     const kind = await this.twofa.verifyUserCode(userId, dto.code, true);
     const deviceToken = dto.rememberDevice && kind === 'totp' ? await this.twofa.trustDevice(userId) : null;
-    const session = await this.auth.completeTwoFaLogin(userId);
+    const session = await this.auth.completeTwoFaLogin(userId, staffPhoneOf(req));
     return { ...session, deviceToken, usedRecoveryCode: kind === 'recovery' };
   }
 
@@ -109,8 +110,8 @@ export class TwoFaController {
   @Throttle(LOGIN_STEP_LIMIT)
   @Post('login/enroll/begin')
   @HttpCode(HttpStatus.OK)
-  async loginEnrollBegin(@Body() dto: ChallengeDto) {
-    const userId = this.twofa.readChallenge(dto.challengeToken, 'enrol');
+  async loginEnrollBegin(@Body() dto: ChallengeDto, @Req() req: any) {
+    const userId = this.twofa.readChallenge(dto.challengeToken, 'enrol', staffPhoneOf(req)?.id);
     return this.twofa.beginEnroll(userId, { skipPassword: true });
   }
 
@@ -119,10 +120,10 @@ export class TwoFaController {
   @Throttle(LOGIN_STEP_LIMIT)
   @Post('login/enroll/confirm')
   @HttpCode(HttpStatus.OK)
-  async loginEnrollConfirm(@Body() dto: LoginConfirmDto) {
-    const userId = this.twofa.readChallenge(dto.challengeToken, 'enrol');
+  async loginEnrollConfirm(@Body() dto: LoginConfirmDto, @Req() req: any) {
+    const userId = this.twofa.readChallenge(dto.challengeToken, 'enrol', staffPhoneOf(req)?.id);
     const { recoveryCodes } = await this.twofa.confirmEnroll(userId, dto.code);
-    const session = await this.auth.completeTwoFaLogin(userId);
+    const session = await this.auth.completeTwoFaLogin(userId, staffPhoneOf(req));
     return { ...session, recoveryCodes };
   }
 

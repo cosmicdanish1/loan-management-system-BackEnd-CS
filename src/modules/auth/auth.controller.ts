@@ -39,6 +39,7 @@ import {
 import { RoleGuard } from './guards';
 import { UserRole, UserPermission, User } from './entities/user.entity';
 import { LoginBodyGuard } from './guards/login-body.guard';
+import { PhoneOwnerGuard, staffPhoneOf } from './staff-phone';
 import { AlertBridge } from '../alerts/alert-bridge';
 import { AuditLogService } from '../../common/logging/audit.service';
 import { clientInfoOf } from '../alerts/client-info';
@@ -52,7 +53,7 @@ export class AuthController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } }) // ES-296: per-IP cap on sign-in attempts (per-username lock is in LocalStrategy / AuthService)
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LoginBodyGuard, AuthGuard('local')) // ES-1017: wrong-typed username / password is a 400 before passport runs
+  @UseGuards(LoginBodyGuard, PhoneOwnerGuard, AuthGuard('local')) // ES-1017: wrong-typed username / password is a 400 before passport runs
   @ApiOperation({ summary: 'User login' })
   @ApiResponse({
     status: 200,
@@ -61,9 +62,10 @@ export class AuthController {
   })
   @ApiResponse({ status: 401, description: 'Invalid credentials' })
   async login(@Body() loginDto: LoginDto, @Request() req): Promise<AuthResponseDto | Record<string, any>> {
-    const result: any = await this.authService.login(loginDto);
+    const result: any = await this.authService.login(loginDto, staffPhoneOf(req));
     // Password OK but a second step is pending: not a completed login yet.
     if (result?.requires2fa || result?.requires2faEnrol) return result;
+    if (staffPhoneOf(req)) return result; // ES-1250: the live-user list is about desktops; the phone is in the login records and the audit log
     try {
       const u: any = (result as any)?.user;
       AlertBridge.get()?.loginOk({
@@ -105,8 +107,8 @@ export class AuthController {
     type: AuthResponseDto,
   })
   @ApiResponse({ status: 401, description: 'Invalid refresh token' })
-  async refreshToken(@Body() tokenRefreshDto: TokenRefreshDto): Promise<AuthResponseDto> {
-    return this.authService.refreshToken(tokenRefreshDto);
+  async refreshToken(@Body() tokenRefreshDto: TokenRefreshDto, @Request() req): Promise<AuthResponseDto> {
+    return this.authService.refreshToken(tokenRefreshDto, staffPhoneOf(req));
   }
 
   @Post('logout')
@@ -118,8 +120,9 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async logout(@CurrentUser() user: User, @Request() req): Promise<{ message: string }> {
     const rawToken = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-    const result = await this.authService.logout(user.id, rawToken);
-    AuditLogService.record('LOGOUT', String((user as any).username ?? user.id), 'Signed out', { clientIP: clientInfoOf(req)?.ip });
+    const result = await this.authService.logout(user.id, rawToken, staffPhoneOf(req));
+    AuditLogService.record('LOGOUT', String((user as any).username ?? user.id), staffPhoneOf(req) ? `Signed out on phone "${staffPhoneOf(req).name}"` : 'Signed out', { clientIP: clientInfoOf(req)?.ip });
+    if (staffPhoneOf(req)) return result; // the desktop of the same person is still there
     try {
       AlertBridge.get()?.logout({ userId: user.id, username: (user as any).username, client: clientInfoOf(req) });
     } catch { /* alerting must never affect logout */ }

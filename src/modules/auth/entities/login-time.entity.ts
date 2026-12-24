@@ -30,6 +30,13 @@ export class LoginTime {
   @Column({ name: 'logout_at', type: 'timestamp', nullable: true })
   logoutAt: Date | null;
 
+  /** ES-1250: set when the sign-in was made on an approved staff phone; empty for the desktop. */
+  @Column({ name: 'phone_id', type: 'integer', nullable: true })
+  phoneId: number | null;
+
+  @Column({ name: 'phone_name', type: 'varchar', length: 60, nullable: true })
+  phoneName: string | null;
+
   // Relationships
   @ManyToOne(() => UserMaster, (user) => user.loginTimes)
   @JoinColumn({ name: 'userid' })

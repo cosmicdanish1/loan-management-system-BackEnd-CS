@@ -39,8 +39,8 @@ describe('AuthService.getMyRecentLogins (My Profile > Recent activity)', () => {
     const res = await svc.getMyRecentLogins(7, 5);
     expect(loginRepo.find).toHaveBeenCalledWith(expect.objectContaining({ where: { userid: 7 }, take: 5 }));
     expect(res).toEqual([
-      { loginDate: rows[0]!.loginDate, loginTime: '15:30:12', logoutTime: null, active: true },
-      { loginDate: rows[1]!.loginDate, loginTime: '09:30:00', logoutTime: '17:45:00', active: false },
+      { loginDate: rows[0]!.loginDate, loginTime: '15:30:12', logoutTime: null, active: true, phoneName: null },
+      { loginDate: rows[1]!.loginDate, loginTime: '09:30:00', logoutTime: '17:45:00', active: false, phoneName: null },
     ]);
   });
 

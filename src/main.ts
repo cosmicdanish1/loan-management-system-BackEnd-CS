@@ -17,6 +17,9 @@ import { ServiceLogService } from './common/logging/service-log.service';
 import { earlyRequestId } from './common/logging/early-request-id';
 import { patchQueryResultLogging } from './common/logging/query-result-logger';
 import { installProcessLifecycleLogging } from './common/logging/process-lifecycle';
+import { createStaffPhoneCheck, createStaffPortGate } from './modules/staff-app/staff-port.gate';
+import { StaffPhoneService } from './modules/staff-app/staff-phone.service';
+import { StaffHttpsService } from './modules/staff-app/staff-https.service';
 
 async function bootstrap() {
   // The default body-parser limit is 100 KB: a desktop client's batched log upload (/client-logs) is
@@ -28,6 +31,10 @@ async function bootstrap() {
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
   // Before the body parsers, so a malformed or oversize body still gets its own request id (ES-1086).
   app.use(earlyRequestId);
+  // ES-1245: before anything reads the body, so a page asked for on the wrong port is refused at once.
+  app.use(createStaffPortGate(app.get(ConfigService).get('API_PREFIX', 'api/v1')));
+  // ES-1248: then only approved phones, before any password is looked at.
+  app.use(createStaffPhoneCheck(app.get(ConfigService).get('API_PREFIX', 'api/v1'), (secret, version) => app.get(StaffPhoneService).identify(secret, version)));
   app.use(json({ limit: '5mb' }));
   app.use(urlencoded({ extended: true, limit: '5mb' }));
   app.use(compression());
@@ -166,6 +173,8 @@ async function bootstrap() {
   await app.listen(port, '0.0.0.0');
 
   logger.log(`🚀 Application is running on: http://0.0.0.0:${port} (all interfaces)`);
+  // ES-1245: opened after the desktop port, so nothing about the phone connection can delay or stop the desktop app.
+  await app.get(StaffHttpsService).start(app.getHttpAdapter().getInstance());
   if (swaggerOn) logger.log(`📚 Swagger documentation: http://localhost:${port}/api/docs`);
 }
 

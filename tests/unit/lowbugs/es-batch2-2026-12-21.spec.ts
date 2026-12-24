@@ -64,7 +64,7 @@ describe('ES-1017 login: wrong-typed username / password is a 400 before passpor
   });
   it('the login route uses the guard before the passport guard; implicit conversion is off', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../../src/modules/auth/auth.controller.ts'), 'utf8');
-    expect(src).toMatch(/UseGuards\(LoginBodyGuard, AuthGuard\('local'\)\)/);
+    expect(src).toMatch(/UseGuards\(LoginBodyGuard, (?:PhoneOwnerGuard, )?AuthGuard\('local'\)\)/);
     expect(fs.readFileSync(path.join(__dirname, '../../../src/main.ts'), 'utf8')).toMatch(/enableImplicitConversion: false/);
   });
 });

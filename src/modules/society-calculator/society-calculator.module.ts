@@ -6,5 +6,6 @@ import { SocietyCalculatorService } from './society-calculator.service';
 @Module({
   controllers: [SocietyCalculatorController],
   providers: [SocietyCalculatorService],
+  exports: [SocietyCalculatorService], // ES-1251: the phones read the same rules
 })
 export class SocietyCalculatorModule {}

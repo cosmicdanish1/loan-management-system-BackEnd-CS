@@ -123,3 +123,6 @@ temp/
 db-config.json
 scripts/load-test/.credentials.json
 tests/api-sweep/.test-credentials.json
+
+# Server certificate and private key of the staff phone connection (never commit)
+/certs

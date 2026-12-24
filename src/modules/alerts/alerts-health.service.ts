@@ -111,10 +111,15 @@ export class AlertsHealthService implements OnApplicationBootstrap, OnModuleDest
         this.state.running = true;
         this.state.lastAlive = new Date().toISOString();
         this.saveState();
-        // `once`: after it has run, the signal's normal behaviour (ending the process) is restored and re-sent.
+        // ES-1255: in the server, Nest's shutdown hooks close the app and then end the process; killing it here cut that off.
+        // Only a script that loads the app without those hooks (nobody else listens) still has to be ended here.
         for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as NodeJS.Signals[]) {
             try {
-                process.once(sig, () => { this.markClean(); try { process.kill(process.pid, sig); } catch { process.exit(0); } });
+                process.once(sig, () => {
+                    this.markClean();
+                    if (process.listenerCount(sig) > 0) return;
+                    try { process.kill(process.pid, sig); } catch { process.exit(0); }
+                });
             } catch { /* signal not supported on this platform */ }
         }
         process.once('exit', () => this.markClean());

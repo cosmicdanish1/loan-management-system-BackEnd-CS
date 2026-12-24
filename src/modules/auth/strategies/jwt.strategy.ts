@@ -7,6 +7,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import * as crypto from 'crypto';
 import { User } from '../entities/user.entity';
 import { UserMaster } from '../entities/user-master.entity';
+import { isSamePlace, staffPhoneOf } from '../staff-phone';
 import { mapUserMasterToUser } from '../utils';
 
 export interface JwtPayload {
@@ -18,6 +19,10 @@ export interface JwtPayload {
   exp?: number;
   /** Session id shared by the access and refresh tokens of one login (and kept across refreshes). */
   sid?: string;
+  /** ES-1248: the approved phone this session was started on; absent for the desktop. */
+  phone?: number;
+  /** ES-1250: phone sessions only, when the password was last typed (seconds) */
+  since?: number;
 }
 
 @Injectable()
@@ -54,6 +59,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) implements OnModuleI
     if ((payload as any).typ === 'member' || (payload as any).aud === 'mobile') {
       throw new UnauthorizedException('Member tokens cannot be used on staff routes');
     }
+
+    if (!isSamePlace(payload.phone, staffPhoneOf(req))) throw new UnauthorizedException('This session belongs to another device');
 
     const { sub: userId } = payload;
 

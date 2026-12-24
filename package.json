@@ -1,6 +1,6 @@
 {
   "name": "loan-management-backend",
-  "version": "1.35.1",
+  "version": "1.36.0",
   "description": "NestJS backend for Loan Management System",
   "author": "The Kova Studio",
   "private": true,
@@ -48,6 +48,7 @@
     "joi": "^17.9.0",
     "jszip": "^3.10.1",
     "multer": "^1.4.5-lts.1",
+    "multicast-dns": "^7.2.5",
     "nest-winston": "^1.9.4",
     "nestjs-cls": "^6.2.1",
     "nodemailer": "^9.0.1",

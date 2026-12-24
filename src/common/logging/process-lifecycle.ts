@@ -11,6 +11,8 @@ import { Logger } from '@nestjs/common';
  */
 const HEARTBEAT_MS = 60_000;
 const MAX_FILE_BYTES = 1024 * 1024;
+/** ES-1255: a request that never ends must not keep a stopping backend alive. */
+const SHUTDOWN_LIMIT_MS = 10_000;
 
 /** ES-1178: memory in MB, so a process that grows until it is killed shows it in the last heartbeat. */
 function memorySnapshot(): Record<string, number> {
@@ -67,6 +69,10 @@ export function installProcessLifecycleLogging(logDir: string, logger: Logger): 
     process.on(signal, () => {
       write('signal', { signal });
       logger.warn(`Received ${signal}: the backend is shutting down (uptime ${Math.round((Date.now() - started) / 1000)} s).`);
+      setTimeout(() => {
+        write('shutdown-forced', { signal, afterMs: SHUTDOWN_LIMIT_MS });
+        process.exit(0);
+      }, SHUTDOWN_LIMIT_MS).unref();
     });
   }
 

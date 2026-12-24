@@ -1,5 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { MENU_ACTION_MAP } from '../../auth/menu-action-map';
+import { MENU_ACTION_MAP, RIGHTS_WITHOUT_WINDOW } from '../../auth/menu-action-map';
 import { KovaNeedsInput, KovaTool } from './kova-tool.types';
 import { KovaToolRegistry } from './kova-tool-registry.service';
 
@@ -16,7 +16,7 @@ export function matchWindows(query: string, allowed: string[] | null, limit = 5)
   const q = words(query).map(stem);
   if (!q.length) return [];
   const scored = MENU_ACTION_MAP
-    .filter((e) => allowed === null || allowed.includes(e.action))
+    .filter((e) => !RIGHTS_WITHOUT_WINDOW.has(e.action) && (allowed === null || allowed.includes(e.action)))
     .map((e) => {
       const tw = words(`${e.title} ${e.action.replace(/_/g, ' ')}`).map(stem);
       const hit = q.filter((w) => tw.some((t) => t === w || (w.length > 3 && t.length > 3 && (t.startsWith(w) || w.startsWith(t))))).length;

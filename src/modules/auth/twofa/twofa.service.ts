@@ -395,14 +395,15 @@ export class TwoFaService implements OnModuleInit {
   }
 
   /** Short-lived, signed with a DIFFERENT secret so it can never act as an access token. */
-  signChallenge(userId: number, mode: 'verify' | 'enrol'): string {
-    return this.jwt.sign({ sub: userId, purpose: '2fa', mode }, { secret: this.challengeSecret(), expiresIn: CHALLENGE_TTL });
+  signChallenge(userId: number, mode: 'verify' | 'enrol', phone?: number): string {
+    return this.jwt.sign({ sub: userId, purpose: '2fa', mode, ...(phone && { phone }) }, { secret: this.challengeSecret(), expiresIn: CHALLENGE_TTL });
   }
 
-  readChallenge(token: string, mode?: 'verify' | 'enrol'): number {
+  /** ES-1250: a sign-in is finished where it was started, so the desktop's emergency password cannot start one for a phone. */
+  readChallenge(token: string, mode?: 'verify' | 'enrol', phone?: number): number {
     try {
       const p: any = this.jwt.verify(token, { secret: this.challengeSecret() });
-      if (p.purpose !== '2fa' || (mode && p.mode !== mode)) throw new Error('wrong challenge');
+      if (p.purpose !== '2fa' || (mode && p.mode !== mode) || (p.phone ?? null) !== (phone ?? null)) throw new Error('wrong challenge');
       return Number(p.sub);
     } catch {
       throw new UnauthorizedException('Sign-in step expired. Please sign in again.');

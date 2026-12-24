@@ -9,7 +9,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, ILike, In, DataSource } from 'typeorm';
+import { Repository, ILike, In, IsNull, DataSource } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
 import { UserRole, UserPermission } from '../../auth/entities/user.entity';
 import { UserMaster, UserLevelMaster, LoginTime } from '../../auth/entities';
@@ -86,6 +86,8 @@ export class UserManagementService implements OnModuleInit {
         ADD COLUMN IF NOT EXISTS "force_logout_at" timestamp
       `);
       this.logger.log('Successfully ensured usermaster has modern user-management columns.');
+      // ES-1250: which staff phone a sign-in came from (empty: the desktop)
+      await this.userMasterRepository.query(`ALTER TABLE logintime ADD COLUMN IF NOT EXISTS phone_id integer, ADD COLUMN IF NOT EXISTS phone_name varchar(60)`);
     } catch (err) {
       this.logger.log(`usermaster modern-columns check/update skipped: ${err.message}`);
     }
@@ -652,6 +654,8 @@ export class UserManagementService implements OnModuleInit {
       await this.dataSource.query(`DELETE FROM userrights WHERE userid = $1`, [id]);
       await this.dataSource.query(`DELETE FROM password_history WHERE user_id = $1`, [id]); // ES-655: the remembered passwords go too
       await this.dataSource.query(`DELETE FROM logintime WHERE userid = $1`, [id]); // new ids are max+1: the sign-in history must not pass to the next person with the same id
+      await this.dataSource.query(`DELETE FROM staff_phones WHERE user_id = $1`, [id]); // ES-1248: nor their approved phones
+      await this.dataSource.query(`DELETE FROM staff_phone_codes WHERE user_id = $1`, [id]);
     } catch (e) {
       this.logger.warn(`Could not remove the window rights of deleted user ${id}: ${(e as Error).message}`);
     }
@@ -1013,7 +1017,7 @@ export class UserManagementService implements OnModuleInit {
 
     const latest: any[] = await this.userMasterRepository.query(
       `SELECT DISTINCT ON (userid) userid, login_date, login_time, logout_time, working_date::text AS working_date, logout_at
-         FROM logintime ORDER BY userid, login_date DESC`,
+         FROM logintime WHERE phone_id IS NULL ORDER BY userid, login_date DESC`,
     );
     const byUser = new Map<number, any>(latest.map((r) => [Number(r.userid), r]));
     const now = Date.now();
@@ -1149,7 +1153,7 @@ export class UserManagementService implements OnModuleInit {
         if (onlineIds.has(String(user.userid))) continue;
         const now = new Date();
         const logoutTimeStr = now.toTimeString().split(' ')[0].substring(0, 8);
-        const open = await this.loginTimeRepository.find({ where: { userid: user.userid, logoutTime: '' } });
+        const open = await this.loginTimeRepository.find({ where: { userid: user.userid, logoutTime: '', phoneId: IsNull() } }); // ES-1250: phones send no heartbeat
         for (const s of open) { s.logoutTime = logoutTimeStr; s.logoutAt = now; await this.loginTimeRepository.save(s); }
         user.loginStatus = 'N' as any;
         await this.userMasterRepository.save(user);
@@ -1180,7 +1184,7 @@ export class UserManagementService implements OnModuleInit {
         continue; // gone silent: left out of the list; sweepStaleSessions closes the row on its timer
       }
       const lastSession = await this.loginTimeRepository.findOne({
-        where: { userid: user.userid, logoutTime: '' },
+        where: { userid: user.userid, logoutTime: '', phoneId: IsNull() },
         order: { loginDate: 'DESC' }
       });
 
@@ -1222,6 +1226,7 @@ export class UserManagementService implements OnModuleInit {
         logoutTime: r.logoutTime || null,
         active: !r.logoutTime,
         sessionDurationMinutes: r.sessionDuration,
+        phoneName: r.phoneName ?? null,
       })),
     };
   }

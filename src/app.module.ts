@@ -46,6 +46,7 @@ import { ClientLogsModule } from './modules/client-logs/client-logs.module';
 import { NoticeModule } from './modules/notice/notice.module';
 import { SupportModule } from './modules/support/support.module';
 import { MobileModule } from './modules/mobile/mobile.module';
+import { StaffAppModule } from './modules/staff-app/staff-app.module';
 import { SystemUpdateModule } from './modules/system-update/system-update.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { MemberStatusModule } from './modules/member-status/member-status.module';
@@ -114,6 +115,7 @@ import { LoggingModule } from './common/logging/logging.module';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
+        name: 'analytics', // ES-1255: needed again here, or closing this connection at shutdown fails
         type: 'postgres',
         host: configService.get('DB_HOST', 'localhost'),
         port: configService.get('DB_PORT', 5432),
@@ -185,6 +187,7 @@ import { LoggingModule } from './common/logging/logging.module';
     AlertsModule, // Telegram alerts: errors, logins, backups, licence, daily digest
     SupportModule, // Raise a Query desk (Jira + Telegram)
     MobileModule, // Fibe Mobile member app API (/api/v1/mobile): isolated token, limits, DB pool
+    StaffAppModule, // ES-1244: staff phone app over its own https port
     SystemUpdateModule, // Upload and apply a backend release zip (admin only)
     OnboardingModule, // First-login walkthrough (ES-146)
     MemberStatusModule, // ES-100: retired / inactive member flagging

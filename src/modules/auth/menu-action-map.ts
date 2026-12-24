@@ -158,7 +158,14 @@ export const MENU_ACTION_MAP: MenuActionEntry[] = [
   { action: 'RD_INTEREST', menuid: 251, title: 'RD/CD Interest (one member)' },
   // Bulk CD charge (debits members' Compulsory Deposit, credits a head); the counterpart of RD/CD Transaction
   { action: 'COMPULSORY_DEPOSIT_LEGACY', menuid: 250, title: 'RD/CD Transaction Legacy' },
+  // ES-1249: not a window. Lets a person use the staff calculator app on an approved phone; no level has it until an administrator gives it
+  { action: 'STAFF_MOBILE_APP', menuid: 252, title: 'Staff Mobile App' },
+  // ES-1253: the window where phones for that app are approved, blocked and looked up
+  { action: 'STAFF_PHONES', menuid: 253, title: 'Staff Phones' },
 ];
+
+/** Rights that open no window on the desktop, so nothing may offer to open them. */
+export const RIGHTS_WITHOUT_WINDOW: ReadonlySet<string> = new Set(['STAFF_MOBILE_APP']);
 
 export const MENUID_TO_ACTION: ReadonlyMap<number, string> = new Map(
   MENU_ACTION_MAP.map((e) => [e.menuid, e.action]),
@@ -181,7 +188,7 @@ export const BYPASS_USER_LEVEL_IDS = new Set<number>([0, 1]);
 /**
  * ES-941 / ES-955: windows nobody needs member data for. A user whose only right is one of these (e.g. the
  * Calculator) must not read member contact data, balances or the user list; every other window right is enough
- * for the shared member look-ups.
+ * for the shared member look-ups. The phone right (ES-1249) opens only the /staff-app pages, never these.
  */
-const NO_MEMBER_DATA_WINDOWS = new Set(['CALCULATOR', 'SOCIETY_CALCULATOR', 'ABOUT', 'CONTENTS']);
+const NO_MEMBER_DATA_WINDOWS = new Set(['CALCULATOR', 'SOCIETY_CALCULATOR', 'ABOUT', 'CONTENTS', 'STAFF_MOBILE_APP', 'STAFF_PHONES']);
 export const ANY_WINDOW_RIGHT: string[] = MENU_ACTION_MAP.map((e) => e.action).filter((a) => !NO_MEMBER_DATA_WINDOWS.has(a));
