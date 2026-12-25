@@ -13,7 +13,7 @@ import { SupportQueryService, Reporter } from '../services/support-query.service
 import { CreateSupportQueryDto } from '../dto/create-support-query.dto';
 import { RemoveUploadOnErrorInterceptor, assertUploadIsImage } from '../upload-cleanup';
 
-const screenshotUpload = {
+export const screenshotUpload = {
     storage: diskStorage({
         destination: './uploads/support',
         filename: (_req, file, cb) => {

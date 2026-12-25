@@ -65,17 +65,21 @@ describe('financial-year/get / close / delete', () => {
   });
   it('delete: refuses archived years unless forced', async () => {
     const t = mk({ q: (sql) => (/COUNT/.test(sql) ? [{ cnt: '3' }] : []) });
-    await expect(t.svc.deleteFinancialYear(5)).rejects.toThrow(/force=true/); expect(t.repo.delete).not.toHaveBeenCalled();
+    await expect(t.svc.deleteFinancialYear(5)).rejects.toThrow(/force=true/); expect(t.calls.some((c) => /DELETE/.test(c[0]))).toBe(false);
   });
-  it('delete with force removes archive rows and the year', async () => {
+  it('delete with force removes archive rows and the year in one locked transaction (ES-459)', async () => {
     const t = mk({ q: (sql) => (/COUNT/.test(sql) ? [{ cnt: '3' }] : []) });
     await t.svc.deleteFinancialYear(5, true);
-    const sqls = t.calls.map((c) => c[0]).join('\n');
-    expect(sqls).toContain('DELETE FROM yearend_head'); expect(sqls).toContain('DELETE FROM bankopbal'); expect(t.repo.delete).toHaveBeenCalledWith({ yearCode: 5 });
+    const dels = t.calls.filter((c) => /DELETE FROM/.test(c[0]));
+    expect(dels.map((c) => c[0].match(/DELETE FROM (\w+)/)[1])).toEqual(['yearend_head', 'yearend_member', 'bankopbal', 'yearend']);
+    for (const c of dels) { expect(c[0]).toMatch(/WHERE (yearcode|fycode) = \$1/); expect(c[1]).toEqual([5]); }
+    expect(t.calls.findIndex((c) => /pg_advisory_xact_lock/.test(c[0]))).toBeLessThan(t.calls.indexOf(dels[0])); expect(t.calls.some((c) => /pg_advisory_xact_lock/.test(c[0]))).toBe(true);
+    expect(t.qr.commitTransaction).toHaveBeenCalledTimes(1); expect(t.qr.rollbackTransaction).not.toHaveBeenCalled(); expect(t.qr.release).toHaveBeenCalledTimes(1);
   });
   it('delete of a clean year just deletes it', async () => {
     const t = mk({ q: (sql) => (/COUNT/.test(sql) ? [{ cnt: '0' }] : []) });
     expect(await t.svc.deleteFinancialYear(5)).toEqual({ message: 'Financial Year 5 deleted.' });
+    expect(t.calls.filter((c) => /DELETE/.test(c[0])).map((c) => [c[0].trim(), c[1]])).toEqual([['DELETE FROM yearend WHERE yearcode = $1', [5]]]);
   });
 });
 
@@ -200,4 +204,18 @@ describe('financial-year/closing preview and P&L year end', () => {
     const closed = t.calls.some((c) => /closed_at|closedAt/i.test(c[0])) || t.repo.update.mock.calls.length > 0;
     expect(closed).toBe(true);
   });
+});
+
+describe('financial-year/createFinancialYear start date (ES-1299)', () => {
+  // the two ways a year end is stored: local midnight and UTC midnight
+  for (const [name, end] of [['local midnight', new Date(2028, 2, 31)], ['UTC midnight', new Date('2028-03-31')]] as const) {
+    const after = () => mk({ last: [fy({ yearCode: 2, endDate: end })] }).svc;
+    it(`year ending at ${name}: 1 April is accepted`, async () => {
+      await expect(after().createFinancialYear('2028-04-01', '2029-03-31', 'u')).resolves.toBeDefined();
+    });
+    it(`year ending at ${name}: 31 March and 2 April are refused`, async () => {
+      await expect(after().createFinancialYear('2028-03-31', '2029-03-30', 'u')).rejects.toThrow(/must start on 2028-04-01/);
+      await expect(after().createFinancialYear('2028-04-02', '2029-03-31', 'u')).rejects.toThrow(/must start on 2028-04-01/);
+    });
+  }
 });

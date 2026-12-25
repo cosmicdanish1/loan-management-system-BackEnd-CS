@@ -1,6 +1,11 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ArrayMaxSize, IsArray, IsDefined } from 'class-validator';
+import { Type } from 'class-transformer';
+import { HealthService } from './health.service';
+import { DashboardService } from './dashboard.service';
+import { CONTENT_KEYS, ContentKey, ContentService } from './content.service';
+import { BroadcastService } from './broadcast.service';
 import { BlocklistService } from '../security/blocklist.service';
 import { MobileOpsService } from './mobile-ops.service';
 import { CurrentUser } from '../../auth/decorators';
@@ -39,8 +44,29 @@ class AuditQuery {
   @IsOptional() @IsString() @MaxLength(100) deviceId?: string;
   @IsOptional() @IsString() @MaxLength(10) from?: string;
   @IsOptional() @IsString() @MaxLength(10) to?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(200) limit?: number;
-  @IsOptional() @IsInt() @Min(0) offset?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+}
+class AudienceDto {
+  @IsIn(['ALL', 'WING', 'OFFICE', 'LIST']) audience: 'ALL' | 'WING' | 'OFFICE' | 'LIST';
+  @IsOptional() @IsString() @MaxLength(5) wing?: string;
+  @IsOptional() @IsInt() @Min(0) office?: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(2000) @IsString({ each: true }) mbnos?: string[];
+}
+class BroadcastDto extends AudienceDto {
+  @IsString() @Length(1, 120) title: string;
+  @IsString() @Length(1, 1000) message: string;
+  @IsOptional() @IsIn(['info', 'warning', 'success']) type?: string;
+  @IsOptional() @IsString() @MaxLength(40) publishAt?: string;
+}
+class ContentDto {
+  // text for terms and privacy, an object for contacts, a list for faq: checked field by field in ContentService
+  @IsDefined() value: unknown;
+}
+class OfficeDto {
+  @IsString() @MaxLength(5) open: string;
+  @IsString() @MaxLength(5) close: string;
+  @IsArray() @ArrayMaxSize(7) @IsInt({ each: true }) days: number[];
 }
 class BlockTargetDto {
   @IsIn(['IP', 'DEVICE']) kind: 'IP' | 'DEVICE';
@@ -48,6 +74,10 @@ class BlockTargetDto {
   @IsString() @Length(3, 300) reason: string;
 }
 
+const contentKey = (k: string): ContentKey => {
+  if (!(CONTENT_KEYS as readonly string[]).includes(k)) throw new BadRequestException('Unknown content');
+  return k as ContentKey;
+};
 const MBNO = new RegExp('^\\d{1,18}$');
 const staffName = (u: any): string => String(u?.username ?? u?.id ?? 'staff');
 
@@ -66,7 +96,83 @@ export class MobileAdminController {
     private readonly svc: MobileAdminService,
     private readonly ops: MobileOpsService,
     private readonly blocks: BlocklistService,
+    private readonly broadcasts: BroadcastService,
+    private readonly content: ContentService,
+    private readonly dashboards: DashboardService,
+    private readonly healths: HealthService,
   ) {}
+
+  @Get('dashboard')
+  @ApiOperation({ summary: 'Adoption, active members, app versions, failures and what is waiting (ES-238)' })
+  dashboard() {
+    return this.dashboards.summary();
+  }
+
+  @Get('health')
+  @ApiOperation({ summary: 'Server, database, member API traffic of the last hour, queue and alert channels (ES-244)' })
+  health() {
+    return this.healths.summary();
+  }
+
+  // ───────────── content (ES-242) ─────────────
+
+  @Get('content')
+  @ApiOperation({ summary: 'FAQ, contacts, office timings, Terms and Privacy with their version history' })
+  contentAll() {
+    return this.content.all();
+  }
+
+  @Get('content/:key/:version')
+  contentVersion(@Param('key') key: string, @Param('version', ParseIntPipe) version: number) {
+    return this.content.version(contentKey(key), version);
+  }
+
+  @Post('content/office')
+  @HttpCode(HttpStatus.OK)
+  @RequireAuthCode('mobile_change_features')
+  contentOffice(@Body() dto: OfficeDto, @CurrentUser() user: any) {
+    return this.content.setOffice(dto, staffName(user));
+  }
+
+  @Post('content/:key')
+  @HttpCode(HttpStatus.OK)
+  @RequireAuthCode('mobile_change_features')
+  @ApiOperation({ summary: 'Publish a new version of the FAQ, contacts, Terms or Privacy' })
+  contentPublish(@Param('key') key: string, @Body() dto: ContentDto, @CurrentUser() user: any) {
+    return this.content.publish(contentKey(key), dto.value, staffName(user));
+  }
+
+  // ───────────── broadcasts (ES-240) ─────────────
+
+  @Get('broadcasts')
+  @ApiOperation({ summary: 'Messages sent or scheduled, with how many members have seen each' })
+  broadcastList() {
+    return this.broadcasts.list();
+  }
+
+  @Get('broadcasts/options')
+  broadcastOptions() {
+    return this.broadcasts.options();
+  }
+
+  @Post('broadcasts/preview')
+  @HttpCode(HttpStatus.OK)
+  broadcastPreview(@Body() dto: AudienceDto) {
+    return this.broadcasts.preview(dto);
+  }
+
+  @Post('broadcasts')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send a message to members, now or at a time inside office hours' })
+  broadcastSend(@Body() dto: BroadcastDto, @CurrentUser() user: any) {
+    return this.broadcasts.send(dto, staffName(user));
+  }
+
+  @Post('broadcasts/:id/cancel')
+  @HttpCode(HttpStatus.OK)
+  broadcastCancel(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: any) {
+    return this.broadcasts.cancel(id, staffName(user));
+  }
 
   private mbno(v: string): string {
     if (!MBNO.test(v)) throw new BadRequestException('Invalid member number');

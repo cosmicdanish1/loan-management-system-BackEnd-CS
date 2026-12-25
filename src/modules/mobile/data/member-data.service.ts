@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { LoanQueryService } from '../../loan/services-v2/loan-query.service';
@@ -11,6 +11,8 @@ import { FeatureFlagService } from './feature-flag.service';
 import {
   LoanSource, money, page, toAccountsSummary, toLedgerEntry, toLoan, toNotice, toProfile, toRepayment, toScheduleRow,
 } from './member-view.mappers';
+import { toPassbook } from './member-passbook';
+import { BroadcastService } from '../admin/broadcast.service';
 
 export interface MemberCtx {
   mbno: string;
@@ -38,6 +40,7 @@ export class MemberDataService {
     private readonly ledger: MemberLedgerService,
     private readonly appCode: AppCodeService,
     private readonly flags: FeatureFlagService,
+    @Optional() private readonly broadcasts?: BroadcastService,
   ) {}
 
   // ───────────── profile ─────────────
@@ -122,7 +125,7 @@ export class MemberDataService {
   }
 
   /** The loan must exist for THIS member with THIS type: a case number that belongs to somebody else looks like "not found". */
-  private async ownLoan(ctx: MemberCtx, loanType: string, caseNo: string) {
+  async ownLoan(ctx: MemberCtx, loanType: string, caseNo: string) {
     if (!LOAN_TYPE.test(loanType) || !CASE_NO.test(caseNo)) throw new BadRequestException('Invalid loan reference');
     const found = (await this.loanList(ctx.mbno)).find((l) => l.loanType === loanType.toUpperCase() && l.caseNo === caseNo);
     if (!found) throw new NotFoundException({ statusCode: 404, code: 'LOAN_NOT_FOUND', message: 'Loan not found' });
@@ -182,12 +185,16 @@ export class MemberDataService {
     if (from < limitDate) await this.appCode.requireApproval(ctx, 'LARGE_STATEMENT', approval);
 
     const report = await this.ledger.getMemberDetailLedgerReport({ memberNumber: ctx.mbno, fromDate: q.from, toDate: q.to });
-    const newestFirst = [...report.entries].reverse();
+    const book = toPassbook(report); // ES-915: the member's own accounts only, each with its balance
+    const newestFirst = [...book.entries].reverse();
     const p = page(newestFirst, q.cursor, q.limit ?? 50);
     return {
       from: q.from,
       to: q.to,
-      totals: { debit: money(report.totalDebits), credit: money(report.totalCredits) },
+      totals: { debit: money(book.totalDebit), credit: money(book.totalCredit) },
+      accounts: book.accounts.map((a) => ({
+        head: a.head, opening: money(a.opening), debit: money(a.debit), credit: money(a.credit), closing: money(a.closing),
+      })),
       entries: p.items.map(toLedgerEntry),
       nextCursor: p.nextCursor,
     };
@@ -207,7 +214,9 @@ export class MemberDataService {
         ORDER BY n.sort_order ASC, n.created_at DESC LIMIT 50`,
       [ctx.mbno],
     );
-    return { notices: rows.map(toNotice) };
+    // ES-240: messages sent from the Mobile Control Center come first
+    const sent = (await this.broadcasts?.forMember(ctx.mbno)) ?? [];
+    return { notices: [...sent, ...rows].map(toNotice) };
   }
 
   // ───────────── society calendar (ES-745) ─────────────

@@ -1,5 +1,6 @@
-import { Controller, Get, Headers, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Headers, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ContentService } from '../admin/content.service';
 import { Public } from '../../auth/decorators';
 import { MobileThrottlerGuard } from '../security/mobile-throttler.guard';
 import { MobileConfig, MobileStatus, MobileStatusService } from './mobile-status.service';
@@ -13,7 +14,13 @@ import { MobileConfig, MobileStatus, MobileStatusService } from './mobile-status
 @UseGuards(MobileThrottlerGuard)
 @Controller('mobile')
 export class MobileStatusController {
-  constructor(private readonly status: MobileStatusService) {}
+  constructor(private readonly status: MobileStatusService, private readonly content: ContentService) {}
+
+  @Get('documents/:key')
+  @ApiOperation({ summary: 'The newest Terms (terms) or Privacy (privacy) text' })
+  document(@Param('key') key: string) {
+    return this.content.document(key);
+  }
 
   @Get('status')
   @ApiOperation({ summary: 'Server open/closed, maintenance, minimum app version, server time' })

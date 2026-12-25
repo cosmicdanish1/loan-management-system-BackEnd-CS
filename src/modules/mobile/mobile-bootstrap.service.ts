@@ -15,6 +15,12 @@ export class MobileBootstrapService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     try {
+      // ES-911: wrong activation tries are counted per caller
+      await this.ds.query(`ALTER TABLE mobile_activation_code ADD COLUMN IF NOT EXISTS caller_tries jsonb NOT NULL DEFAULT '{}'::jsonb`);
+    } catch (e) {
+      this.logger.error(`mobile_activation_code could not take the column for wrong tries: ${(e as Error).message}`);
+    }
+    try {
       await this.ds.query(
         `INSERT INTO menumaster (menuid, menuname, menudesc, visibleflag)
          SELECT 243, 'Mobile Control Center', 'Mobile Control Center', 'Y'

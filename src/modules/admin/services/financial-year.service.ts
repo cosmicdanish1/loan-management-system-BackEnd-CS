@@ -22,6 +22,11 @@ const YEAR_END_BALANCES_OPTIONS = {
     incomeExpenseExpr: `UPPER(TRIM(COALESCE(hm.pflag, ''))) IN ('I', 'E')`,
 };
 
+// ES-1299: year dates are stored as local midnight or as UTC midnight. Only the calendar date counts, and reading it in
+// local time (IST) is right for both; the UTC parts of a local midnight are the day before.
+const calendarDay = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 @Injectable()
 export class FinancialYearService {
     private readonly logger = new Logger(FinancialYearService.name);
@@ -69,12 +74,12 @@ export class FinancialYearService {
         // by date, so a bad genesis entry would otherwise silently double-book a period.
         const overlapping = await this.financialYearRepository
             .createQueryBuilder('fy')
-            .where('fy.startDate <= :end AND fy.endDate >= :start', { start, end })
+            .where('CAST(fy.startDate AS date) <= :end AND CAST(fy.endDate AS date) >= :start', { start: calendarDay(start), end: calendarDay(end) })
             .getOne();
         if (overlapping) {
             throw new BadRequestException(
                 `The selected period overlaps with existing Financial Year ${overlapping.yearCode} ` +
-                `(${overlapping.startDate.toISOString().slice(0, 10)} to ${overlapping.endDate.toISOString().slice(0, 10)}).`,
+                `(${calendarDay(overlapping.startDate)} to ${calendarDay(overlapping.endDate)}).`,
             );
         }
 
@@ -86,10 +91,10 @@ export class FinancialYearService {
             if (lengthDays < 360) {
                 throw new BadRequestException(`A new financial year must be a full year (360 to 367 days); this period is ${lengthDays} days.`);
             }
-            const expectedStart = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate() + 1));
-            const gapDays = Math.round((Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()) - expectedStart.getTime()) / 86400000);
+            const expectedStart = new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 1);
+            const gapDays = Math.round((Date.parse(calendarDay(start)) - Date.parse(calendarDay(expectedStart))) / 86400000);
             if (gapDays !== 0) {
-                throw new BadRequestException(`The new year must start on ${expectedStart.toISOString().slice(0, 10)}, the day after Financial Year ${lastYear[0].yearCode} ends (it starts ${Math.abs(gapDays)} day(s) ${gapDays > 0 ? 'later' : 'earlier'}).`);
+                throw new BadRequestException(`The new year must start on ${calendarDay(expectedStart)}, the day after Financial Year ${lastYear[0].yearCode} ends (it starts ${Math.abs(gapDays)} day(s) ${gapDays > 0 ? 'later' : 'earlier'}).`);
             }
         }
         const nextYearCode = lastYear.length > 0 ? lastYear[0].yearCode + 1 : 1;

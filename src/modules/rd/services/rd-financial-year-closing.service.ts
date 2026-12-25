@@ -1,4 +1,4 @@
-import { Injectable, Optional, BadRequestException, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, Optional, BadRequestException, ConflictException, NotFoundException, Logger } from '@nestjs/common';
 import { withRdMemo, rdMemo, rdMemoSet } from '../rd-memo';
 import { mbnoKey } from '../rd-ledger-inputs';
 import { DataSource } from 'typeorm';
@@ -13,10 +13,21 @@ import { OpeningBalanceInterestResult } from '../rd-opening-balance-interest';
 import { SequenceGeneratorService } from '../../shared/services';
 import { postRdCdInterest } from '../rd-cd-receipt';
 import { toDateOnlyString } from '../rd-date-math';
+import { withDeadlockRetry } from '../../shared/utils/deadlock-retry';
 import { assertYearHasEnded } from '../../shared/utils/year-ended';
 
 /** The interest is dated the year's last day, and nothing can be posted on a day whose Day-End is done (ES-458). */
 const CLOSING_WHEN = "on the last day of the year, before that day's Day-End";
+
+/** ES-1301: how far the year closing that is running (or ran last) has come. */
+export interface YearClosingProgress {
+    yearcode: number;
+    by: string;
+    total: number;
+    done: number;
+    failed: number;
+    running: boolean;
+}
 
 export interface AuthorityOverride {
     eligible: boolean;
@@ -276,6 +287,27 @@ export class RdFinancialYearClosingService {
         };
     }
 
+    /** Everything the closing of one member is worked out from (read only). */
+    private async closingFigures(mbno: string, yearcode: number, fyEndDate: Date, closedBy: string, override?: AuthorityOverride) {
+        const patternEvaluation = await this.interestCalculation.evaluatePattern(mbno, yearcode);
+        // ES-629: the employee's saved decision (else the default: Deny, or Allow for a fully regular member while automatic posting is on)
+        const resolved = await this.interestCalculation.resolveEffective(mbno, yearcode, patternEvaluation);
+        if (!override && resolved.saved) {
+            override = { eligible: resolved.saved === 'ALLOW', reason: resolved.reason ?? 'Decision recorded in RD/CD Interest', by: resolved.by ?? closedBy };
+        }
+        const finalEligible = override?.eligible ?? resolved.effective === 'ALLOW';
+
+        // ES-581: both interest figures and the opening balance come from the member's RD/CD ledger (see rd-ledger-inputs.ts)
+        const [installmentResult, openingResult, rate, monthlyRdAmount, openingBalance] = await Promise.all([
+            this.interestCalculation.calculateInstallmentInterest(mbno, yearcode, finalEligible),
+            this.interestCalculation.calculateOpeningBalanceInterest(mbno, yearcode),
+            this.rdRules.getRule('RULE_RD_OPENING_BALANCE_RATE'),
+            this.memberConfig.getCurrentAmount(mbno, yearcode, fyEndDate),
+            this.interestCalculation.getLedgerOpeningBalance(mbno, yearcode),
+        ]);
+        return { override, patternEvaluation, finalEligible, installmentResult, openingResult, rate, monthlyRdAmount, openingBalance };
+    }
+
     /** Closes one member's financial year: computes both independent
      *  interest figures, credits them, upserts the audit summary row, and
      *  rolls the resulting balance forward into next year's opening balance
@@ -308,22 +340,11 @@ export class RdFinancialYearClosingService {
         // the same rule as Transfer Entries / P&L Year End (ES-969): the interest is dated the year's last day, so not before it
         await assertYearHasEnded(this.dataSource, yearcode, 'The RD/CD year closing', CLOSING_WHEN);
 
-        const patternEvaluation = await this.interestCalculation.evaluatePattern(mbno, yearcode);
-        // ES-629: the employee's saved decision (else the default: Deny, or Allow for a fully regular member while automatic posting is on)
-        const resolved = await this.interestCalculation.resolveEffective(mbno, yearcode, patternEvaluation);
-        if (!override && resolved.saved) {
-            override = { eligible: resolved.saved === 'ALLOW', reason: resolved.reason ?? 'Decision recorded in RD/CD Interest', by: resolved.by ?? closedBy };
-        }
-        const finalEligible = override?.eligible ?? resolved.effective === 'ALLOW';
-
-        // ES-581: both interest figures and the opening balance come from the member's RD/CD ledger (see rd-ledger-inputs.ts)
-        const [installmentResult, openingResult, rate, monthlyRdAmount, openingBalance] = await Promise.all([
-            this.interestCalculation.calculateInstallmentInterest(mbno, yearcode, finalEligible),
-            this.interestCalculation.calculateOpeningBalanceInterest(mbno, yearcode),
-            this.rdRules.getRule('RULE_RD_OPENING_BALANCE_RATE'),
-            this.memberConfig.getCurrentAmount(mbno, yearcode, fyEndDate),
-            this.interestCalculation.getLedgerOpeningBalance(mbno, yearcode),
-        ]);
+        // ES-1301: one memo for this member's figures, so the same rows and rules are not read again for every figure. It ends
+        // before the transaction starts, so nothing that is posted works from a remembered value.
+        const figures = await withRdMemo(() => this.closingFigures(mbno, yearcode, fyEndDate, closedBy, override));
+        override = figures.override;
+        const { patternEvaluation, finalEligible, installmentResult, openingResult, rate, monthlyRdAmount, openingBalance } = figures;
         const totalInterestCredited = Math.round((installmentResult.totalInterest + openingResult.totalInterest) * 100) / 100;
 
         const queryRunner = this.dataSource.createQueryRunner();
@@ -494,20 +515,40 @@ export class RdFinancialYearClosingService {
         const yr = await this.dataSource.query(`SELECT 1 FROM yearend WHERE yearcode = $1 LIMIT 1`, [yearcode]);
         if (!yr.length) throw new NotFoundException(`Financial Year ${yearcode} not found.`);
         await assertYearHasEnded(this.dataSource, yearcode, 'The RD/CD year closing', CLOSING_WHEN); // once, before any member is touched
-        const mbnos = await this.listMembersWithActivity(yearcode);
+        // ES-1301: one run at a time. No await between this check and the line that sets it, so two requests can not both pass.
+        if (this.progress?.running) {
+            const p = this.progress;
+            throw new ConflictException(`The RD/CD year closing is already running (started by ${p.by}): ${p.done} of ${p.total} members done. Wait until it has finished.`);
+        }
+        const progress: YearClosingProgress = { yearcode, by: closedBy, total: 0, done: 0, failed: 0, running: true };
+        this.progress = progress;
         const succeeded: MemberYearClosingResult[] = [];
         const failed: Array<{ mbno: string; error: string }> = [];
-
-        for (const mbno of mbnos) {
-            try {
-                const result = await this.closeMemberYear(mbno, yearcode, closedBy, overrides?.[mbno]);
-                succeeded.push(result);
-            } catch (error: any) {
-                this.logger.warn(`RD FY closing failed for member ${mbno}, year ${yearcode}: ${error.message}`);
-                failed.push({ mbno, error: error.message || 'Unknown error' });
+        try {
+            const mbnos = await this.listMembersWithActivity(yearcode);
+            progress.total = mbnos.length;
+            for (const mbno of mbnos) {
+                try {
+                    // a deadlock rolled this member back completely, so the member is simply tried again
+                    succeeded.push(await withDeadlockRetry(() => this.closeMemberYear(mbno, yearcode, closedBy, overrides?.[mbno])));
+                } catch (error: any) {
+                    this.logger.warn(`RD FY closing failed for member ${mbno}, year ${yearcode}: ${error.message}`);
+                    failed.push({ mbno, error: error.message || 'Unknown error' });
+                    progress.failed++;
+                }
+                progress.done++;
             }
+        } finally {
+            progress.running = false;
         }
 
         return { succeeded, failed };
+    }
+
+    private progress: YearClosingProgress | null = null;
+
+    /** ES-1301: the year closing that is running, or the last one since the server started. */
+    getClosingProgress(): YearClosingProgress | null {
+        return this.progress ? { ...this.progress } : null;
     }
 }

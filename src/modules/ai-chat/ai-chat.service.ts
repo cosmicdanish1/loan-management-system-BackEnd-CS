@@ -45,7 +45,7 @@ Save (Ctrl+S), Cancel (Ctrl+C), Delete (Ctrl+D), Refresh (Ctrl+R), Print (Ctrl+P
 - Security: Create/Modify Users, UserLevel Default Rights, Change Password, Logout User
 - Financial Year: Transfer Entries for Closing, Financial Year Closing, Balance Transfer
 - Saakh Score (Member Health), Modify Business Rules
-- Certificate Setting: Certificate Parameter, FD Certificate Printing, Share Certificate Printing, Passbook Parameter
+- Certificate Setting: FD Certificate Printing, Share Certificate Printing
 
 ### Masters
 - Member Master (add/edit member details), Signature Scanning
@@ -72,7 +72,7 @@ Save (Ctrl+S), Cancel (Ctrl+C), Delete (Ctrl+D), Refresh (Ctrl+R), Print (Ctrl+P
 - Member Statement: Saving/RD/FD Statement, New Share Certificate, Interest Certificate, Loan Nil Certificate
 - Surety Register, Deposit Due Date Register
 - Account Reports: Account Closing Register, FD Certificate, Share Certificate, Recurring Details, Recovery Details, Loan Contributions Register, Lien Account Information
-- Pass Book Printing
+- Pass Book Printing (prints the member passbook)
 
 ### Utility
 - Premature Information (RD/SB), Calculator, Find (F2), Member Balance (F3)

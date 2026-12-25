@@ -153,6 +153,7 @@ import { AuthModule } from '../auth/auth.module';
     MemberFundsService,
     FinancialYearService,
     LogPolicyService,
+    SaakhScoreService, // ES-1273: the staff phone app
   ],
 })
 export class AdminModule { }

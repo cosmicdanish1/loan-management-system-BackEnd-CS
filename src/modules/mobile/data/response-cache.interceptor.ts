@@ -94,3 +94,14 @@ export class MemberCacheInterceptor implements NestInterceptor {
     );
   }
 }
+
+/**
+ * Only the ETag / 304 part, nothing is remembered: for answers that change by what the member or the staff just did (questions).
+ * Emptying the cache above from a service would not work: Nest gives a class in @UseInterceptors its own instance.
+ */
+@Injectable()
+export class MemberEtagInterceptor extends MemberCacheInterceptor {
+  constructor() {
+    super({ get: () => 0 } as unknown as ConfigService);
+  }
+}

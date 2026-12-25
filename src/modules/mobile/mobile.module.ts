@@ -28,13 +28,36 @@ import { MobileBootstrapService } from './mobile-bootstrap.service';
 import { FeatureFlagService } from './data/feature-flag.service';
 import { MemberDataController } from './data/member-data.controller';
 import { MemberDataService } from './data/member-data.service';
+import { MemberDepositService } from './data/member-deposit.service';
+import { MemberEarningsService } from './data/member-earnings.service';
+import { MemberInsuranceService } from './data/member-insurance.service';
+import { MemberLoanPagesService } from './data/member-loan-pages.service';
+import { MemberMoreController } from './data/member-more.controller';
+import { MemberSalaryService } from './data/member-salary.service';
 import { MemberCacheInterceptor } from './data/response-cache.interceptor';
 import { StatementPdfService } from './data/statement-pdf.service';
+import { BroadcastService } from './admin/broadcast.service';
+import { HealthService } from './admin/health.service';
+import { mobileTrafficMiddleware } from './admin/mobile-traffic';
+import { DashboardService } from './admin/dashboard.service';
+import { ContentService } from './admin/content.service';
+import { MemberConsentController } from './data/member-consent.controller';
 import { MobileOpsService } from './admin/mobile-ops.service';
 import { BlocklistService } from './security/blocklist.service';
+import { AuthModule } from '../auth/auth.module';
 import { LoanV2Module } from '../loan/loan-v2.module';
 import { MemberLedgerModule } from '../member-ledger/member-ledger.module';
 import { MemberV2Module } from '../member/member-v2.module';
+import { RdModule } from '../rd/rd.module';
+import { MemberQuestionController } from './questions/member-question.controller';
+import { QuestionService } from './questions/question.service';
+import { StaffQuestionController } from './questions/staff-question.controller';
+import { CertificateRequestService } from './certificates/certificate-request.service';
+import { MemberCertificateController } from './certificates/member-certificate.controller';
+import { StaffCertificateController } from './certificates/staff-certificate.controller';
+import { ChangeRequestService } from './changes/change-request.service';
+import { MemberChangeController } from './changes/member-change.controller';
+import { StaffChangeController } from './changes/staff-change.controller';
 import { AdmissionService } from './queue/admission.service';
 import { PriorityMiddleware } from './queue/priority.middleware';
 
@@ -54,6 +77,8 @@ import { PriorityMiddleware } from './queue/priority.middleware';
     LoanV2Module,
     MemberV2Module,
     MemberLedgerModule,
+    RdModule,
+    AuthModule, // the window rights of a staff user (certificates, changes of details)
 
     // Separate, small pool (ES-222). No entities: the module uses plain SQL on mobile_* tables.
     TypeOrmModule.forRootAsync({
@@ -104,7 +129,7 @@ import { PriorityMiddleware } from './queue/priority.middleware';
       ],
     }),
   ],
-  controllers: [MobileStatusController, MobileAuthController, MemberDataController, MobileAdminController],
+  controllers: [MobileStatusController, MobileAuthController, MemberDataController, MemberMoreController, MemberConsentController, MemberQuestionController, MemberCertificateController, MemberChangeController, MobileAdminController, StaffQuestionController, StaffCertificateController, StaffChangeController],
   providers: [
     MemberJwtStrategy,
     MemberJwtGuard,
@@ -125,16 +150,28 @@ import { PriorityMiddleware } from './queue/priority.middleware';
     AdmissionService,
     FeatureFlagService,
     MemberDataService,
+    MemberDepositService,
+    MemberEarningsService,
+    MemberSalaryService,
+    MemberInsuranceService,
+    MemberLoanPagesService,
     MemberCacheInterceptor,
     StatementPdfService,
     MobileOpsService,
     BlocklistService,
+    BroadcastService,
+    ContentService,
+    DashboardService,
+    HealthService,
+    QuestionService,
+    CertificateRequestService,
+    ChangeRequestService,
   ],
   exports: [MemberTokenService, MobileAuditService, MemberJwtGuard, AppCodeService, AdmissionService],
 })
 export class MobileModule implements NestModule {
   /** Staff first, members last (ES-386): the priority gate sees EVERY request, staff and mobile. */
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(PriorityMiddleware).forRoutes('*');
+    consumer.apply(mobileTrafficMiddleware, PriorityMiddleware).forRoutes('*');
   }
 }

@@ -14,7 +14,7 @@ Security: Create/Modify Users, UserLevel Default Rights, Change Password, Logout
 
 Financial Year: Transfer Entries for Closing, Financial Year Closing, Balance Transfer.
 
-Other: Saakh Score (member health), Modify Business Rules. Certificate Setting: Certificate Parameter, FD Certificate Printing, Share Certificate Printing, Passbook Parameter.
+Other: Saakh Score (member health), Modify Business Rules. Certificate Setting: FD Certificate Printing, Share Certificate Printing.
 
 ## Masters menu
 

@@ -453,7 +453,7 @@ export class ReportV2Controller {
     @RequireMenuAction('PASS_BOOK_PRINTING')
     @Post('passbook-update-tracking')
     @ApiOperation({ summary: 'Update passbook tracking after print' })
-    async updatePassbookTracking(@Body() body: { memberNo: string; accountType: string; lastLedgerId: number; lastLineNo: number }) {
+    async updatePassbookTracking(@Body() body: { memberNo: string; accountType: string; lastLedgerId: number; lastLineNo: number; ledgerIds?: number[] }) {
         if (!body?.memberNo || !body?.accountType) {
             throw new BadRequestException('memberNo and accountType are required');
         }
@@ -461,7 +461,12 @@ export class ReportV2Controller {
         if (!Number.isInteger(Number(body.lastLedgerId)) || Number(body.lastLedgerId) < 0 || !Number.isInteger(Number(body.lastLineNo)) || Number(body.lastLineNo) < 0) {
           throw new BadRequestException('lastLedgerId and lastLineNo must be whole numbers of 0 or more');
         }
-        return this.depositReports.updatePassbookTracking(body.memberNo, body.accountType, body.lastLedgerId, body.lastLineNo);
+        // ES-1312: the ledger rows just printed; an app that does not send them is recorded by lastLedgerId alone
+        if (body.ledgerIds !== undefined && (!Array.isArray(body.ledgerIds) || body.ledgerIds.length > 5000
+            || body.ledgerIds.some((id) => !Number.isInteger(id) || id < 1 || id > 2147483647))) {
+          throw new BadRequestException('ledgerIds must be a list of up to 5000 ledger numbers');
+        }
+        return this.depositReports.updatePassbookTracking(body.memberNo, body.accountType, body.lastLedgerId, body.lastLineNo, body.ledgerIds);
     }
 
     // ==================== Financial Statements (Trial/BS/PL) ====================

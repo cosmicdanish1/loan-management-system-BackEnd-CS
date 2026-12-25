@@ -20,6 +20,7 @@ export class DividendCalculationController {
         return this.service.getRateRulesWithDefault();
     }
 
+    @RequireMenuAction('RECEIPT_DIVIDEND_PAYMENT', 'DIVIDEND_PAID') // ES-1295
     @Get('preview')
     @ApiOperation({ summary: 'Read-only preview of the Total Product dividend calculation for a financial year — writes nothing' })
     async preview(

@@ -1,13 +1,14 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Transform, Type } from 'class-transformer';
-import { IsISO8601, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, Matches, Max, MaxLength } from 'class-validator';
+import { IsISO8601, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { AuditLogService } from '../../common/logging/audit.service';
 import { Public } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { StaffPhonesWindow } from './staff-page.decorator';
 import { StaffPhoneService } from './staff-phone.service';
+import { StaffSettingsService } from './staff-settings.service';
 import { StaffViewHistoryService } from './staff-view-history.service';
 
 export class PhoneCodeDto {
@@ -20,6 +21,9 @@ export class ViewFilterDto {
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsISO8601({ strict: true }) to?: string;
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() @Max(100000) page?: number;
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() @Max(200) limit?: number;
+}
+export class StaffSettingsDto {
+  @IsInt() @Min(0) @Max(1440) appLockMinutes: number;
 }
 export class PairDto {
   @IsString() @IsNotEmpty() @MaxLength(20) code: string;
@@ -37,13 +41,29 @@ const audit = (by: string, text: string) => AuditLogService.record('CONFIG_CHANG
 @Controller('staff-phones')
 @UseGuards(JwtAuthGuard)
 export class StaffPhoneAdminController {
-  constructor(private readonly phones: StaffPhoneService, private readonly history: StaffViewHistoryService) {}
+  constructor(private readonly phones: StaffPhoneService, private readonly history: StaffViewHistoryService, private readonly settings: StaffSettingsService) {}
 
   @Get('users')
   @StaffPhonesWindow()
   @ApiOperation({ summary: 'Staff users a phone can be approved for' })
   users() {
     return this.phones.users();
+  }
+
+  @Get('settings')
+  @StaffPhonesWindow()
+  @ApiOperation({ summary: 'ES-1267: settings of the phone app' })
+  async readSettings() {
+    return { appLockMinutes: await this.settings.appLockMinutes() };
+  }
+
+  @Put('settings')
+  @StaffPhonesWindow()
+  @ApiOperation({ summary: 'ES-1267: how often the phone app asks for the PIN or fingerprint' })
+  async saveSettings(@Body() dto: StaffSettingsDto, @Req() req: any) {
+    await this.settings.setAppLockMinutes(dto.appLockMinutes, who(req));
+    audit(who(req), `the app asks for the PIN or fingerprint after ${dto.appLockMinutes} minutes`);
+    return { appLockMinutes: dto.appLockMinutes };
   }
 
   @Get('history')

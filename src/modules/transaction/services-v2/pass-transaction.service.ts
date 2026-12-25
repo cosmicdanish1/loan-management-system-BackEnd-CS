@@ -1795,6 +1795,14 @@ export class PassTransactionService implements OnModuleInit {
                 // 5b. Generic / journal voucher — undo the member_balances change the posting applied, by
                 // replaying the same head→column mapping (getBalanceColumn) and inverting the DR/CR delta,
                 // and drop any Cash Book lines this voucher wrote.
+                // ES-780: the bulk RD/CD post stages its member lines with no head or account type, so there was nothing to
+                // replay and the balance stayed raised. They are named here (old vouchers too), which also lets it be passed again.
+                if (header.remarks === 'CD_POSTING' || header.remarks === 'CD_CHARGE') {
+                    await queryRunner.query(
+                        `UPDATE transactions SET code = 'L1004', acc_type = 'CD'
+                          WHERE receipt_vchr_no = $1 AND mbno IS NOT NULL AND COALESCE(TRIM(code), '') = ''`,
+                        [voucherNo]);
+                }
                 const staged = await queryRunner.query(
                     `SELECT mbno, code, trans_type, trans_amt, acc_type FROM transactions WHERE receipt_vchr_no = $1`,
                     [voucherNo]

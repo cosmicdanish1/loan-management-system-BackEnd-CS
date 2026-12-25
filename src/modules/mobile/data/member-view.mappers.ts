@@ -25,7 +25,7 @@ const iso = (d: unknown): string | null => {
   const t = new Date(d as any);
   return Number.isNaN(t.getTime()) ? null : t.toISOString();
 };
-const dateOnly = (d: unknown): string | null => {
+export const dateOnly = (d: unknown): string | null => {
   if (!d) return null;
   if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)) return d.slice(0, 10);
   const t = new Date(d as any);

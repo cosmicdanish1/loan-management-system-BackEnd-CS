@@ -7,6 +7,9 @@ export interface StaffPhone { id: number; userId: number; username: string; name
 export const PHONE_UNUSED_SECONDS = 7 * 86_400;
 export const PHONE_LONGEST_SECONDS = 30 * 86_400;
 
+/** ES-1268: how long after a renewal a phone may send the same token again, when the answer did not reach it. */
+export const PHONE_RENEW_GRACE_SECONDS = 120;
+
 export const staffPhoneOf = (req: any): StaffPhone | undefined => req?.staffPhone;
 
 /**

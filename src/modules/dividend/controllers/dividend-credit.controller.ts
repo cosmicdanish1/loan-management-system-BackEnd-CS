@@ -8,6 +8,7 @@ import { DividendCreditService } from '../services/dividend-credit.service';
 export class DividendCreditController {
     constructor(private readonly service: DividendCreditService) {}
 
+    @RequireMenuAction('RECEIPT_DIVIDEND_PAYMENT', 'DIVIDEND_PAID', 'FIN_YEAR_CLOSING') // ES-1295
     @Get('preview')
     @ApiOperation({ summary: "Read-only preview of the prior financial year's dividend that would be credited to Share Value at this year's close — writes nothing" })
     async preview(@Query('yearcode', ParseIntPipe) yearcode: number) {

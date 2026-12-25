@@ -17,9 +17,10 @@ describe('rd/date math', () => {
 });
 
 describe('rd/rule defaults', () => {
-  it('has 11 rules, split into numeric and boolean keys', () => {
-    expect(RD_RULE_KEYS).toHaveLength(11); expect(RD_NUMERIC_RULE_KEYS.length + RD_BOOLEAN_RULE_KEYS.length).toBe(11);
-    expect(RD_BOOLEAN_RULE_KEYS.sort()).toEqual(['RULE_RD_ALLOW_INITIAL_MISS_RECOVERY', 'RULE_RD_ALLOW_LATER_MISS_RECOVERY', 'RULE_RD_ALLOW_MULTIPLE_GAPS']);
+  it('has 13 rules, split into numeric and boolean keys', () => {
+    expect(RD_RULE_KEYS).toHaveLength(13); expect(RD_NUMERIC_RULE_KEYS.length + RD_BOOLEAN_RULE_KEYS.length).toBe(13);
+    // ES-629 added automatic pattern posting, ES-918 added counting skipped months as missed
+    expect([...RD_BOOLEAN_RULE_KEYS].sort()).toEqual(['RULE_RD_ALLOW_INITIAL_MISS_RECOVERY', 'RULE_RD_ALLOW_LATER_MISS_RECOVERY', 'RULE_RD_ALLOW_MULTIPLE_GAPS', 'RULE_RD_AUTO_PATTERN_POSTING', 'RULE_RD_COUNT_SKIPPED_MONTHS_AS_MISSED']);
   });
   it('documented defaults: min 200 a month, 7% on opening balance, 1000 stays after withdrawal', () => {
     expect(RD_RULE_DEFAULTS).toMatchObject({ RULE_RD_MIN_MONTHLY_AMOUNT: 200, RULE_RD_OPENING_BALANCE_RATE: 7, RULE_RD_MIN_BALANCE_AFTER_WITHDRAWAL: 1000, RULE_RD_ALLOW_MULTIPLE_GAPS: false });
@@ -29,8 +30,12 @@ describe('rd/rule defaults', () => {
 describe('rd/interest chart (financial year April to March)', () => {
   it('April has 12 remaining months, March has 1', () => { expect(remainingMonthsInFinancialYear(4)).toBe(12); expect(remainingMonthsInFinancialYear(12)).toBe(4); expect(remainingMonthsInFinancialYear(1)).toBe(3); expect(remainingMonthsInFinancialYear(3)).toBe(1); });
   it('an invalid month is an error', () => { for (const m of [0, 13, -1, 4.5]) expect(() => remainingMonthsInFinancialYear(m)).toThrow(/Invalid calendar month/); });
-  it('installment interest = amount x rate x months/12, to paise', () => {
-    expect(installmentInterest(1000, 12, 12)).toBe(120); expect(installmentInterest(1000, 12, 6)).toBe(60); expect(installmentInterest(333, 7, 5)).toBe(9.71);
+  it('installment interest = the printed chart: interest of 1,000 in whole rupees (half up), scaled to the installment', () => {
+    expect(installmentInterest(1000, 12, 12)).toBe(120); expect(installmentInterest(1000, 12, 6)).toBe(60); 
+    // owner decision 2026-11-23: 1,000 at 7% for 5 months = 29.17, printed as 29, so 333 earns 9.66 (the exact formula would give 9.71)
+    expect(installmentInterest(333, 7, 5)).toBe(9.66);
+    // the chart's own figures for 200 at 7%
+    expect([12, 11, 10, 1].map((m) => installmentInterest(200, 7, m))).toEqual([14, 12.8, 11.6, 1.2]); expect(fullYearInstallmentInterest(200, 7)).toBe(91.2);
   });
   it('zero rate, zero months and zero amount give zero', () => { expect(installmentInterest(1000, 0, 12)).toBe(0); expect(installmentInterest(1000, 12, 0)).toBe(0); expect(installmentInterest(0, 12, 12)).toBe(0); });
   it('the chart has 12 rows in financial year order with falling remaining months', () => {

@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, NotFoundException, Inject, forwardRef, OnModuleInit, Optional } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException, Inject, forwardRef, OnModuleInit, Optional } from '@nestjs/common';
 import { RdFinancialYearClosingService } from '../rd/services/rd-financial-year-closing.service';
 import { GroupInsuranceService } from '../group-insurance/group-insurance.service';
 import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
@@ -70,6 +70,17 @@ function interestParameterProblem(dto: { fromDate: any; toDate: any; interestRat
   if (!Number.isFinite(rate) || rate < 0 || rate > MAX_INTEREST_RATE) return `Interest rate must be a number between 0% and ${MAX_INTEREST_RATE}%`;
   return null;
 }
+
+/** ES-1301 */
+interface YearlyFundRun {
+  state: 'running' | 'done' | 'failed';
+  by: string;
+  startedAt: string;
+  finishedAt: string | null;
+  result: Omit<InterestRunSummaryDto, 'memberCalculations'> | null;
+  error: string | null;
+}
+export type YearlyFundStatus = { state: 'idle' } | (YearlyFundRun & { members: { total: number; done: number; failed: number } | null });
 
 @Injectable()
 export class InterestService implements OnModuleInit {
@@ -1209,6 +1220,50 @@ export class InterestService implements OnModuleInit {
    *   - the dividend is worked out only by the Dividend Calculation window (ES-599); this window just reports whether it
    *     has been calculated for the year.
    */
+  /** ES-1301: the yearly fund posting that is running, or the last one since the server started. */
+  private yearlyRun: YearlyFundRun | null = null;
+
+  /**
+   * ES-1301: starts the yearly fund posting in the background and answers at once; the window asks for the progress. A refusal
+   * (year not ended, no such year, no financial year engine) comes within the first moments, so it is waited for and given back as the
+   * answer. A second start while one is running is refused, never run next to it.
+   */
+  async startYearlyFund(dto: UpdateSavingInterestDto, username: string, waitMs = 1500): Promise<YearlyFundStatus> {
+    const done = this.runYearlyFund(dto, username);
+    done.catch(() => undefined); // the failure is kept in the run; without this it would be an unhandled rejection
+    await Promise.race([done, new Promise((resolve) => setTimeout(resolve, waitMs))]);
+    return this.yearlyFundStatus();
+  }
+
+  /** The posting itself, one at a time; the old call that waits for the whole run comes through here as well. */
+  async runYearlyFund(dto: UpdateSavingInterestDto, username: string): Promise<InterestRunSummaryDto> {
+    if (this.yearlyRun?.state === 'running') {
+      throw new ConflictException(`The yearly fund posting is already running (started by ${this.yearlyRun.by}). Wait until it has finished.`);
+    }
+    const run: YearlyFundRun = { state: 'running', by: username, startedAt: new Date().toISOString(), finishedAt: null, result: null, error: null };
+    this.yearlyRun = run;
+    try {
+      const res = await this.processYearlyFundProcess(dto, false, username);
+      const { memberCalculations: _members, ...totals } = res; // the thousands of member rows are not needed for the answer
+      run.result = totals;
+      run.state = 'done';
+      return res;
+    } catch (e: any) {
+      run.state = 'failed';
+      run.error = e?.message || 'The posting stopped because of an error.';
+      this.logger.error(`Yearly fund posting stopped: ${run.error}`, e?.stack);
+      throw e;
+    } finally {
+      run.finishedAt = new Date().toISOString();
+    }
+  }
+
+  yearlyFundStatus(): YearlyFundStatus {
+    if (!this.yearlyRun) return { state: 'idle' };
+    const p = this.rdClosing?.getClosingProgress?.();
+    return { ...this.yearlyRun, members: p ? { total: p.total, done: p.done, failed: p.failed } : null };
+  }
+
   async processYearlyFundProcess(dto: UpdateSavingInterestDto, isPreview: boolean = false, username: string = 'SYSTEM'): Promise<InterestRunSummaryDto> {
     if (!this.rdClosing) throw new BadRequestException('The RD/CD year-end engine is not available.');
     const toDate = new Date(dto.toDate);

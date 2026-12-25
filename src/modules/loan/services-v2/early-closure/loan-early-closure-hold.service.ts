@@ -225,7 +225,9 @@ export class LoanEarlyClosureHoldService {
         const plan = dry.plan as EarlyClosurePlan;
         if (!plan) throw new BadRequestException('The closure could not be planned.');
         const interestTotal = round2(plan.postedInterest + plan.postedPenal);
-        if (interestTotal < 0) {
+        // ES-1280: a closure with no interest whose principal is rounded down leaves less than a rupee on the interest side;
+        // that is posted as a small debit of the interest head. Anything bigger is refused.
+        if (interestTotal <= -1) {
             throw new BadRequestException(`The closure interest nets to a negative figure (${interestTotal}) after the adjustments; this cannot be raised as a voucher. Review the closure figures.`);
         }
         if (plan.postedPrincipal < 0) throw new BadRequestException('The closure principal nets to a negative figure.');
@@ -261,7 +263,9 @@ export class LoanEarlyClosureHoldService {
 
             const lines: Array<{ type: 'R' | 'DR'; code: string; amount: number; name: string; accType: string }> = [
                 { type: 'R', code: this.principalHead(loantype), amount: plan.postedPrincipal, name: `Early closure principal - case ${caseNo}`, accType: loantype },
-                { type: 'R', code: interestHeadForLoanType(loantype), amount: interestTotal, name: `Early closure interest - case ${caseNo}`, accType: 'OTH' },
+                interestTotal < 0
+                    ? { type: 'DR', code: interestHeadForLoanType(loantype), amount: -interestTotal, name: `Early closure rounding - case ${caseNo}`, accType: 'OTH' }
+                    : { type: 'R', code: interestHeadForLoanType(loantype), amount: interestTotal, name: `Early closure interest - case ${caseNo}`, accType: 'OTH' },
                 { type: 'DR', code: mode === 'CASH' ? 'A1001' : String(dto.bankCode), amount: plan.finalClosureAmount, name: `Early closure received - case ${caseNo}`, accType: mode === 'CASH' ? 'CINH' : 'BANK' },
             ];
             let transNo = await this.nextId(qr, 'transactions', 'trans_no');
@@ -409,6 +413,10 @@ export class LoanEarlyClosureHoldService {
             plan.postedPrincipal, hold.loancaseno, hold.loantype, `${narr} - principal`);
         await post(interestHeadForLoanType(hold.loantype), await this.increaseDirection(qr, interestHeadForLoanType(hold.loantype)),
             interestTotal, hold.loancaseno, 'OTH', `${narr} - interest`);
+        if (interestTotal < 0) { // ES-1280: the rounded-down paise of a closure without interest
+            await post(interestHeadForLoanType(hold.loantype), await this.decreaseDirection(qr, interestHeadForLoanType(hold.loantype)),
+                -interestTotal, hold.loancaseno, 'OTH', `${narr} - rounding`);
+        }
         await post(cashHead, await this.increaseDirection(qr, cashHead), cashPart, 0, hold.pay_mode === 'BANK' ? 'BANK' : 'CINH', `${narr} - received`);
         await post(rdHead, await this.decreaseDirection(qr, rdHead), fromRd, hold.loancaseno, 'CD', `${narr} - adjusted from RD`);
         await post(shareHead, await this.decreaseDirection(qr, shareHead), fromShare, hold.loancaseno, 'SHR', `${narr} - adjusted from Share`);

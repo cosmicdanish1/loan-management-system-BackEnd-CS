@@ -26,7 +26,7 @@ import {
 } from './dto';
 import { PasswordUtil, mapUserMasterToUser } from './utils';
 import { JwtPayload } from './strategies/jwt.strategy';
-import { PHONE_LONGEST_SECONDS, PHONE_UNUSED_SECONDS, StaffPhone, isSamePlace } from './staff-phone';
+import { PHONE_RENEW_GRACE_SECONDS, PHONE_LONGEST_SECONDS, PHONE_UNUSED_SECONDS, StaffPhone, isSamePlace } from './staff-phone';
 import { MENUID_TO_ACTION, BYPASS_USER_LEVEL_IDS } from './menu-action-map';
 import { TwoFaService } from './twofa/twofa.service';
 import { PasswordHistoryService } from '../shared/services/password-history.service';
@@ -366,7 +366,7 @@ export class AuthService {
         `SELECT token_hash FROM revoked_tokens WHERE token_hash = ANY($1::text[]) AND expires_at > NOW()`,
         [sessionHash ? [presentedHash, sessionHash] : [presentedHash]],
       );
-      if (revoked?.length) {
+      if (revoked?.length && !(await this.phoneMayRetryRefresh(phone, revoked, presentedHash))) {
         if (revoked.some((r: any) => r.token_hash === presentedHash)) await this.revokeSession(payload.sid, payload.sub, payload.exp);
         throw new UnauthorizedException('Refresh token has been revoked');
       }
@@ -424,6 +424,20 @@ export class AuthService {
       }
       throw new ServiceUnavailableException('Could not refresh the session right now, please retry');
     }
+  }
+
+  /**
+   * ES-1268: on weak Wi-Fi the answer to a renewal can be lost, and the phone then sends the old token again. An approved
+   * phone may do that for a short time after the token was used. Never for a session that was ended (its sid is in the
+   * list), and never on the desktop.
+   */
+  private async phoneMayRetryRefresh(phone: StaffPhone | undefined, revoked: any[], presentedHash: string): Promise<boolean> {
+    if (!phone || revoked.some((r) => r.token_hash !== presentedHash)) return false;
+    const rows = await this.userMasterRepository.query(
+      `SELECT 1 FROM revoked_tokens WHERE token_hash = $1 AND revoked_at > NOW() - make_interval(secs => $2)`,
+      [presentedHash, PHONE_RENEW_GRACE_SECONDS],
+    );
+    return rows.length > 0;
   }
 
   // C-1 fix: logout used to only flip audit rows (below) — the JWT itself kept

@@ -262,8 +262,10 @@ export class GroupInsuranceService {
       // the real RD balance. It may go negative on purpose (recovered later), so no floor here.
       await qr.query(`
         UPDATE member_balances mb SET compulsory_deposit = COALESCE(mb.compulsory_deposit, 0) - c.charge
-          FROM _gi_calc c WHERE mb.mbno::numeric = c.mbno
-           AND mb.ctid = (SELECT min(x.ctid) FROM member_balances x WHERE x.mbno::numeric = c.mbno)`); // ES-934: a member with two balance rows is charged once
+          FROM _gi_calc c
+          JOIN (SELECT x.mbno::numeric AS mbno, min(x.ctid) AS row_id FROM member_balances x GROUP BY 1) f ON f.mbno = c.mbno
+         WHERE mb.ctid = f.row_id`); // ES-934: a member with two balance rows is charged once. ES-1301: the first row of every member is
+      // looked up in one pass; once per member it took two minutes, with the ledger lock held, so every other posting waited
       await qr.query(`
         INSERT INTO member_balances (mbno, compulsory_deposit)
         SELECT c.mbno, -c.charge FROM _gi_calc c

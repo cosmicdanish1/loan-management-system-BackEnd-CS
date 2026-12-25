@@ -11,6 +11,7 @@ import { MOBILE_DS } from '../mobile.constants';
 import { FeatureFlagService } from './feature-flag.service';
 import { LEDGER_FREE_MONTHS, MemberCtx } from './member-data.service';
 import { toLedgerEntry } from './member-view.mappers';
+import { PassbookAccount, toPassbook } from './member-passbook';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PDFDocument = require('pdfkit');
@@ -163,7 +164,8 @@ export class StatementPdfService {
           .query(`SELECT COALESCE(NULLIF(trim(full_name), ''), trim(concat_ws(' ', f_name, m_name, l_name))) AS name FROM member_master WHERE mbno = $1`, [ctx.mbno])
           .then((r: any[]) => r[0] || {}),
       ]);
-      const entries = report.entries.map((e: any) => toLedgerEntry(e));
+      const book = toPassbook(report); // ES-915
+      const entries = book.entries.map((e: any) => toLedgerEntry(e));
       if (entries.length > MAX_STATEMENT_ROWS) {
         throw new BadRequestException({ statusCode: 400, code: 'STATEMENT_TOO_LARGE', message: 'That period has too many entries for one statement. Please choose a shorter period.' });
       }
@@ -175,8 +177,9 @@ export class StatementPdfService {
         from: q.from,
         to: q.to,
         rows: entries,
-        totalDebit: Number(report.totalDebits) || 0,
-        totalCredit: Number(report.totalCredits) || 0,
+        totalDebit: book.totalDebit,
+        totalCredit: book.totalCredit,
+        accounts: book.accounts,
       });
     });
 
@@ -201,6 +204,8 @@ export class StatementPdfService {
   render(d: {
     societyName: string; societyAddress: string; memberNo: string; memberName: string; from: string; to: string;
     rows: StatementRow[]; totalDebit: number; totalCredit: number;
+    /** ES-915: when given, the statement has one part per account, each with its own balance and total. */
+    accounts?: PassbookAccount[];
   }): Promise<Buffer> {
     const fontSize = 8.5;
     const lh = 11;
@@ -240,22 +245,39 @@ export class StatementPdfService {
     };
 
     letterhead();
-    for (const r of d.rows) {
-      const lines = rowLines(r);
-      if (y + lines.length * lh > bottom) {
+    const room = (lines: number) => {
+      if (y + lines * lh > bottom) {
         doc.addPage();
         letterhead();
       }
+    };
+    const entry = (r: StatementRow) => {
+      const lines = rowLines(r);
+      room(lines.length);
       for (const l of lines) put(l);
+    };
+    const total = (label: string, debit: number, credit: number, balance = '') =>
+      `${label.slice(0, COLS.date + COLS.part + 1).padEnd(COLS.date + COLS.part + 1)} ${amount(debit).padStart(COLS.debit)} ${amount(credit).padStart(COLS.credit)} ${balance.padStart(COLS.bal)}`.trimEnd();
+
+    if (d.accounts) {
+      for (const a of d.accounts) {
+        room(4);
+        put(a.head.slice(0, LINE_CHARS), true);
+        put(`${'Opening balance'.padEnd(LINE_CHARS - COLS.bal - 1)} ${amount(a.opening).padStart(COLS.bal)}`);
+        for (const r of d.rows.filter((x) => x.head === a.head)) entry(r);
+        room(2);
+        put(total('Total and closing balance', a.debit, a.credit, amount(a.closing)), true);
+        put(rule);
+      }
+      if (!d.accounts.length) put('No entries in this period.');
+    } else {
+      for (const r of d.rows) entry(r);
+      if (!d.rows.length) put('No entries in this period.');
+      room(4);
+      put(rule);
+      put(total('Total', d.totalDebit, d.totalCredit), true);
+      put(rule);
     }
-    if (!d.rows.length) put('No entries in this period.');
-    if (y + lh * 4 > bottom) {
-      doc.addPage();
-      letterhead();
-    }
-    put(rule);
-    put(`${'Total'.padEnd(COLS.date + COLS.part + 1)} ${amount(d.totalDebit).padStart(COLS.debit)} ${amount(d.totalCredit).padStart(COLS.credit)}`, true);
-    put(rule);
     put('Computer generated statement. Balances are as recorded at the society office.');
 
     const range = doc.bufferedPageRange();

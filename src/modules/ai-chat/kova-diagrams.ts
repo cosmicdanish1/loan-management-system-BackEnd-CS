@@ -38,13 +38,15 @@ export const KOVA_DIAGRAMS: KovaDiagram[] = [
     intro: '📊 **How to print a passbook**',
     mermaid: [
       'flowchart TD',
-      '  A["Administration menu"] --> B["Certificate Setting & Printing"]',
-      '  B --> C["Passbook Parameter Setting"]',
-      '  C --> D["Find: choose a saved template"]',
-      '  D --> E["Save: apply and print"]',
+      '  A["Reports menu: Pass Book Printing"] --> B["Enter the member number and choose Deposit or Loan Passbook"]',
+      '  B --> C["Search: the pending transactions are shown"]',
+      '  C --> D["New passbook: Print first page"]',
+      '  C --> E["Print details: only the pending transactions"]',
+      '  D --> F["Print Preview: check the page, choose the printer, Print"]',
+      '  E --> F',
     ].join('\n'),
-    source: { title: 'Passbook Parameter Setting documentation', heading: 'Printing a passbook' },
-    outro: 'Open **Administration** > **Certificate Setting & Printing** > **Passbook Parameter Setting**, use **Find** to pick the template, then **Save**.',
+    source: { title: 'Staff Guide: Passbook', heading: 'How to print a passbook' },
+    outro: 'Open **Reports** > **Pass Book Printing**, enter the member number, choose the passbook type and click **Search**. Use **Print first page** for a new passbook and **Print details** for the pending transactions, then check the preview and click **Print**.',
   },
 ];
 
@@ -107,11 +109,14 @@ export const KOVA_CHECKLISTS: KovaChecklist[] = [
     topic: [/\b(passbook|pass book)\b/i],
     title: 'Printing a passbook',
     items: [
-      'Open **Administration** > **Certificate Setting & Printing** > **Passbook Parameter Setting**.',
-      'Use **Find** to choose a saved template.',
-      'Click **Save** to apply it and print.',
+      'Open **Reports** > **Pass Book Printing**.',
+      'Enter the member number, choose **Deposit Passbook** or **Loan Passbook** and click **Search**.',
+      'For a new passbook only: click **Print first page** to print the member details.',
+      'Click **Print details** to print the transactions that are still pending.',
+      'In the **Print Preview**, check the page, choose the printer and click **Print**.',
+      'If there is more than one page, flip the passbook when asked and click **Continue printing**.',
     ],
-    source: { title: 'Passbook Parameter Setting documentation', heading: 'Printing a passbook' },
+    source: { title: 'Staff Guide: Passbook', heading: 'How to print a passbook' },
   },
 ];
 

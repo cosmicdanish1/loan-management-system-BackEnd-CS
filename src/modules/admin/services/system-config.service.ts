@@ -5,6 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { describeRuleChanges, numericRuleProblem } from '../../shared/utils/business-rule-limits';
 import { AuditLogService } from '../../../common/logging/audit.service';
 import { Repository, FindManyOptions, Like } from 'typeorm';
 import { plainToInstance } from 'class-transformer';
@@ -189,8 +190,12 @@ export class SystemConfigService {
 
     // Same checks as create / update: type (text is not a number) and the setting's own min / max (ES-293)
     this.validateConfigValue(this.valueToText(value, config.dataType), config.dataType, config.validationRules);
+    this.assertRuleLimits(key, value, config.dataType);
+    const old = config.value;
     config.setTypedValue(value);
     const updatedConfig = await this.systemConfigRepository.save(config);
+    const changes = describeRuleChanges({ [key]: old }, { [key]: updatedConfig.value });
+    if (changes.length) AuditLogService.record('CONFIG_CHANGED', 'system', `Setting changed: ${changes[0]}`);
 
     return this.mapConfigToResponseDto(updatedConfig);
   }
@@ -219,6 +224,7 @@ export class SystemConfigService {
     }
     const entries = Object.entries(rules);
 
+    const changes: string[] = [];
     // Validate everything first so a bad value never leaves the rules half-updated (ES-293 / ES-356).
     const plan: Array<{ key: string; value: any; config: SystemConfig | null }> = [];
     for (const [key, value] of entries) {
@@ -229,6 +235,7 @@ export class SystemConfigService {
       } else if (!config.isReadonly) {
         try {
           this.validateConfigValue(this.valueToText(value, config.dataType), config.dataType, config.validationRules);
+          this.assertRuleLimits(key, value, config.dataType);
         } catch (e) {
           if (e instanceof BadRequestException) throw new BadRequestException(`Rule '${key}': ${(e.getResponse() as any)?.message ?? e.message}`);
           throw e;
@@ -257,11 +264,23 @@ export class SystemConfigService {
           isReadonly: false,
         });
         await this.systemConfigRepository.save(config);
+        changes.push(...describeRuleChanges({}, { [key]: config.value }));
       } else if (!config.isReadonly) {
+        const old = config.value;
         config.setTypedValue(value);
         await this.systemConfigRepository.save(config);
+        changes.push(...describeRuleChanges({ [key]: old }, { [key]: config.value }));
       }
     }
+    // ES-356: who changed which rule, from what to what ('system' becomes the signed-in user of the request)
+    if (changes.length) AuditLogService.record('CONFIG_CHANGED', 'system', `Business rules changed: ${changes.join('; ')}`);
+  }
+
+  /** ES-356: the common limits of a business rule (a rate is 0 to 100 and so on), next to the rule's own min / max. */
+  private assertRuleLimits(key: string, value: any, dataType: ConfigDataType): void {
+    if (!key.startsWith('RULE_') || (dataType !== ConfigDataType.NUMBER && dataType !== ConfigDataType.PERCENTAGE)) return;
+    const problem = numericRuleProblem(key, value);
+    if (problem) throw new BadRequestException(`Value ${problem}`);
   }
 
   /** ES-305: cross-field checks the DTO decorators cannot express (min above max, end date before start date). */

@@ -61,7 +61,10 @@ describe('ES-994 Support Desk to Jira', () => {
     const { svc, jira, row } = build();
     jira.findIssueByQueryLabel.mockResolvedValue('ES-77');
     await (svc as any).deliver(12);
-    expect(jira.findIssueByQueryLabel).toHaveBeenCalledWith(12);
+    // an ordinary query names no Jira project (the default one is searched); only a staff phone report does (ES-1269)
+    expect(jira.findIssueByQueryLabel).toHaveBeenCalledTimes(1);
+    const [queryId, project] = jira.findIssueByQueryLabel.mock.calls[0] as any[];
+    expect(queryId).toBe(12); expect(project).toBeUndefined();
     expect(jira.createIssue).not.toHaveBeenCalled();
     expect(row.jiraKey).toBe('ES-77');
     expect(row.jiraStatus).toBe('SENT');

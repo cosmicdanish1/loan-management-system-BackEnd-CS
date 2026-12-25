@@ -59,6 +59,14 @@ export class SupportQuery {
     @Column({ name: 'screenshot_path', type: 'varchar', length: 300, nullable: true })
     screenshotPath: string | null;
 
+    /** ES-1269: set for a report sent from the staff phone app. The app repeats the same value when an answer was lost. */
+    @Column({ name: 'client_ref', type: 'varchar', length: 60, nullable: true })
+    clientRef: string | null;
+
+    /** The Jira space of this ticket when it is not the usual one (JIRA_PROJECT_KEY). */
+    @Column({ name: 'jira_project', type: 'varchar', length: 20, nullable: true })
+    jiraProject: string | null;
+
     @Column({ name: 'jira_key', type: 'varchar', length: 30, nullable: true })
     jiraKey: string | null;
 

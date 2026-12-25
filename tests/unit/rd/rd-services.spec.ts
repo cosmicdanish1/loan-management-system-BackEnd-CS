@@ -216,28 +216,29 @@ describe('rd/RdRepaymentService', () => {
 
 describe('rd/RdInterestCalculationService (ES-581: inputs come from the ledger)', () => {
   // paid: deposits [{ d: 'YYYY-MM-DD', amt }], withdrawals likewise, opening = balance on the year's first day
-  const mk = (o: { fy?: any[]; paid?: any[]; withdrawals?: any[]; opening?: number; auto?: boolean; rate?: number } = {}) => {
+  const mk = (o: { fy?: any[]; paid?: any[]; withdrawals?: any[]; opening?: number; rate?: number; workDay?: string } = {}) => {
     const ds: any = {
       query: jest.fn(async (sql: string) => {
         if (/FROM yearend/.test(sql)) return o.fy ?? [{ s: '2026-04-01', e: '2027-03-31', end_date: '2027-03-31' }];
+        if (/FROM getworkingdate/.test(sql)) return [{ d: o.workDay ?? '2027-03-31' }]; // never the real clock
         if (/AS opening/.test(sql)) return [{ opening: o.opening ?? 0 }];
         if (/FROM ledger l/.test(sql)) return [...(o.paid ?? []).map((x: any) => ({ d: x.d, amt: x.amt, t: 'CR' })), ...(o.withdrawals ?? []).map((x: any) => ({ d: x.d, amt: x.amt, t: 'DR' }))];
         return [];
       }),
     };
-    const rules: any = { getRule: jest.fn().mockResolvedValue(o.rate ?? 12) };
-    const pat: any = { evaluateMember: jest.fn().mockResolvedValue({ autoEligibleFullInterest: o.auto ?? true }) };
-    return { svc: new RdInterestCalculationService(ds, rules, pat), pat };
+    const all: any = { ...RD_RULE_DEFAULTS, RULE_RD_OPENING_BALANCE_RATE: o.rate ?? 12 };
+    const rules: any = { getRule: jest.fn(async (k: string) => all[k]), getAllRules: jest.fn(async () => all) };
+    return { svc: new RdInterestCalculationService(ds, rules, {} as any) };
   };
   it('unknown financial year: 404', async () => { await expect(mk({ fy: [] }).svc.getFinancialYearEndDate(3)).rejects.toThrow(NotFoundException); });
   it('a deposit earns from the month it was actually received: April = 12 months ... March = 1 (rate 12%)', async () => {
     expect((await mk({ paid: [{ d: '2026-04-10', amt: 1000 }] }).svc.calculateInstallmentInterest('5', 3)).totalInterest).toBe(120);
     expect((await mk({ paid: [{ d: '2027-03-10', amt: 1200 }] }).svc.calculateInstallmentInterest('5', 3)).totalInterest).toBe(12);
   });
-  it('pattern eligibility no longer changes the amount (who earns is an owner decision, ES-582)', async () => {
-    const paid = [{ d: '2026-04-10', amt: 1000 }];
-    expect((await mk({ paid, auto: false }).svc.calculateInstallmentInterest('5', 3)).totalInterest).toBe(120);
-    expect((await mk({ paid, auto: false }).svc.calculateInstallmentInterest('5', 3, true)).totalInterest).toBe(120);
+  it('without instalment rows, Allow, Deny and no decision give the same amount, even with skipped months (ES-629)', async () => {
+    const t = mk({ paid: [{ d: '2026-04-10', amt: 1000 }] }); // May to March skipped
+    expect((await t.svc.evaluatePattern('5', 3)).detectedPattern).toBe('GAP_UNRECOVERED');
+    for (const decision of [undefined, true, false]) expect((await t.svc.calculateInstallmentInterest('5', 3, decision)).totalInterest).toBe(120);
   });
   it('opening balance interest = ledger opening x rate; a withdrawal lowers the base from its month; never negative', async () => {
     const dep = [{ d: '2026-04-10', amt: 100 }];
@@ -257,7 +258,12 @@ describe('rd/RdInterestCalculationService (ES-581: inputs come from the ledger)'
     await expect(mk({ fy: [] }).svc.getFinancialYearBounds(3)).rejects.toThrow(NotFoundException);
   });
   it('preview = installment interest + opening balance interest, rounded to paise', async () => {
-    const t = mk({ paid: [{ d: '2026-04-05', amt: 333 }], opening: 1001 });
-    const r = await t.svc.previewTotalInterest('5', 3); expect(r.totalInterest).toBe(Math.round((r.installmentInterest.totalInterest + r.openingBalanceInterest.totalInterest) * 100) / 100); expect(r.fullInterestEligible).toBe(true);
+    // 333 from April at 12% = 39.96, the opening 1,001 for the year = 120.12
+    const o = { paid: [{ d: '2026-04-05', amt: 333 }], opening: 1001 };
+    const r = await mk({ ...o, workDay: '2026-04-30' }).svc.previewTotalInterest('5', 3);
+    expect(r.installmentInterest.totalInterest).toBe(39.96); expect(r.openingBalanceInterest.totalInterest).toBe(120.12); expect(r.totalInterest).toBe(160.08);
+    expect(r.fullInterestEligible).toBe(true); // nothing missed by April: allowed automatically
+    const late = await mk({ ...o, workDay: '2026-06-30' }).svc.previewTotalInterest('5', 3); // May and June skipped, nobody decided: Deny (ES-918)
+    expect(late.fullInterestEligible).toBe(false); expect(late.totalInterest).toBe(160.08);
   });
 });

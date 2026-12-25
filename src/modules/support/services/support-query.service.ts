@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, LessThan, MoreThan, Repository } from 'typeorm';
+import { In, LessThan, MoreThan, Repository, IsNull, Not } from 'typeorm';
 import { CreateGuestSupportQueryDto } from '../dto/create-guest-support-query.dto';
 import { SupportQuery, SupportStatus } from '../entities/support-query.entity';
 import { SupportQueryStatusHistory } from '../entities/support-query-status-history.entity';
@@ -90,7 +90,8 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
         @InjectRepository(SupportQueryStatusHistory) private readonly history?: Repository<SupportQueryStatusHistory>,
     ) { }
 
-    onModuleInit() {
+    async onModuleInit() {
+        await this.addPhoneReportColumns();
         // Re-deliver anything that was saved while Jira/Telegram were down or not configured yet.
         this.timer = setInterval(() => runAsJob('support-retry', () => this.retryPending()).catch((e) => this.logger.error(e.message)), RETRY_INTERVAL_MS);
         this.timer.unref();
@@ -98,13 +99,48 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
         this.statusTimer.unref();
     }
 
+    /** ES-1269: the two columns for reports from the staff phone app. */
+    private async addPhoneReportColumns(): Promise<void> {
+        try {
+            await this.repo.query(`ALTER TABLE support_queries
+                ADD COLUMN IF NOT EXISTS client_ref varchar(60), ADD COLUMN IF NOT EXISTS jira_project varchar(20)`);
+            await this.repo.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_support_queries_client_ref
+                ON support_queries (reporter_username, client_ref) WHERE client_ref IS NOT NULL`);
+        } catch (e) {
+            this.logger.error(`The support table could not take the columns for phone reports: ${(e as Error).message}`);
+        }
+    }
+
     onModuleDestroy() {
         if (this.timer) clearInterval(this.timer);
         if (this.statusTimer) clearInterval(this.statusTimer);
     }
 
+    /**
+     * ES-1269: a report from the staff phone app. It goes to the phone app's own Jira space, and the same clientRef from
+     * the same person gives the first ticket back instead of making a second one.
+     */
+    async createFromPhone(dto: CreateSupportQueryDto, clientRef: string, reporter: Reporter, screenshotPath?: string): Promise<{ query: SupportQuery; duplicate: boolean }> {
+        const same = { reporterUsername: reporter.username as string, clientRef };
+        const existing = await this.repo.findOne({ where: same });
+        if (existing) return { query: existing, duplicate: true };
+        try {
+            const project = process.env.JIRA_STAFF_APP_PROJECT_KEY || 'FSCS';
+            return { query: await this.create(dto, reporter, screenshotPath, { clientRef, jiraProject: project }), duplicate: false };
+        } catch (e) {
+            const twin = await this.repo.findOne({ where: same }); // the same report arriving twice at once
+            if (twin) return { query: twin, duplicate: true };
+            throw e;
+        }
+    }
+
+    /** The reports this person sent from the phone app, newest first. */
+    listFromPhone(username: string) {
+        return this.repo.find({ where: { reporterUsername: username, clientRef: Not(IsNull()) }, order: { createdAt: 'DESC' }, take: 100 });
+    }
+
     /** Saves the query, then delivers in the background so the user is never kept waiting on Jira. */
-    async create(dto: CreateSupportQueryDto, reporter: Reporter, screenshotPath?: string): Promise<SupportQuery> {
+    async create(dto: CreateSupportQueryDto, reporter: Reporter, screenshotPath?: string, phone?: { clientRef: string; jiraProject: string }): Promise<SupportQuery> {
         const saved = await this.repo.save(
             this.repo.create({
                 subject: dto.subject.trim(),
@@ -119,6 +155,7 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
                 appVersion: dto.appVersion || null,
                 clientInfo: dto.clientInfo || null,
                 screenshotPath: screenshotPath || null,
+                ...phone,
             }),
         );
         await this.history?.save(this.history.create({ queryId: saved.id, status: saved.status || 'OPEN', jiraStatusName: null, source: 'CREATED', changedAt: saved.createdAt }));
@@ -286,10 +323,11 @@ export class SupportQueryService implements OnModuleInit, OnModuleDestroy {
                         // Create the issue once; keep the key if a later step (attachment) fails.
                         if (!q.jiraKey) {
                             // ES-994: a create whose answer was lost may still have made the ticket: look for it before creating again.
-                            q.jiraKey = (await this.jira.findIssueByQueryLabel(q.id)) ?? (await this.jira.createIssue({
+                            q.jiraKey = (await this.jira.findIssueByQueryLabel(q.id, q.jiraProject ?? undefined)) ?? (await this.jira.createIssue({
                                 summary: `[Query #${q.id}] [${TYPE_LABEL[q.queryType] || 'Other'}] ${q.subject}`,
                                 description: this.jiraBody(q),
                                 priority: q.priority,
+                                projectKey: q.jiraProject ?? undefined,
                                 labels: ['support-query', queryLabel(q.id), `type-${q.queryType.toLowerCase().replace(/_/g, '-')}`, ...(q.module && toJiraLabel(q.module) ? [toJiraLabel(q.module)] : [])],
                             }));
                             await this.repo.update(id, { jiraKey: q.jiraKey });

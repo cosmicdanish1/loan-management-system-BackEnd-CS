@@ -13,7 +13,10 @@ import * as bcrypt from 'bcrypt';
 
 export const MAX_TRUSTED_PHONES = 1; // a new activation signs out the previous phone (PRD 9.3)
 const CODE_VALID_HOURS = 24;
+/** ES-911: wrong tries one caller (IP address) may make on a code, so a stranger cannot use up the member's chances. */
 const MAX_CODE_ATTEMPTS = 5;
+/** ES-911: wrong tries from everybody together before the code is cancelled (a guesser who keeps changing address). */
+const MAX_CODE_ATTEMPTS_ALL = 100;
 const MAX_REQUESTS_PER_DAY = 3;
 const TICKET_TYPE = 'activation';
 
@@ -154,12 +157,21 @@ export class ActivationService {
     );
     if (!rows.length || rows[0].expired) return fail('no_valid_code', member.mbno);
 
+    // ES-911: take one of this caller's tries first, in one statement, so parallel guesses cannot all slip through
+    const slot: any[] = await this.ds.query(
+      `UPDATE mobile_activation_code
+          SET caller_tries = jsonb_set(caller_tries, ARRAY[$2::text], to_jsonb(coalesce((caller_tries->>$2::text)::int, 0) + 1))
+        WHERE id = $1 AND coalesce((caller_tries->>$2::text)::int, 0) < $3 RETURNING id`,
+      [rows[0].id, ctx.ip || 'unknown', MAX_CODE_ATTEMPTS],
+    );
+    if (!(Array.isArray(slot[0]) ? slot[0] : slot).length) return fail('too_many_tries', member.mbno);
+
     const ok = this.crypto.safeEqualHex(this.crypto.keyedHash(normalizeCode(input.code)), rows[0].code_hash);
     if (!ok) {
       // ES-909: atomic counter (parallel guesses used to share one value)
-      const upd: any[] = await this.ds.query(`UPDATE mobile_activation_code SET wrong_attempts = wrong_attempts + 1, burned = (wrong_attempts + 1 >= $2) WHERE id = $1 RETURNING wrong_attempts`, [rows[0].id, MAX_CODE_ATTEMPTS]);
+      const upd: any[] = await this.ds.query(`UPDATE mobile_activation_code SET wrong_attempts = wrong_attempts + 1, burned = (wrong_attempts + 1 >= $2) WHERE id = $1 RETURNING wrong_attempts`, [rows[0].id, MAX_CODE_ATTEMPTS_ALL]);
       const attempts = Number(upd?.[0]?.wrong_attempts ?? Number(rows[0].wrong_attempts) + 1);
-      return fail(attempts >= MAX_CODE_ATTEMPTS ? 'code_burned' : 'wrong_code', member.mbno);
+      return fail(attempts >= MAX_CODE_ATTEMPTS_ALL ? 'code_burned' : 'wrong_code', member.mbno);
     }
     const acct: any[] = await this.ds.query(`SELECT status FROM mobile_account WHERE mbno = $1`, [member.mbno]);
     if (acct[0]?.status === 'BLOCKED') return fail('blocked', member.mbno);

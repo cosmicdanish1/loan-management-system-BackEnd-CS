@@ -8,6 +8,8 @@ export interface JiraIssueInput {
     description: string;
     priority: string; // LOW | MEDIUM | HIGH | CRITICAL
     labels?: string[];
+    /** Another Jira space than JIRA_PROJECT_KEY. */
+    projectKey?: string;
 }
 
 const PRIORITY_MAP: Record<string, string> = {
@@ -121,7 +123,7 @@ export class JiraClientService {
     /** Creates the issue and returns its key (e.g. "ES-31"). Throws with Jira's message on failure. */
     async createIssue(input: JiraIssueInput): Promise<string> {
         const fields: Record<string, any> = {
-            project: { key: this.projectKey },
+            project: { key: input.projectKey || this.projectKey },
             issuetype: { name: this.config.get('JIRA_ISSUE_TYPE') || 'Task' },
             summary: input.summary.slice(0, 250),
             description: this.toAdf(input.description),
@@ -146,12 +148,12 @@ export class JiraClientService {
     }
 
     /** ES-994: the ticket already created for this query (found by its sq-<id> label), or null. Throws when Jira cannot be asked. */
-    async findIssueByQueryLabel(queryId: number): Promise<string | null> {
+    async findIssueByQueryLabel(queryId: number, projectKey?: string): Promise<string | null> {
         const res = await fetch(`${this.baseUrl}/rest/api/3/search/jql`, {
             method: 'POST',
             headers: { Authorization: this.authHeader, 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify({
-                jql: `project = "${this.projectKey}" AND labels = "${queryLabel(queryId)}" ORDER BY created ASC`,
+                jql: `project = "${projectKey || this.projectKey}" AND labels = "${queryLabel(queryId)}" ORDER BY created ASC`,
                 fields: ['summary'],
                 maxResults: 1,
             }),

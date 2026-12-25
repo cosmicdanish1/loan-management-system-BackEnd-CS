@@ -10,7 +10,10 @@ describe('curated diagrams for the help chat', () => {
   });
 
   it('draws the passbook flow', () => {
-    expect(curatedDiagramAnswer('give me a flowchart to print a passbook')?.text).toContain('Passbook Parameter Setting');
+    // ES-1296: Pass Book Printing is the window that prints; Passbook Parameter Setting is hidden and prints nothing
+    const text = curatedDiagramAnswer('give me a flowchart to print a passbook')?.text;
+    expect(text).toContain('**Reports** > **Pass Book Printing**');
+    expect(text).not.toContain('Parameter Setting');
   });
 
   it('lists what it can draw when the topic is unknown, and leaves other questions to the model', () => {
@@ -36,6 +39,11 @@ describe('curated checklists for the help chat', () => {
     expect(r?.text).toContain('- [ ] Open **Day-End**');
     expect((r?.text.match(/- \[ \]/g) ?? []).length).toBe(7);
     expect(r?.sources[0]?.title).toBe('Day-End documentation');
+  });
+  it('names the window that really prints a passbook (ES-1296)', () => {
+    const text = curatedChecklistAnswer('give me a checklist for printing a passbook')?.text;
+    expect(text).toContain('**Reports** > **Pass Book Printing**');
+    expect(text).not.toContain('Parameter Setting');
   });
   it('lists the available checklists for an unknown topic and leaves other questions alone', () => {
     const r = curatedChecklistAnswer('any checklist you have?');

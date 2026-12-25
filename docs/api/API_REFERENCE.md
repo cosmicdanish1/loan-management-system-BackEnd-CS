@@ -1,10 +1,10 @@
-# Paper White Technology - LMS API — API Reference
+# Kova - LMS API — API Reference
 
 Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `npm run openapi:generate`.
 
 - **Server root:** `http://<server-ip>:3001` — every path below already includes the `/api/v1` prefix.
 - **Auth:** `Authorization: Bearer <accessToken>` (from `POST /auth/login`).
-- **Total endpoints:** 666 across 75 groups.
+- **Total endpoints:** 793 across 80 groups.
 
 ## Groups
 
@@ -19,13 +19,13 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 - [Admin - SB Account](#admin-sb-account) (6)
 - [Admin - Wing Master](#admin-wing-master) (5)
 - [Administration](#administration) (8)
-- [AI Chat](#ai-chat) (6)
+- [AI Chat](#ai-chat) (47)
 - [Alert Settings](#alert-settings) (7)
 - [analytics](#analytics) (17)
 - [Application](#application) (2)
 - [Authentication](#authentication) (10)
 - [Backup & Restore](#backup-restore) (8)
-- [cashbook](#cashbook) (6)
+- [cashbook](#cashbook) (5)
 - [Client Logs](#client-logs) (1)
 - [Compulsory Deposit Transactions](#compulsory-deposit-transactions) (5)
 - [consolidation](#consolidation) (1)
@@ -33,7 +33,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 - [Dashboard Summary](#dashboard-summary) (2)
 - [Database Backup](#database-backup) (6)
 - [Day-End Processing](#day-end-processing) (17)
-- [daybook](#daybook) (6)
+- [daybook](#daybook) (5)
 - [Deposits](#deposits) (19)
 - [Dividend - Calculation](#dividend-calculation) (4)
 - [Dividend - Credit](#dividend-credit) (2)
@@ -42,46 +42,51 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 - [Financial Year Management](#financial-year-management) (9)
 - [general-ledger](#general-ledger) (2)
 - [Group Insurance](#group-insurance) (4)
-- [Interest Management](#interest-management) (7)
+- [Interest Management](#interest-management) (8)
 - [jotting-report](#jotting-report) (4)
 - [Journal Transfer Transactions](#journal-transfer-transactions) (1)
 - [license](#license) (3)
 - [Loan Re-agreement](#loan-re-agreement) (12)
 - [Loans](#loans) (44)
+- [Log Policy](#log-policy) (5)
 - [Member Balance Transfer](#member-balance-transfer) (2)
 - [Member Status](#member-status) (6)
 - [member-ledger](#member-ledger) (6)
 - [Members](#members) (29)
-- [Mobile](#mobile) (2)
+- [Mobile](#mobile) (3)
 - [Mobile auth](#mobile-auth) (12)
-- [Mobile Control Center](#mobile-control-center) (25)
-- [Mobile member data](#mobile-member-data) (12)
+- [Mobile Control Center](#mobile-control-center) (55)
+- [Mobile member data](#mobile-member-data) (30)
 - [Notification Centre](#notification-centre) (6)
 - [Notifications](#notifications) (11)
 - [Onboarding](#onboarding) (15)
 - [print-voucher](#print-voucher) (6)
 - [RD - Balance Events](#rd-balance-events) (3)
 - [RD - Counter Repayment](#rd-counter-repayment) (3)
-- [RD - Financial Year Closing](#rd-financial-year-closing) (10)
+- [RD - Financial Year Closing](#rd-financial-year-closing) (11)
 - [RD - Interest Calculation](#rd-interest-calculation) (1)
 - [RD - Member Config](#rd-member-config) (3)
 - [RD - Payment Pattern Eligibility](#rd-payment-pattern-eligibility) (1)
 - [Report Head Order](#report-head-order) (3)
-- [Reports](#reports) (55)
+- [Reports](#reports) (54)
 - [Reports - Demand List](#reports-demand-list) (1)
-- [Role Management](#role-management) (4)
+- [Role Management](#role-management) (5)
 - [Search](#search) (2)
 - [Society Calculator](#society-calculator) (3)
 - [Society Calendar](#society-calendar) (8)
+- [Staff app](#staff-app) (18)
+- [Staff App](#staff-app) (2)
+- [Staff Phones](#staff-phones) (11)
 - [Support Queries](#support-queries) (6)
+- [Support Queries (before login)](#support-queries-before-login-) (1)
 - [System Configuration](#system-configuration) (20)
 - [System Update](#system-update) (7)
 - [Transaction - Demand Generation](#transaction-demand-generation) (3)
 - [Transaction - Ledger Posting](#transaction-ledger-posting) (2)
 - [Transaction - Short Recovery](#transaction-short-recovery) (2)
-- [Transactions](#transactions) (7)
+- [Transactions](#transactions) (8)
 - [Two-factor authentication](#two-factor-authentication) (28)
-- [User Management](#user-management) (19)
+- [User Management](#user-management) (18)
 - [Utilities](#utilities) (73)
 
 ## admin
@@ -201,8 +206,49 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `POST` | `/api/v1/ai-chat/feedback` | Rate an assistant answer: value 1 = helpful, -1 = not helpful |
 | `GET` | `/api/v1/ai-chat/health` | Provider setup and 24-hour numbers for the assistant (no question text) |
 | `POST` | `/api/v1/ai-chat/knowledge/reload` | Re-index the assistant documents (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/audit` | Kova AI audit log: who ran which tool (administrators; no question text) |
+| `PATCH` | `/api/v1/ai-chat/kova/backup-conversations` | Switch whether Kova AI conversations are included in database backups (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/chats` | My Kova AI chats |
+| `DELETE` | `/api/v1/ai-chat/kova/chats/{id}` | Delete one of my Kova AI chats |
+| `GET` | `/api/v1/ai-chat/kova/chats/{id}` | The questions and notes of one of my Kova AI chats |
+| `PATCH` | `/api/v1/ai-chat/kova/chats/{id}` | Rename one of my Kova AI chats |
+| `POST` | `/api/v1/ai-chat/kova/chats/note` | Save a help answer into a Kova AI chat |
+| `GET` | `/api/v1/ai-chat/kova/corrections` | The corrected answers administrators wrote (administrators) |
+| `DELETE` | `/api/v1/ai-chat/kova/corrections/{id}` | Stop using a corrected answer (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/data` | Kova AI data sizes, retention and the conversation-backup switch (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/export/{id}` | Download a Kova AI answer as csv, xlsx or pdf (only the person who asked, within 10 minutes) |
+| `POST` | `/api/v1/ai-chat/kova/feedback` | Like or dislike one Kova AI answer (value 1 or -1), with an optional reason and comment |
+| `POST` | `/api/v1/ai-chat/kova/feedback/{id}/fix` | Write the right answer for a disliked question; it is used first for that kind of question (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/feedback/{id}/ignore` | The dislike was not right: it stops having any effect (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/feedback/review` | Disliked Kova AI answers waiting for review (administrators). status = open \| fixed \| ignored |
+| `GET` | `/api/v1/ai-chat/kova/feedback/stats` | Likes, dislikes, open dislikes and corrections of the last 30 days (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/guard` | People with refused requests or a block, with their latest masked requests (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/guard/{userId}/unlock` | Switch Kova AI back on for a person (administrators). An administrator who was switched off needs the developer PIN |
+| `GET` | `/api/v1/ai-chat/kova/guard/me` | Is Kova AI blocked for me (one day or until switched on), and until when |
+| `DELETE` | `/api/v1/ai-chat/kova/history` | Delete all my Kova AI history |
+| `GET` | `/api/v1/ai-chat/kova/history` | My Kova AI questions inside the keep time (3 days unless an administrator changed it) |
+| `GET` | `/api/v1/ai-chat/kova/history-days` | How many days Kova AI chats are kept |
+| `PATCH` | `/api/v1/ai-chat/kova/history-days` | Change how many days Kova AI chats are kept, 1 to 365 (administrators); older chats are deleted at once |
+| `DELETE` | `/api/v1/ai-chat/kova/history/{id}` | Delete one of my Kova AI history entries |
+| `GET` | `/api/v1/ai-chat/kova/load` | Kova AI load: CPU, memory, graphics card, response time, line and rules (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/load/enabled` | Switch every Kova AI feature on or off (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/load/me` | Is the AI on, slowed down or paused, and my place in line (any signed-in person) |
+| `POST` | `/api/v1/ai-chat/kova/load/settings` | Change the Kova AI load rules (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/setup` | Kova AI setup status: engine, model, hardware, and the steps still to do |
+| `GET` | `/api/v1/ai-chat/kova/setup/engine` | Progress of the Kova AI engine install |
+| `POST` | `/api/v1/ai-chat/kova/setup/engine` | Download, check, unpack and start the Kova AI engine on the server (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/setup/engine/cancel` | Cancel the Kova AI engine install (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/setup/engine/check` | Check a folder or USB stick holding the AI engine zip (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/setup/import` | Progress of the Kova AI model import |
+| `POST` | `/api/v1/ai-chat/kova/setup/import` | Import the Kova AI model from a folder on the server (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/setup/import/cancel` | Cancel the Kova AI model import (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/setup/import/check` | Check a folder holding a copied Kova AI model (administrators) |
+| `GET` | `/api/v1/ai-chat/kova/setup/pull` | Progress of the Kova AI model download |
+| `POST` | `/api/v1/ai-chat/kova/setup/pull` | Download the Kova AI model on the server (administrators) |
+| `POST` | `/api/v1/ai-chat/kova/setup/pull/cancel` | Cancel the Kova AI model download (administrators) |
 | `GET` | `/api/v1/ai-chat/logs` | Recent assistant questions and answers (administrators). filter = failed \| down \| up |
 | `POST` | `/api/v1/ai-chat/stream` | Chat with AI assistant, streamed (text/event-stream) |
+| `POST` | `/api/v1/ai-chat/tools/ask` | Kova AI: turn a request into a read-only tool call and return the result (local model) |
 
 ## Alert Settings
 
@@ -281,7 +327,6 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/cashbook/member/balance` | _no description_ |
 | `GET` | `/api/v1/cashbook/members/active` | _no description_ |
 | `GET` | `/api/v1/cashbook/report` | _no description_ |
-| `POST` | `/api/v1/cashbook/transaction` | _no description_ |
 | `GET` | `/api/v1/cashbook/transactions` | _no description_ |
 
 ## Client Logs
@@ -364,7 +409,6 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/daybook/active-members` | _no description_ |
 | `POST` | `/api/v1/daybook/calculate-interest` | _no description_ |
 | `GET` | `/api/v1/daybook/interest-rate` | _no description_ |
-| `POST` | `/api/v1/daybook/pay-interest` | _no description_ |
 | `GET` | `/api/v1/daybook/report` | _no description_ |
 | `GET` | `/api/v1/daybook/report/sb` | _no description_ |
 
@@ -462,6 +506,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `POST` | `/api/v1/interest/preview-calculation` | Preview interest calculation without saving to database |
 | `POST` | `/api/v1/interest/preview-yearly-fund` | Preview yearly fund (Interest, Dividend, Insurance) calculation |
 | `POST` | `/api/v1/interest/process-yearly-fund` | Process yearly fund calculation and post to ledger |
+| `POST` | `/api/v1/interest/reverse-run` | Reverse a posted interest run (contra entries, reason required) |
 | `POST` | `/api/v1/interest/update-saving-interest` | Calculate and update saving interest for all eligible members |
 | `POST` | `/api/v1/interest/validate-parameters` | Validate interest calculation parameters |
 
@@ -542,7 +587,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/loans/position/{mbno}/{caseNo}` | Loan Position: ledger vs loan record, schedule position, closure and notices — worked out now, nothing stored |
 | `POST` | `/api/v1/loans/position/acknowledge` | Save a "checked" confirmation for a Loan Position notice |
 | `GET` | `/api/v1/loans/rate-defaults` | Interest / penal rate a loan type gets from Business Rules (shown on the Sanction screen) |
-| `POST` | `/api/v1/loans/repayment` | Record a repayment against a loan, oldest-unpaid installment first |
+| `POST` | `/api/v1/loans/repayment` | Retired (ES-828): use POST repayment/hold, which raises the repayment in Past Transaction |
 | `POST` | `/api/v1/loans/repayment/hold` | Raise the loan-repayment voucher in Past Transaction (ES-558) |
 | `GET` | `/api/v1/loans/repayment/pending/{mbno}/{caseNo}` | The repayment waiting in Past Transaction for a loan, if any (ES-558) |
 | `POST` | `/api/v1/loans/repayment/preview` | How an amount would be applied to the dues now (nothing saved) (ES-558) |
@@ -554,12 +599,22 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `PATCH` | `/api/v1/loans/surety/{caseNo}` | Change loan sureties (guarantors) |
 | `GET` | `/api/v1/loans/surety/validate/{memberNo}` | Validate if a member can be a surety |
 
+## Log Policy
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/admin/log-policy` | Current log policy, defaults, limits, disk use per log kind, last cleanup |
+| `PUT` | `/api/v1/admin/log-policy` | Change the log policy (developer token required) |
+| `POST` | `/api/v1/admin/log-policy/reset` | Reset the log policy to the defaults (developer token required) |
+| `POST` | `/api/v1/admin/log-policy/run-cleanup` | Run the log cleanup now (developer token required) |
+| `POST` | `/api/v1/admin/log-policy/unlock` | Check the developer PIN on the server; returns a 15-minute developer token |
+
 ## Member Balance Transfer
 
 | Method | Path | What it does |
 | --- | --- | --- |
 | `POST` | `/api/v1/transactions/member-balance-transfer/generate` | Preview the member-wise transfer between two heads (nothing is posted) |
-| `POST` | `/api/v1/transactions/member-balance-transfer/post` | Post the member-wise transfer to the ledger (amounts are recomputed on the server) |
+| `POST` | `/api/v1/transactions/member-balance-transfer/post` | Save the member-wise transfer as a PENDING journal voucher (ES-695). Nothing moves until it is passed in Pass Transactions, where it can also be reversed or rejected. Amounts are recomputed on the server. |
 
 ## Member Status
 
@@ -622,6 +677,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/api/v1/mobile/config` | Feature flags, Terms/Privacy versions and contacts |
+| `GET` | `/api/v1/mobile/documents/{key}` | The newest Terms (terms) or Privacy (privacy) text |
 | `GET` | `/api/v1/mobile/status` | Server open/closed, maintenance, minimum app version, server time |
 
 ## Mobile auth
@@ -654,10 +710,36 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/admin/mobile/blocklist` | Phones and IP addresses currently blocked from the app |
 | `POST` | `/api/v1/admin/mobile/blocklist` | Block a phone (device reference from the audit trail) or an IP address |
 | `POST` | `/api/v1/admin/mobile/blocklist/{id}/unblock` | _no description_ |
+| `GET` | `/api/v1/admin/mobile/broadcasts` | Messages sent or scheduled, with how many members have seen each |
+| `POST` | `/api/v1/admin/mobile/broadcasts` | Send a message to members, now or at a time inside office hours |
+| `POST` | `/api/v1/admin/mobile/broadcasts/{id}/cancel` | _no description_ |
+| `GET` | `/api/v1/admin/mobile/broadcasts/options` | _no description_ |
+| `POST` | `/api/v1/admin/mobile/broadcasts/preview` | _no description_ |
+| `GET` | `/api/v1/admin/mobile/certificates` | Certificates members asked for and share certificates of the office; what waits comes first |
+| `POST` | `/api/v1/admin/mobile/certificates/{id}/give` | Give the scan to the member. Refused (409) when it is not the scan on the screen, or when a no-dues member has a running loan. |
+| `GET` | `/api/v1/admin/mobile/certificates/{id}/paper` | The text of a balance certificate, to print and sign |
+| `POST` | `/api/v1/admin/mobile/certificates/{id}/refuse` | Refuse with a reason the member can read |
+| `GET` | `/api/v1/admin/mobile/certificates/{id}/scan` | The uploaded scan, as the member will get it |
+| `POST` | `/api/v1/admin/mobile/certificates/{id}/scan` | Upload the signed paper (PDF, JPG or PNG, 5 MB). The member does not see it yet. |
+| `POST` | `/api/v1/admin/mobile/certificates/{id}/take-back` | A wrong paper was given: take it out of the app; the request waits again |
+| `GET` | `/api/v1/admin/mobile/certificates/counts` | How many certificates wait, are ready and were refused |
+| `POST` | `/api/v1/admin/mobile/certificates/share` | Start a share certificate for one member; the member sees it only when it is given |
+| `GET` | `/api/v1/admin/mobile/changes` | Changes of details members asked for; what the office has to do comes first |
+| `GET` | `/api/v1/admin/mobile/changes/{id}` | One request: old and new value, and the registered number to call |
+| `POST` | `/api/v1/admin/mobile/changes/{id}/approve` | Approve. An address changes at once, a phone number or nominee after the waiting time. Phone and nominee: not by the person who called. |
+| `POST` | `/api/v1/admin/mobile/changes/{id}/called-back` | The member was called on the registered number and confirmed the change |
+| `POST` | `/api/v1/admin/mobile/changes/{id}/refuse` | Refuse with a reason the member can read; possible until the change has taken effect |
+| `GET` | `/api/v1/admin/mobile/changes/counts` | How many wait for a call, for an approval and for their time |
+| `GET` | `/api/v1/admin/mobile/content` | FAQ, contacts, office timings, Terms and Privacy with their version history |
+| `POST` | `/api/v1/admin/mobile/content/{key}` | Publish a new version of the FAQ, contacts, Terms or Privacy |
+| `GET` | `/api/v1/admin/mobile/content/{key}/{version}` | _no description_ |
+| `POST` | `/api/v1/admin/mobile/content/office` | _no description_ |
+| `GET` | `/api/v1/admin/mobile/dashboard` | Adoption, active members, app versions, failures and what is waiting (ES-238) |
 | `GET` | `/api/v1/admin/mobile/features` | Feature switches, minimum/latest app versions and the maintenance message |
 | `POST` | `/api/v1/admin/mobile/features/flags/{key}` | Switch one feature on or off for every member |
 | `POST` | `/api/v1/admin/mobile/features/maintenance` | Turn maintenance mode on or off (the app shows the message instead of data) |
 | `POST` | `/api/v1/admin/mobile/features/versions/{platform}` | Set the latest and the lowest allowed app version (older apps are told to update) |
+| `GET` | `/api/v1/admin/mobile/health` | Server, database, member API traffic of the last hour, queue and alert channels (ES-244) |
 | `GET` | `/api/v1/admin/mobile/members` | Search members with their mobile access status |
 | `GET` | `/api/v1/admin/mobile/members/{mbno}` | One member: access, phones, codes, requests, recent activity |
 | `POST` | `/api/v1/admin/mobile/members/{mbno}/activation-code` | Issue a one-time activation code (shown once) |
@@ -670,6 +752,10 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/admin/mobile/monitors` | Last 24 hours: failed sign-ins, lockouts, top failing IPs and members |
 | `GET` | `/api/v1/admin/mobile/phone-quality` | How many active members have a usable registered phone (missing / invalid / shared) |
 | `GET` | `/api/v1/admin/mobile/phone-quality/members` | Members with a missing, invalid or shared phone, to correct at the counter |
+| `GET` | `/api/v1/admin/mobile/questions` | Members' questions: the ones that wait first, longest waiting on top |
+| `POST` | `/api/v1/admin/mobile/questions/{id}/answer` | Answer the member. Refused (409) when there is a newer message than the one on the screen. |
+| `POST` | `/api/v1/admin/mobile/questions/{id}/open` | Open one question; the member then sees that the office has read it |
+| `GET` | `/api/v1/admin/mobile/questions/counts` | How many questions are new, read and answered, and how many wait for an answer |
 
 ## Mobile member data
 
@@ -678,14 +764,38 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/mobile/accounts` | Shares, compulsory deposit and savings accounts |
 | `GET` | `/api/v1/mobile/calendar` | Society calendar: one month of holidays and events for this member (read-only) |
 | `GET` | `/api/v1/mobile/calendar/upcoming` | Society calendar: upcoming holidays and events for this member (read-only) |
+| `GET` | `/api/v1/mobile/certificates` | Own certificates and requests, newest first (cursor paging) |
+| `POST` | `/api/v1/mobile/certificates` | Ask for a balance or no-dues certificate. The same Idempotency-Key gives the same request back, never a second one. |
+| `GET` | `/api/v1/mobile/certificates/{id}` | One own certificate or request |
+| `GET` | `/api/v1/mobile/certificates/{id}/pdf` | The signed certificate as a PDF, once it is ready |
+| `GET` | `/api/v1/mobile/changes` | Own requests to change a detail, newest first (cursor paging) |
+| `POST` | `/api/v1/mobile/changes` | Ask for another phone number, address or nominee. The same Idempotency-Key gives the same request back, never a second one. |
+| `GET` | `/api/v1/mobile/changes/{id}` | One own request to change a detail |
+| `POST` | `/api/v1/mobile/changes/{id}/stop` | Stop an own request. Works until the change has taken effect; needs no App Code. |
+| `GET` | `/api/v1/mobile/consent` | Terms/Privacy versions the member still has to accept |
+| `POST` | `/api/v1/mobile/consent` | Accept the newest Terms and/or Privacy |
+| `GET` | `/api/v1/mobile/deposits/recurring` | Own recurring deposit (RD/CD): balance, months of this financial year and the interest estimate |
+| `GET` | `/api/v1/mobile/earnings` | Own dividend and deposit interest of the last five financial years, only what was really credited |
 | `GET` | `/api/v1/mobile/home` | One-call dashboard: balances, next EMI, notice count |
+| `GET` | `/api/v1/mobile/insurance` | Group insurance: premiums taken from the deposit, and the nominee |
 | `GET` | `/api/v1/mobile/ledger` | Passbook / member ledger for a date range, newest first. Older than 12 months needs the App Code approval (LARGE_STATEMENT). |
 | `GET` | `/api/v1/mobile/loans` | Own loans (active first) |
 | `GET` | `/api/v1/mobile/loans/{loanType}/{caseNo}` | One loan: identified by loan type + case number (case numbers alone are not unique) |
+| `GET` | `/api/v1/mobile/loans/{loanType}/{caseNo}/closure-quote` | What it costs to close one own loan early. Nothing is booked. |
+| `GET` | `/api/v1/mobile/loans/{loanType}/{caseNo}/papers` | Papers of one own loan that really exist (new agreements) |
+| `GET` | `/api/v1/mobile/loans/{loanType}/{caseNo}/papers/{id}/pdf` | The member's copy of a new agreement as PDF, without signatures and sureties |
 | `GET` | `/api/v1/mobile/loans/{loanType}/{caseNo}/payments` | Repayments received, newest first (cursor paging) |
 | `GET` | `/api/v1/mobile/loans/{loanType}/{caseNo}/schedule` | EMI schedule |
+| `GET` | `/api/v1/mobile/loans/eligibility` | The largest new loan of each kind, by the rules of the desktop |
+| `GET` | `/api/v1/mobile/loans/surety` | Running loans of other members this member is surety for: name, kind of loan, paid on time |
 | `GET` | `/api/v1/mobile/notices` | Notices published for the mobile app and meant for this member |
 | `GET` | `/api/v1/mobile/profile` | Own profile and nominee (identifiers masked) |
+| `GET` | `/api/v1/mobile/requests` | Own questions to the office, newest first (cursor paging) |
+| `POST` | `/api/v1/mobile/requests` | Ask the office a question. The same Idempotency-Key gives the same question back, never a second one. |
+| `GET` | `/api/v1/mobile/requests/{id}` | One own question with all its messages |
+| `POST` | `/api/v1/mobile/requests/{id}/messages` | Write more in an own question; it then waits for the office again |
+| `POST` | `/api/v1/mobile/requests/{id}/read` | The member has read the answer (up to message `upTo`, or everything) |
+| `GET` | `/api/v1/mobile/salary-deductions` | Own monthly deductions of the last twelve months: asked, received, parts and what is missing |
 | `GET` | `/api/v1/mobile/statements/ledger` | Ledger statement as a PDF (legacy letterhead). Max 2 at a time, per-member daily cap. Older than 12 months needs the App Code approval (LARGE_STATEMENT). |
 
 ## Notification Centre
@@ -775,6 +885,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `POST` | `/api/v1/rd/closing/{yearcode}/close-all` | Close every member with RD activity this year in one batch — failures are collected, not fatal to the batch |
 | `GET` | `/api/v1/rd/closing/{yearcode}/members` | Every member with RD activity in a financial year (candidates for closing) |
 | `GET` | `/api/v1/rd/closing/{yearcode}/preview` | Bulk read-only preview of what closing this year would produce, for the review screen |
+| `GET` | `/api/v1/rd/closing/{yearcode}/summary` | Counts of the whole year for the review screen: regular, need a decision, decided |
 | `GET` | `/api/v1/rd/closing/history/years` | ES-629: past financial years that have RD/CD money in the ledger (read-only history) |
 
 ## RD - Interest Calculation
@@ -825,7 +936,6 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/reports/dividend-report` | Get dividend report |
 | `GET` | `/api/v1/reports/dividend-warrant` | Get dividend warrant |
 | `GET` | `/api/v1/reports/divisions` | Get division list |
-| `GET` | `/api/v1/reports/financial-summary` | Get financial summary (Trial Balance) |
 | `GET` | `/api/v1/reports/heads` | Get list of account heads |
 | `POST` | `/api/v1/reports/interest-certificate` | Get interest certificate |
 | `GET` | `/api/v1/reports/interest-list` | Get interest list |
@@ -878,6 +988,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `POST` | `/api/v1/admin/roles/defaults` | Update default rights for a user level |
 | `GET` | `/api/v1/admin/roles/defaults/{levelId}` | Get default rights for a user level |
 | `GET` | `/api/v1/admin/roles/levels` | Get all user levels |
+| `POST` | `/api/v1/admin/roles/levels` | Create a user level (ES-961) |
 | `GET` | `/api/v1/admin/roles/menus` | Get all menu items |
 
 ## Search
@@ -908,6 +1019,52 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/society-calendar/month` | Events touching one month (staff view) |
 | `GET` | `/api/v1/society-calendar/upcoming` | Events starting in the next N days (staff view) |
 
+## Staff app
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/staff-app/alerts` | ES-1275: open system alerts |
+| `GET` | `/api/v1/staff-app/calendar/holidays` | _no description_ |
+| `GET` | `/api/v1/staff-app/calendar/month` | _no description_ |
+| `GET` | `/api/v1/staff-app/calendar/upcoming` | _no description_ |
+| `GET` | `/api/v1/staff-app/figures` | ES-1278: the society's figures, as on the desktop dashboard |
+| `GET` | `/api/v1/staff-app/insurance` | ES-1277: group insurance by year |
+| `GET` | `/api/v1/staff-app/members` | Find a member by number or name: at most 8, number and name only |
+| `GET` | `/api/v1/staff-app/members/{memberNo}` | Running loans, RD and shares of one member, without private details |
+| `GET` | `/api/v1/staff-app/members/{memberNo}/eligibility` | ES-1273: loan eligibility, the same check as on the desktop. amount=0 asks for the limit |
+| `GET` | `/api/v1/staff-app/members/{memberNo}/ledger` | ES-1274: a member's statement, at most 12 months |
+| `GET` | `/api/v1/staff-app/members/{memberNo}/saakh` | ES-1273: Saakh score |
+| `GET` | `/api/v1/staff-app/members/{memberNo}/status` | ES-1274: active, and the retirement date |
+| `GET` | `/api/v1/staff-app/notices` | ES-1275: the notice board and the person's own notes |
+| `GET` | `/api/v1/staff-app/reports` | _no description_ |
+| `POST` | `/api/v1/staff-app/reports` | Report a problem; the same clientRef gives the first ticket back |
+| `GET` | `/api/v1/staff-app/reports/{id}/history` | _no description_ |
+| `GET` | `/api/v1/staff-app/retiring` | ES-1276: members who retire soon or have retired |
+| `GET` | `/api/v1/staff-app/rules` | Live Business Rules, the same as society-calculator/rules |
+
+## Staff App
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/staff-app/hello` | Which server this is, and which app versions it accepts |
+| `POST` | `/api/v1/staff-app/pair` | Approve this phone with a one-time code |
+
+## Staff Phones
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/staff-phones` | Approved and blocked phones |
+| `DELETE` | `/api/v1/staff-phones/{id}` | Remove one phone. It needs a new code to come back. |
+| `POST` | `/api/v1/staff-phones/{id}/block` | Block one phone. The user stays signed in on the desktop. |
+| `GET` | `/api/v1/staff-phones/certificate` | Certificate request with its fingerprint, and the installed certificate with its end date |
+| `POST` | `/api/v1/staff-phones/certificate/install` | Install the certificate signed by Kova |
+| `POST` | `/api/v1/staff-phones/certificate/request` | Make this server's key and certificate request |
+| `POST` | `/api/v1/staff-phones/codes` | One-time code to approve a phone of one user. Shown once. |
+| `GET` | `/api/v1/staff-phones/history` | Who opened which member on a phone, newest first. Read only. |
+| `GET` | `/api/v1/staff-phones/settings` | ES-1267: settings of the phone app |
+| `PUT` | `/api/v1/staff-phones/settings` | ES-1267: how often the phone app asks for the PIN or fingerprint |
+| `GET` | `/api/v1/staff-phones/users` | Staff users a phone can be approved for |
+
 ## Support Queries
 
 | Method | Path | What it does |
@@ -918,6 +1075,12 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `POST` | `/api/v1/support-queries/{id}/retry` | _no description_ |
 | `GET` | `/api/v1/support-queries/admin/all` | _no description_ |
 | `GET` | `/api/v1/support-queries/mine` | _no description_ |
+
+## Support Queries (before login)
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/api/v1/support-public` | Raise a support query without being signed in (login page / locked license); text only |
 
 ## System Configuration
 
@@ -986,9 +1149,10 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `POST` | `/api/v1/transactions/pass/{voucherNo}` | Pass transaction - final posting to ledger and cashbook |
 | `POST` | `/api/v1/transactions/reverse/{voucherNo}` | Reverse a posted transaction |
 | `POST` | `/api/v1/transactions/voucher` | Create a generic voucher (Payment/Receipt/Journal) |
-| `DELETE` | `/api/v1/transactions/voucher/{voucherNo}` | Delete/Reject a pending voucher |
+| `DELETE` | `/api/v1/transactions/voucher/{voucherNo}` | Reject a pending voucher (ES-635): kept as REJECTED with who/when/why, staged lines removed, nothing posted |
 | `GET` | `/api/v1/transactions/voucher/{voucherNo}` | Get voucher details by number |
 | `GET` | `/api/v1/transactions/vouchers/pending` | Get all pending vouchers |
+| `GET` | `/api/v1/transactions/vouchers/rejected` | Vouchers rejected in Pass Transactions (ES-635), newest first |
 
 ## Two-factor authentication
 
@@ -1044,7 +1208,6 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/admin/users/active-sessions/matrix` | Get all active user sessions |
 | `POST` | `/api/v1/admin/users/active-sessions/terminate` | Force logout a user session (Admin) |
 | `GET` | `/api/v1/admin/users/activities` | Get all user activities |
-| `PUT` | `/api/v1/admin/users/change-password` | Change own password |
 | `GET` | `/api/v1/admin/users/roles/permissions` | Get role permissions mapping |
 
 ## Utilities
@@ -1052,7 +1215,6 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/api/v1/utilities` | _no description_ |
-| `POST` | `/api/v1/utilities/balance-transfer` | Process a manual balance transfer between accounts |
 | `GET` | `/api/v1/utilities/balance/account/{accountType}/{accountId}` | Get account balance |
 | `GET` | `/api/v1/utilities/balance/member/{memberId}` | Get member balance inquiry |
 | `GET` | `/api/v1/utilities/balance/member/{memberId}/accounts` | Get all account balances for a member |
@@ -1110,6 +1272,7 @@ Version 1.0. Auto-generated from Swagger metadata — do not edit by hand; run `
 | `GET` | `/api/v1/utilities/rd-accounts/holders` | List members who have at least one active RD account (for Premature Information dropdown) |
 | `POST` | `/api/v1/utilities/receipt` | Stage a receipt (pending pass): CR rows + DR cash/bank; it reaches the ledger when passed in Pass Transactions |
 | `POST` | `/api/v1/utilities/receipt-voucher` | Save receipt voucher to ledger (vchr_type=R, DR CINH + CR rows) |
+| `GET` | `/api/v1/utilities/receipt/demand-dues` | ES-27: a member's demand for one month as receipt rows (read-only), for the Demand Receipt window |
 | `GET` | `/api/v1/utilities/saving/account/{accountNo}` | Get saving account details and transaction history |
 | `POST` | `/api/v1/utilities/saving/transaction` | Save SB transaction to ledger (acc_type=SB) |
 | `GET` | `/api/v1/utilities/sb-accounts/holders` | List members who have an SB account (for Premature Information dropdown) |

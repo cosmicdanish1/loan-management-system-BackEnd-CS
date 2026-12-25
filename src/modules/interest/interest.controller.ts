@@ -15,7 +15,7 @@ import {
   ApiResponse,
   ApiBearerAuth,
 } from '@nestjs/swagger';
-import { InterestService } from './interest.service';
+import { InterestService, YearlyFundStatus } from './interest.service';
 import {
   UpdateSavingInterestDto,
   InterestRunSummaryDto,
@@ -113,7 +113,23 @@ export class InterestController {
     @Body() dto: UpdateSavingInterestDto,
     @Req() req: any,
   ): Promise<InterestRunSummaryDto> {
-    return this.interestService.processYearlyFundProcess(dto, false, req?.user?.username || 'SYSTEM');
+    return this.interestService.runYearlyFund(dto, req?.user?.username || 'SYSTEM');
+  }
+
+  // ES-1301: the same posting in the background. The answer comes at once; the window asks process-yearly-fund/status for progress.
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST')
+  @Post('process-yearly-fund/start')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Start the yearly fund posting in the background' })
+  async startYearlyFund(@Body() dto: UpdateSavingInterestDto, @Req() req: any): Promise<YearlyFundStatus> {
+    return this.interestService.startYearlyFund(dto, req?.user?.username || 'SYSTEM');
+  }
+
+  @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST')
+  @Get('process-yearly-fund/status')
+  @ApiOperation({ summary: 'Progress and result of the yearly fund posting' })
+  yearlyFundStatus(): YearlyFundStatus {
+    return this.interestService.yearlyFundStatus();
   }
 
   @RequireMenuAction('UPDATE_SAVING_INTT', 'INTEREST_CALC', 'INTEREST_CALC_POST') // ES-1004

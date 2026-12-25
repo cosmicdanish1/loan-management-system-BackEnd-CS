@@ -319,18 +319,18 @@ export class DayBookService {
         LEFT JOIN member_master m ON CAST(m.mbno AS text) = CAST(l.mbno AS text)
         WHERE l.trans_date::date = $1::date
           AND l.acc_type = 'SB'
-          AND l.code = 'A001'
+          AND l.code IN ('A001', 'A1001') -- ES-849: deposits and withdrawals posted before the fix carry A1001 on the SB leg
         ORDER BY l.ledgerid
       `, [reportDate]);
 
-      // Opening balance: cumulative SB balance before the date. Only code 'A001' (the member's own
-      // SB leg) is counted, so the interest-expense counter-leg is not shown as a phantom deposit.
+      // Opening balance: cumulative SB balance before the date. Only the member's own SB leg is
+      // counted (A001, or A1001 on older saving vouchers; the cash leg has acc_type CINH), so the interest-expense counter-leg is not shown as a phantom deposit.
       const openingResult = await this.ledgerRepository.query(`
         SELECT COALESCE(SUM(CASE WHEN trans_type='CR' THEN amt ELSE -amt END), 0) AS opening_balance
         FROM (
           SELECT DISTINCT ON (ledgerid) ledgerid, trans_type, CAST(trans_amt AS numeric) AS amt
           FROM ledger
-          WHERE acc_type = 'SB' AND code = 'A001' AND trans_date::date < $1::date
+          WHERE acc_type = 'SB' AND code IN ('A001', 'A1001') AND trans_date::date < $1::date
           ORDER BY ledgerid
         ) t
       `, [reportDate]);

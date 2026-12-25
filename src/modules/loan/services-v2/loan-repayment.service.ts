@@ -2635,6 +2635,11 @@ export class LoanRepaymentService {
             let outstandingPrincipal = applyLoanRounding(
                 loanAmt - totalPrincipalPaid - postingOffset, rounding,
             );
+            // ES-1280: the principal really on the account, with its paise. The figures shown and collected stay in whole rupees,
+            // but what is POSTED must be this amount, or the paise stay on member_balances and on the loan head after the loan is
+            // closed. The difference goes to the closure's rounding row, on the interest side. A rounding-sized gap uses the loan record.
+            let exactPrincipal = round2(loanAmt - totalPrincipalPaid - postingOffset);
+            if (Math.abs(currentBalance - exactPrincipal) < 1) exactPrincipal = round2(currentBalance);
             const monthlyPrincipal = scheduleVersion
                 ? parseFloat(String(scheduleVersion.monthly_principal))
                 : (noOfInstal > 0 ? loanAmt / noOfInstal : 0);
@@ -2670,6 +2675,7 @@ export class LoanRepaymentService {
                 }
                 apPrincipalBasis = applyLoanRounding(Math.max(0, apPrincipalBasis - nextMonthPrincipal), rounding);
                 outstandingPrincipal = applyLoanRounding(Math.max(0, outstandingPrincipal - nextMonthPrincipal), rounding);
+                exactPrincipal = round2(Math.max(0, exactPrincipal - nextMonthPrincipal)); // ES-1280
                 unpaidDue = nrOthers;
                 // a due installment is already inside k; a grace / not-yet-due one was counted as future and must leave it
                 if (!nextEmi || !nextEmi.isDue) closureK = closureK + 1;
@@ -2717,11 +2723,15 @@ export class LoanRepaymentService {
             // payments had already covered, so closing the loan posted that principal a second time (a 50,000 loan ended
             // with 58,333 of principal in the ledger) and one large negative "Rounding Adjustment" row hid the
             // difference. Any excess is taken off the LAST future installments first (then off due ones), so the rows
-            // sum to outstandingPrincipal. A shortfall is not invented: it stops at the rounding guard below.
+            // sum to the exact principal. A shortfall is not invented: it stops at the rounding guard below, except paise left
+            // by the schedule's own rounding, which go on the last installment (ES-1280).
             {
                 const rowsToPost = installments.filter((i) => !(i.isFullyPaid || (!i.isDue && i.principalDue <= 0)));
-                let excess = round2(rowsToPost.reduce((s, i) => s + i.principalDue, 0) - outstandingPrincipal);
-                if (excess > 0.01) {
+                let excess = round2(rowsToPost.reduce((s, i) => s + i.principalDue, 0) - exactPrincipal);
+                const last = [...rowsToPost].sort((a, b) => b.installmentNo - a.installmentNo)[0];
+                if (excess < 0 && excess > -1 && last) {
+                    last.principalDue = round2(last.principalDue - excess);
+                } else if (excess > 0.004) {
                     for (const inst of [...rowsToPost].sort((a, b) => Number(a.isDue) - Number(b.isDue) || b.installmentNo - a.installmentNo)) {
                         if (excess <= 0.004) break;
                         const cut = Math.min(inst.principalDue, excess);
@@ -2816,7 +2826,7 @@ export class LoanRepaymentService {
             // member too (see the matching comment on recordLoanRepayment's
             // balance UPDATE above); a bare zero-out here would wrongly zero
             // a same-numbered sibling case's balance as well.
-            await this.closeLoanAccountSideEffects(queryRunner, loancaseno, loan, outstandingPrincipal, postedBy);
+            await this.closeLoanAccountSideEffects(queryRunner, loancaseno, loan, exactPrincipal, postedBy);
 
             const penalInterest = applyLoanRounding(rawPenalInterest, rounding);
             // The net outstanding principal and future principal rows already
@@ -2845,7 +2855,26 @@ export class LoanRepaymentService {
                     `Early closure of loan ${loancaseno} was stopped for review: the posted rows differ from the closure amount by ₹${roundingDelta.toFixed(2)}, which is more than rounding. Nothing was posted.`,
                 );
             }
-            if (roundingDelta !== 0) {
+            if (roundingDelta < 0) {
+                // ES-1280: a repayment row can not be negative (ck_loan_repayment_ledger_payment_not_negative), so an amount rounded
+                // DOWN is taken off the interest of the closure's own row with the most interest, and the row says so.
+                const [reducedRows] = await queryRunner.query(
+                    `UPDATE loan_repayment_ledger
+                     SET interest_amount = interest_amount + $1::numeric, payment_amount = payment_amount + $1::numeric,
+                         narration = LEFT(narration || $2::text, 250)
+                     WHERE id = (SELECT id FROM loan_repayment_ledger
+                                 WHERE mbno = $3 AND loancaseno::text = $4 AND loantype = $5 AND payment_date = $6
+                                   AND receipt_no IS NOT DISTINCT FROM $7 AND narration LIKE 'Early Closure - %'
+                                   AND payment_amount + $1::numeric >= 0
+                                 ORDER BY interest_amount DESC, payment_amount DESC, id DESC LIMIT 1)
+                     RETURNING id`,
+                    [roundingDelta, `, less ${Math.abs(roundingDelta).toFixed(2)} rounding (${rounding})`,
+                        loan.mbno, loancaseno, loan.loantype, asOf, receiptNo || null],
+                );
+                if (!reducedRows?.length) {
+                    throw new BadRequestException(`Early closure of loan ${loancaseno} was stopped: the rounding of ₹${roundingDelta.toFixed(2)} could not be placed. Nothing was posted.`);
+                }
+            } else if (roundingDelta > 0) {
                 await queryRunner.query(
                     `INSERT INTO loan_repayment_ledger
                         (mbno, loancaseno, loantype, payment_date, payment_month, payment_year, payment_amount,
@@ -2907,7 +2936,7 @@ export class LoanRepaymentService {
                     postedPrincipal: round2(rows.reduce((s: number, r: any) => s + r.principal, 0)),
                     postedInterest: round2(rows.reduce((s: number, r: any) => s + r.interest, 0)),
                     postedPenal: round2(rows.reduce((s: number, r: any) => s + r.penal, 0)),
-                    outstandingPrincipal,
+                    outstandingPrincipal: exactPrincipal, // ES-1280: what Pass takes off the member's loan balance
                     adjustment, adjustPayrollLag, nextMonth, nextMonthPrincipal,
                     payrollLagRefundDue, payrollLagInterestRefundDue,
                     expectedLoanBalance: round2(currentBalance - nextMonthPrincipal),

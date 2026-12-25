@@ -32,6 +32,7 @@ const GOLDEN: Array<[string, string]> = [
   ['compulsory deposit transaction', 'compulsory-deposit-transaction-documentation'],
   ['pass transactions approval', 'pass-transactions-documentation'],
   ['share certificate printing', 'share-certificate-printing-documentation'],
+  ['How do I print a passbook?', 'guide-pass-book-printing'],
   ['passbook parameter setting', 'passbook-parameter-setting-documentation'],
   ['scan member signature', 'signature-scanning-documentation'],
   ['wing and office master', 'wing-office-master-documentation'],

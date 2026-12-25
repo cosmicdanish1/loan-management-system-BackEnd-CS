@@ -228,8 +228,10 @@ export class UtilitiesController {
   @ApiOperation({ summary: 'Get saving account details and transaction history' })
   async getSavingAccountDetails(@Param('accountNo') accountNo: string) {
     this.logger.log(`[SavingAccount] GET account details for: ${accountNo}`);
+    // ES-501: only the account. The service answer is already { success, data } and the global interceptor adds its own envelope, so the
+    // window looked one level too high, found no balance and refused every withdrawal. null = no such account.
     const result = await this.utilitiesService.getSavingAccountDetails(accountNo);
-    return result;
+    return result.success ? result.data : null;
   }
 
   @Get('fd-accounts/member')
@@ -268,6 +270,7 @@ export class UtilitiesController {
     return result;
   }
 
+  @RequireMenuAction('RECEIPT_DIVIDEND_PAYMENT') // ES-1295
   @Get('dividend/pending')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT-auth')

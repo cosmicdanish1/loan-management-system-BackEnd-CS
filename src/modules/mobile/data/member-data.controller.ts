@@ -12,11 +12,14 @@ import { CurrentMember, MemberJwtGuard } from '../auth/member-jwt.guard';
 import { CurrentMemberInfo } from '../auth/member-jwt.strategy';
 import { MobileThrottlerGuard } from '../security/mobile-throttler.guard';
 import { MemberDataService } from './member-data.service';
+import { MemberDepositService } from './member-deposit.service';
+import { MemberEarningsService } from './member-earnings.service';
+import { MemberSalaryService } from './member-salary.service';
 import { MemberCacheInterceptor } from './response-cache.interceptor';
 
 class PageQuery {
   @IsOptional() @IsString() cursor?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(100) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
 }
 
 class LedgerQuery extends PageQuery {
@@ -51,7 +54,13 @@ const ctx = (m: CurrentMemberInfo) => ({ mbno: m.mbno, deviceId: m.deviceId });
 @UseInterceptors(MobileAuditInterceptor)
 @Controller('mobile')
 export class MemberDataController {
-  constructor(private readonly data: MemberDataService, private readonly pdf: StatementPdfService) {}
+  constructor(
+    private readonly data: MemberDataService,
+    private readonly pdf: StatementPdfService,
+    private readonly deposits: MemberDepositService,
+    private readonly earned: MemberEarningsService,
+    private readonly salary: MemberSalaryService,
+  ) {}
 
   @Get('home')
   @UseInterceptors(MemberCacheInterceptor)
@@ -72,6 +81,27 @@ export class MemberDataController {
   @ApiOperation({ summary: 'Shares, compulsory deposit and savings accounts' })
   accounts(@CurrentMember() m: CurrentMemberInfo) {
     return this.data.accounts(ctx(m));
+  }
+
+  @Get('deposits/recurring')
+  @UseInterceptors(MemberCacheInterceptor)
+  @ApiOperation({ summary: 'Own recurring deposit (RD/CD): balance, months of this financial year and the interest estimate' })
+  recurringDeposit(@CurrentMember() m: CurrentMemberInfo) {
+    return this.deposits.recurring(ctx(m));
+  }
+
+  @Get('earnings')
+  @UseInterceptors(MemberCacheInterceptor)
+  @ApiOperation({ summary: 'Own dividend and deposit interest of the last five financial years, only what was really credited' })
+  earnings(@CurrentMember() m: CurrentMemberInfo) {
+    return this.earned.earnings(ctx(m));
+  }
+
+  @Get('salary-deductions')
+  @UseInterceptors(MemberCacheInterceptor)
+  @ApiOperation({ summary: 'Own monthly deductions of the last twelve months: asked, received, parts and what is missing' })
+  salaryDeductions(@CurrentMember() m: CurrentMemberInfo) {
+    return this.salary.deductions(ctx(m));
   }
 
   @Get('loans')

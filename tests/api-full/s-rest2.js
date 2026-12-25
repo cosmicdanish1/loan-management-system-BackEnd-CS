@@ -1,0 +1,22 @@
+const { run } = require('./scen');
+run('rest2', async ({ call }) => {
+  const D = (await call('get', '/utilities/working-date')).d?.date;
+  const M = '990042520';
+  await call('post', `/rd/closing/${M}/1/decision`, { decision: 'DENY', reason: 'API test' });
+  await call('post', `/rd/closing/${M}/1/decision/clear`, {});
+  await call('post', '/transactions/demand-generation/generate', { month: 'SEP', year: '2026', divisionRO: '1', memberNos: [M] }, { timeout: 300000 });
+  const form = new FormData(); form.append('file', new Blob([`MS.NO.,NAME,AMOUNT\n${M},API,100\n`], { type: 'text/csv' }), 'demand.csv'); form.append('month', 'SEP'); form.append('year', '2026');
+  const prev = await call('post', '/transactions/demand-generation/import-preview', form, { form: true });
+  const rows = prev.d?.data || prev.d?.rows || prev.d?.preview || [];
+  await call('post', '/transactions/demand-generation/import-process', { month: 'SEP', year: '2026', fileName: 'demand.csv', data: rows.length ? rows : [{ mbno: M, amount: 100 }] });
+  await call('post', '/transactions/ledger-posting/post', { month: 'SEP', year: '2026', head: 'L1004', totalAmount: 100, recordCount: 1 });
+  await call('post', '/transactions/reports/demand-list/generate', { month: 'SEP', year: '2026' });
+  await call('post', '/utilities/fd-receipt', { memberNo: M, depositAmount: 1000, interestRate: 7, depositPeriod: 12, maturityAmount: 1070, depositDate: D, maturityDate: '2027-08-26', paymentMode: 'CASH' }, { want: '4xx', note: 'FD on hold' });
+  await call('post', '/ai-chat/kova/feedback', { question: 'apitest q', answer: 'apitest a', kind: 'help', value: -1, rating: 'down' });
+  const rv = await call('get', '/ai-chat/kova/feedback/review');
+  const item = (rv.d?.rows || rv.d?.items || rv.d || [])[0];
+  if (item?.id) await call('post', `/ai-chat/kova/feedback/${item.id}/fix`, { answer: 'apitest corrected' });
+  const cors = await call('get', '/ai-chat/kova/corrections');
+  const c0 = (cors.d?.rows || cors.d?.items || cors.d || [])[0];
+  if (c0?.id) await call('delete', `/ai-chat/kova/corrections/${c0.id}`);
+});

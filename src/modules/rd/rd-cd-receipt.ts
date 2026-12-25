@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { QueryRunner } from 'typeorm';
 import { isDebitNormal } from '../shared/utils/balance-direction';
-import { lockNextId } from '../shared/utils/ledger-lock';
+import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
 import { assertPostingDateOpen } from '../shared/utils/posting-date';
 
 /** RD and CD are one deposit: the member's balance lives on this head. */
@@ -39,6 +39,10 @@ export async function postRdCdReceipt(qr: QueryRunner, p: RdCdReceiptInput): Pro
     const amount = round2(Number(p.amount));
     if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('The RD/CD amount must be greater than zero.');
     await assertPostingDateOpen(qr, p.date); // ES-458
+
+    // ES-1301: the id locks before the balance row, the order every other posting uses. The other way round, a year closing and
+    // a Group Insurance run each held what the other needed and PostgreSQL stopped one with "deadlock detected" (a 500).
+    await lockLedgerIds(qr);
 
     // the member's one RD/CD balance
     const raw = await qr.query(
@@ -213,6 +217,10 @@ export async function postRdCdInterest(qr: QueryRunner, p: RdCdInterestInput): P
     if (!head || head.length === 0) {
         throw new BadRequestException(`The interest head ${RD_CD_INTEREST_HEAD} (INTT ON COMPULSORY DEPOSIT) does not exist in the chart of accounts.`);
     }
+
+    // ES-1301: the id locks before the balance row, the order every other posting uses. The other way round, a year closing and
+    // a Group Insurance run each held what the other needed and PostgreSQL stopped one with "deadlock detected" (a 500).
+    await lockLedgerIds(qr);
 
     // the member's one RD/CD balance
     const raw = await qr.query(

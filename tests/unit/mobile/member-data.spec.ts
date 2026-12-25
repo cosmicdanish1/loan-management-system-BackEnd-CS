@@ -121,7 +121,7 @@ describe('MemberDataService: switches, ledger and home', () => {
   it('ledger: validates the dates and returns the newest entries first', async () => {
     const { svc } = build({
       ledger: { totalDebits: 10, totalCredits: 20, entries: [
-        { date: '2026-09-01', accountHead: 'A', debit: 0, credit: 10 }, { date: '2026-09-02', accountHead: 'B', debit: 10, credit: 0 },
+        { date: '2026-09-01', accountHead: 'A', code: 'L1004', debit: 0, credit: 20 }, { date: '2026-09-02', accountHead: 'B', code: 'L1001', debit: 10, credit: 0 },
       ] },
     });
     await expect(svc.ledgerPage(ME, { from: 'bad', to: '2026-01-01' })).rejects.toBeInstanceOf(BadRequestException);

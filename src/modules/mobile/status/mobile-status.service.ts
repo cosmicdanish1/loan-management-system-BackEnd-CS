@@ -16,8 +16,19 @@ export interface MobileConfig {
   flags: Record<string, boolean>;
   documents: { terms: number | null; privacy: number | null };
   contacts: unknown;
+  /** ES-242: questions and answers written by the society */
+  faq: Array<{ question: string; answer: string }>;
   language: string;
 }
+
+const faqOf = (body: string | undefined): Array<{ question: string; answer: string }> => {
+  try {
+    const list = JSON.parse(body || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+};
 
 /** Public read-only endpoints data for the app start-up: GET /mobile/status and GET /mobile/config (ES-228, ES-229). */
 @Injectable()
@@ -77,6 +88,7 @@ export class MobileStatusService {
       flags: Object.fromEntries(flagRows.map((r) => [r.key, !!r.enabled])),
       documents: { terms: doc('terms')?.version ?? null, privacy: doc('privacy')?.version ?? null },
       contacts,
+      faq: faqOf(doc('faq')?.body),
       language: lang,
     };
   }

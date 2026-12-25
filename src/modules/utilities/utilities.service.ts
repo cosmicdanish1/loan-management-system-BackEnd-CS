@@ -13,6 +13,7 @@ import { parseBusinessDate, assertSaneClientDate } from '../shared/utils/date-ut
 import { lockLedgerIds, lockNextId } from '../shared/utils/ledger-lock';
 import { ensureChangeAuditTable, writeChangeAudit } from '../shared/utils/change-audit';
 import { DIVIDEND_RATE_KEYS, dividendRateRulesFrom, validateDividendRateRuleSettings } from '../dividend/dividend-rate-rules';
+import { describeRuleChanges, numericRuleProblem } from '../shared/utils/business-rule-limits';
 import { AuditLogService } from '../../common/logging/audit.service';
 import { DATE_POLICY_KEYS } from '../admin/date-policy-windows';
 import { MEMBER_RULE_KEYS, MEMBER_RULE_DEFAULTS } from '../member/member-rules';
@@ -612,10 +613,12 @@ export class UtilitiesService {
       const chequeBits = [data.chequeNo ? `Cheque ${String(data.chequeNo).slice(0, 20)}` : '', data.chequeDate ? `dt ${String(data.chequeDate).slice(0, 10)}` : ''].filter(Boolean).join(' ');
       const narrationText = [data.narration || '', chequeBits].filter(Boolean).join(' - ').slice(0, 100);
 
-      // Member SB account leg — CR on deposit (balance increases), DR on withdrawal
+      // Member SB account leg — CR on deposit (balance increases), DR on withdrawal. ES-849: on the savings head A001, like the
+      // account opening and the savings interest. It was A1001 (cash in hand), which is also the cash leg below: the two cancelled
+      // each other, so the cash never moved and Day Book SB did not find the entry.
       await queryRunner.query(
         `INSERT INTO ledger (trans_no, trans_date, trans_type, code, mbno, acc_no, acc_type, trans_amt, receipt_vchr_no, vchr_type, modeofpay, pl_balance, narration, username, ledgerid, cust_bank_name)
-         VALUES ($1, $2, $3, 'A1001', $4, $5, 'SB', $6, $7, $8, $9, 0, $10, $11, $12, $13)`,
+         VALUES ($1, $2, $3, 'A001', $4, $5, 'SB', $6, $7, $8, $9, 0, $10, $11, $12, $13)`,
         [
           nextTransNo,
           transDate,
@@ -2523,6 +2526,16 @@ export class UtilitiesService {
       if (Number.isFinite(n) && n > max) tooBig.push(`${k} (at most ${max})`);
       else if ((!Number.isFinite(n) || n < 0) && !invalid.includes(k)) invalid.push(k);
     }
+    // ES-356: the penalty rate, the share / RD percentages and the RD and member rules had no check of their own
+    const others = [...RD_RULE_KEYS.filter((k) => !RD_BOOLEAN_RULE_KEYS.includes(k)), ...MEMBER_RULE_KEYS,
+      ...Object.keys(data ?? {}).filter((k) => /^RULE_(?!DIVIDEND).*_(RATE|PCT)$/.test(k))];
+    for (const k of new Set<string>(others)) {
+      const v = data?.[k];
+      if (v === undefined || v === null || v === '' || invalid.includes(k) || tooBig.some((x) => x.startsWith(`${k} `))) continue;
+      const problem = numericRuleProblem(k, v);
+      if (problem?.startsWith('must be at most')) tooBig.push(`${k} (${problem.replace('must be ', '')})`);
+      else if (problem) invalid.push(k);
+    }
     if (missing.length || invalid.length || tooBig.length) {
       const parts: string[] = [];
       if (missing.length) parts.push('missing: ' + missing.join(', '));
@@ -2537,6 +2550,7 @@ export class UtilitiesService {
     // ES-476: refuse a dividend rate rule that contradicts itself before anything is saved
     const sentDividendRules = DIVIDEND_RATE_KEYS.some((k) => data[k] !== undefined);
     if (sentDividendRules) validateDividendRateRuleSettings(dividendRateRulesFrom(data));
+    const before: Record<string, any> = (await this.getBusinessRules().catch(() => null)) ?? {}; // ES-356: for the audit line below
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -2612,7 +2626,6 @@ export class UtilitiesService {
       );
 
       await queryRunner.commitTransaction();
-      AuditLogService.record('CONFIG_CHANGED', 'system', `Business rules saved (${Object.keys(data).length} settings sent)`);
 
       const oldPenaltyRows = await this.dataSource.query(
         `SELECT value FROM system_configs WHERE key = 'RULE_TIERED_LOAN_PENALTY_ENABLED' AND "isActive" = true LIMIT 1`,
@@ -2704,6 +2717,11 @@ export class UtilitiesService {
           dataType: (RD_BOOLEAN_RULE_KEYS.includes(key) ? 'boolean' : 'number') as 'boolean' | 'number',
         })),
       ]);
+
+      // ES-356: who changed which rule, from what to what. Read back, so it says what was stored, not what was sent.
+      const after: Record<string, any> = (await this.getBusinessRules().catch(() => null)) ?? {};
+      const changes = describeRuleChanges(before, after);
+      AuditLogService.record('CONFIG_CHANGED', 'system', changes.length ? `Business rules changed: ${changes.join('; ')}` : 'Business rules saved, nothing changed');
 
       return { success: true, message: 'Business rules saved successfully.' };
     } catch (error) {

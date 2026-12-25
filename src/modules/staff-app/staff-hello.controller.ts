@@ -4,19 +4,20 @@ import { DataSource } from 'typeorm';
 import { Public } from '../auth/decorators';
 import { SkipLicenseCheck } from '../license/license.guard';
 import { StaffHttpsService } from './staff-https.service';
+import { StaffSettingsService } from './staff-settings.service';
 
 /** Raise when a change to the staff-app pages would break an app that is already installed. */
 export const STAFF_APP_INTERFACE_VERSION = 1;
 /** Older phone apps are told to update. */
 export const STAFF_APP_OLDEST_VERSION = '1.0.0';
 
-/** ES-1247: the first page a phone asks, before anyone signs in. Only these four values: no member, user or database details. */
+/** ES-1247: the first page a phone asks, before anyone signs in. Only these five values: no member, user or database details. */
 @ApiTags('Staff App')
 @Controller('staff-app')
 export class StaffHelloController {
   private readonly logger = new Logger(StaffHelloController.name);
 
-  constructor(private readonly dataSource: DataSource, private readonly https: StaffHttpsService) {}
+  constructor(private readonly dataSource: DataSource, private readonly https: StaffHttpsService, private readonly settings: StaffSettingsService) {}
 
   @Public()
   @SkipLicenseCheck()
@@ -28,6 +29,7 @@ export class StaffHelloController {
       societyName: await this.societyName(),
       interfaceVersion: STAFF_APP_INTERFACE_VERSION,
       oldestAppVersion: STAFF_APP_OLDEST_VERSION,
+      appLockMinutes: await this.settings.appLockMinutes(), // ES-1267
     };
   }
 

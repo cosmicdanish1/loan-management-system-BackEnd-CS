@@ -678,7 +678,11 @@ export class MemberCrudService {
         }
     }
 
-    async saveMemberMaster(memberData: any, postedBy?: string) {
+    /**
+     * `beforeUpdate` (member app, "Change my details") runs inside the transaction of an edit, just before the row is written, with the row the
+     * edit is based on. When it throws, nothing is saved. The desktop does not pass it.
+     */
+    async saveMemberMaster(memberData: any, postedBy?: string, beforeUpdate?: (runner: QueryRunner, existing: any) => Promise<void>) {
         if (typeof memberData?.pfno === 'string') memberData.pfno = memberData.pfno.trim(); // spaces never count (ES-652)
         for (const f of ['dor', 'date_of_retirement', 'supanuationdate']) {
             if (MemberCrudService.isPlaceholderDate(memberData?.[f])) memberData[f] = null;
@@ -744,6 +748,7 @@ export class MemberCrudService {
                 let updatedRows: any[];
                 try {
                 await this.assertIdentityStillFree(updateRunner, memberData, existing, String(memberData.mbno).trim());
+                await beforeUpdate?.(updateRunner, existing);
                 const result = await updateRunner.query(updateQuery, [
                     memberData.mbno, m.prefix, m.f_name, m.m_name,
                     m.l_name, m.sex, m.desig, m.present_address,

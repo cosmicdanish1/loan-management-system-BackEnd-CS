@@ -119,11 +119,11 @@ describe('staff server announcement (ES-1247)', () => {
 });
 
 describe('hello page (ES-1247)', () => {
-  const page = (query: () => Promise<any>) => new StaffHelloController({ query } as any, { serverId: 'fibe-test-01' } as any);
+  const page = (query: () => Promise<any>) => new StaffHelloController({ query } as any, { serverId: 'fibe-test-01' } as any, { appLockMinutes: async () => 60 } as any);
 
-  it('answers exactly four values', async () => {
+  it('answers exactly five values', async () => {
     expect(await page(async () => [{ name: ' Test Society ' }]).hello()).toEqual({
-      serverId: 'fibe-test-01', societyName: 'Test Society', interfaceVersion: 1, oldestAppVersion: '1.0.0',
+      serverId: 'fibe-test-01', societyName: 'Test Society', interfaceVersion: 1, oldestAppVersion: '1.0.0', appLockMinutes: 60,
     });
   });
 

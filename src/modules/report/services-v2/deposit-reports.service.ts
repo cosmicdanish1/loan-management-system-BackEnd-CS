@@ -472,7 +472,8 @@ export class DepositReportsService {
               CAST(ledgerid AS bigint) AS "ledgerId",
               lastlineno AS "lastLineNo",
               row_id AS "rowId",
-              printedon AS "printedOn"
+              printedon AS "printedOn",
+              to_jsonb(bank_passbook) -> 'printed_ledger_ids' AS "printedIds" -- null before the ES-1312 migration
             FROM bank_passbook
             WHERE TRIM(account_number) = $1
             ORDER BY accounttype
@@ -483,6 +484,10 @@ export class DepositReportsService {
 
         const lastDepositId = Number(depositTracking?.ledgerId ?? 0);
         const lastLoanId    = Number(loanTracking?.ledgerId ?? 0);
+        // ES-1312: rows already printed above the "printed up to here" number (rows print in date order, not in ledger order)
+        const printedDepositIds: number[] = depositTracking?.printedIds ?? [];
+        const printedLoanIds: number[] = loanTracking?.printedIds ?? [];
+        for (const t of tracking) delete t.printedIds;
 
         // 3. Pivoted deposit transactions
         // BUG FIX: this filtered on acc_type IN ('SHR','CD','MD','MD1','MD2'),
@@ -508,14 +513,15 @@ export class DepositReportsService {
               COALESCE(SUM(CASE WHEN code='L1002' AND trans_type IN ('CR','R')  THEN trans_amt END), 0) AS "FRS_Cr_Amt",
               COALESCE(SUM(CASE WHEN code='L1045' AND trans_type IN ('CR','R')  THEN trans_amt END), 0) AS "FRS_Cr_Amt1",
               COALESCE(SUM(CASE WHEN code='L1045' AND trans_type IN ('DR','P')  THEN trans_amt END), 0) AS "FRS_Dr_Amt1",
-              MAX(ledgerid) AS "maxLedgerId"
+              MAX(ledgerid) AS "maxLedgerId",
+              ARRAY_AGG(ledgerid) AS "ledgerIds"
             FROM ledger
             WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
-              AND ledgerid > $2
+              AND ledgerid > $2 AND ledgerid <> ALL($3::int[])
               AND code IN ('L1001','L1004','L1002','L1045')
             GROUP BY trans_date, receipt_vchr_no
             ORDER BY trans_date, MAX(ledgerid)
-        `, [mbno, lastDepositId]);
+        `, [mbno, lastDepositId, printedDepositIds]);
 
         // 4. Pivoted loan transactions (acc_type: RLN, ALN, ELN)
         const loanRows = await this.dataSource.query(`
@@ -531,14 +537,15 @@ export class DepositReportsService {
               COALESCE(SUM(CASE WHEN acc_type='ALN' AND trans_type IN ('CR','R') THEN trans_amt END), 0) AS "ALN_Only_Cr_Amt",
               COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type IN ('DR','P') THEN trans_amt END), 0) AS "ELN_Dr_Amt",
               COALESCE(SUM(CASE WHEN acc_type='ELN' AND trans_type IN ('CR','R') THEN trans_amt END), 0) AS "ELN_Cr_Amt",
-              MAX(ledgerid) AS "maxLedgerId"
+              MAX(ledgerid) AS "maxLedgerId",
+              ARRAY_AGG(ledgerid) AS "ledgerIds"
             FROM ledger
             WHERE mbno = CASE WHEN $1 ~ '^[0-9]+$' THEN $1::numeric END
-              AND ledgerid > $2
+              AND ledgerid > $2 AND ledgerid <> ALL($3::int[])
               AND acc_type IN ('RLN','ALN','ELN')
             GROUP BY trans_date, receipt_vchr_no
             ORDER BY trans_date, MAX(ledgerid)
-        `, [mbno, lastLoanId]);
+        `, [mbno, lastLoanId, printedLoanIds]);
 
         // ES-976: the ledger pl_balance column is not maintained by postings (0 on most rows), so every printed balance is a
         // running sum: opening (carried-in balance + everything before the unprinted lines) + the lines themselves.
@@ -553,8 +560,8 @@ export class DepositReportsService {
                    COALESCE(SUM(CASE WHEN code='L1002' THEN CASE WHEN trans_type IN ('CR','R') THEN trans_amt ELSE -trans_amt END END), 0) AS frs,
                    COALESCE(SUM(CASE WHEN code='L1045' THEN CASE WHEN trans_type IN ('CR','R') THEN trans_amt ELSE -trans_amt END END), 0) AS frs2
               FROM ledger
-             WHERE mbno = ${mbnoNum} AND ledgerid <= $2
-               AND code IN ('L1001','L1004','L1002','L1045')`, [mbno, lastDepositId]);
+             WHERE mbno = ${mbnoNum} AND (ledgerid <= $2 OR ledgerid = ANY($3::int[]))
+               AND code IN ('L1001','L1004','L1002','L1045')`, [mbno, lastDepositId, printedDepositIds]);
         const num = (v: any) => Number(v) || 0;
         const r2 = (v: number) => Math.round(v * 100) / 100;
         let sh = num(fundsOpen?.sh) + num(priorDep?.sh);
@@ -576,8 +583,8 @@ export class DepositReportsService {
                    COALESCE(SUM(CASE WHEN acc_type='ALN' THEN CASE WHEN trans_type IN ('DR','P') THEN trans_amt ELSE -trans_amt END END), 0) AS aln,
                    COALESCE(SUM(CASE WHEN acc_type='ELN' THEN CASE WHEN trans_type IN ('DR','P') THEN trans_amt ELSE -trans_amt END END), 0) AS eln
               FROM ledger
-             WHERE mbno = ${mbnoNum} AND ledgerid <= $2
-               AND acc_type IN ('RLN','ALN','ELN')`, [mbno, lastLoanId]);
+             WHERE mbno = ${mbnoNum} AND (ledgerid <= $2 OR ledgerid = ANY($3::int[]))
+               AND acc_type IN ('RLN','ALN','ELN')`, [mbno, lastLoanId, printedLoanIds]);
         let rln = num(loanOpen?.rln) + num(priorLoan?.rln);
         let aln = num(loanOpen?.aln) + num(priorLoan?.aln);
         let eln = num(priorLoan?.eln);
@@ -613,32 +620,82 @@ export class DepositReportsService {
     async resetPassbookPrinting(memberNo: string, accountType?: string) {
         const mbno = memberNo.trim();
         const types = accountType ? [accountType] : ['D', 'L'];
+        const keepsRows = await this.passbookKeepsPrintedRows(this.dataSource); // ES-1312
         for (const type of types) {
             await this.dataSource.query(`
                 INSERT INTO bank_passbook (account_number, accounttype, tr_date, ledgerid, lastlineno)
                 VALUES ($1, $2, NOW(), 0, 0)
                 ON CONFLICT (account_number, accounttype) DO UPDATE
-                SET ledgerid = 0, lastlineno = 0
+                SET ledgerid = 0, lastlineno = 0${keepsRows ? `, printed_ledger_ids = '{}'` : ''}
             `, [mbno, type]);
         }
         this.logger.log(`Passbook printing reset for member ${mbno}${accountType ? ` (type ${accountType})` : ''}`);
         return { success: true, message: 'Passbook printing reset successfully' };
     }
 
+    /** Whether the ES-1312 column exists (the migration may not have been run on this database yet). */
+    private async passbookKeepsPrintedRows(runner: { query: (sql: string, params?: any[]) => Promise<any> }): Promise<boolean> {
+        const found = await runner.query(`
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'bank_passbook' AND column_name = 'printed_ledger_ids'`);
+        return found.length > 0;
+    }
+
     /**
      * Update bank_passbook tracking after a successful print.
      * Upserts for the same reason as resetPassbookPrinting: the table has no
      * row until the first print, so this must be able to create it.
+     *
+     * lastLineNo is the line reached on the page (ES-1311). ledgerIds are the ledger rows that were just printed (ES-1312): rows
+     * print in date order, so one ledger number cannot say what is printed after a stopped print. "ledgerid" stays the number up
+     * to which everything is printed; printed rows above it are kept in printed_ledger_ids. An app that does not send ledgerIds
+     * is recorded by lastLedgerId as before, but the number never moves back.
      */
-    async updatePassbookTracking(memberNo: string, accountType: string, lastLedgerId: number, lastLineNo: number) {
-        await this.dataSource.query(`
-            INSERT INTO bank_passbook (account_number, accounttype, tr_date, ledgerid, lastlineno, printedon)
-            VALUES ($1, $2, NOW(), $3, $4, NOW())
-            ON CONFLICT (account_number, accounttype) DO UPDATE
-            SET ledgerid = EXCLUDED.ledgerid, lastlineno = EXCLUDED.lastlineno,
-                tr_date = NOW(), printedon = NOW()
-        `, [memberNo.trim(), accountType, lastLedgerId, lastLineNo]);
-        this.logger.log(`Passbook printed for member ${memberNo.trim()} type ${accountType}: up to ledger ${lastLedgerId}, line ${lastLineNo}`);
+    async updatePassbookTracking(memberNo: string, accountType: string, lastLedgerId: number, lastLineNo: number, ledgerIds?: number[]) {
+        const mbno = memberNo.trim();
+        if (!ledgerIds?.length) {
+            await this.dataSource.query(`
+                INSERT INTO bank_passbook (account_number, accounttype, tr_date, ledgerid, lastlineno, printedon)
+                VALUES ($1, $2, NOW(), $3, $4, NOW())
+                ON CONFLICT (account_number, accounttype) DO UPDATE
+                SET ledgerid = GREATEST(bank_passbook.ledgerid, EXCLUDED.ledgerid), lastlineno = EXCLUDED.lastlineno,
+                    tr_date = NOW(), printedon = NOW()
+            `, [mbno, accountType, lastLedgerId, lastLineNo]);
+            this.logger.log(`Passbook printed for member ${mbno} type ${accountType}: up to ledger ${lastLedgerId}, line ${lastLineNo}`);
+            return { success: true };
+        }
+
+        const rowsOfBook = accountType === 'L' ? `acc_type IN ('RLN','ALN','ELN')` : `code IN ('L1001','L1004','L1002','L1045')`;
+        await this.dataSource.transaction(async (tx) => {
+            const [row] = await tx.query(`
+                SELECT ledgerid AS "ledgerId", to_jsonb(bank_passbook) -> 'printed_ledger_ids' AS "printedIds"
+                  FROM bank_passbook WHERE account_number = $1 AND accounttype = $2 FOR UPDATE`, [mbno, accountType]);
+            const before = Number(row?.ledgerId ?? 0);
+            // only rows that really belong to this passbook count as printed
+            const own = await tx.query(`
+                SELECT ledgerid AS id FROM ledger WHERE mbno = $1::numeric AND ${rowsOfBook} AND ledgerid = ANY($2::int[])`, [mbno, ledgerIds]);
+            const printed: number[] = [...new Set<number>([...(row?.printedIds ?? []), ...own.map((r: any) => r.id)].map(Number))];
+            const highest = printed.reduce((max, id) => Math.max(max, id), before);
+
+            const keepsRows = await this.passbookKeepsPrintedRows(tx);
+            let upTo = highest;
+            if (keepsRows) {
+                const [open] = await tx.query(`
+                    SELECT MIN(ledgerid) AS id FROM ledger
+                     WHERE mbno = $1::numeric AND ${rowsOfBook} AND ledgerid > $2 AND ledgerid <> ALL($3::int[])`, [mbno, before, printed]);
+                if (open?.id != null) upTo = Math.min(highest, Number(open.id) - 1);
+            }
+            const above = printed.filter((id) => id > upTo);
+
+            await tx.query(`
+                INSERT INTO bank_passbook (account_number, accounttype, tr_date, ledgerid, lastlineno, printedon${keepsRows ? ', printed_ledger_ids' : ''})
+                VALUES ($1, $2, NOW(), $3, $4, NOW()${keepsRows ? ', $5::int[]' : ''})
+                ON CONFLICT (account_number, accounttype) DO UPDATE
+                SET ledgerid = EXCLUDED.ledgerid, lastlineno = EXCLUDED.lastlineno,
+                    tr_date = NOW(), printedon = NOW()${keepsRows ? ', printed_ledger_ids = EXCLUDED.printed_ledger_ids' : ''}
+            `, [mbno, accountType, upTo, lastLineNo, ...(keepsRows ? [above] : [])]);
+            this.logger.log(`Passbook printed for member ${mbno} type ${accountType}: up to ledger ${upTo}, ${above.length} printed row(s) above it, line ${lastLineNo}`);
+        });
         return { success: true };
     }
 }
