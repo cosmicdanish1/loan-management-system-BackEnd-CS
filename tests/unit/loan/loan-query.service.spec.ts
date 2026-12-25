@@ -34,9 +34,7 @@ describe('loan/LoanQueryService case lookups', () => {
   afterEach(() => jest.restoreAllMocks());
   it('a case number alone is not enough: the same case number of another member must not be returned (ES-391)', async () => {
     const t = mk((s, p) => [{ loancaseno: '55', mbno: '9' }, { loancaseno: '55', mbno: '5' }]);
-    const r: any = await t.svc.getMemberLoanFromMaster('55');
-    // the lookup has no member parameter at all, so it returns whichever row the database finds first
-    expect(t.ds.query.mock.calls[0][0]).toMatch(/mbno\s*=\s*\$2|lm\.mbno\s*=\s*\$2/); expect(r).toBeDefined();
+    await expect(t.svc.getMemberLoanFromMaster('55')).rejects.toThrow(/member number is required/);
   });
   it('the case number is a bound parameter', async () => {
     const t = mk(); await t.svc.getMemberLoanFromMaster("55' OR 1=1"); expect(t.ds.query.mock.calls[0][1]).toEqual(["55' OR 1=1", null, null]); // case number, the optional member (ES-391), the optional loan type (ES-945)

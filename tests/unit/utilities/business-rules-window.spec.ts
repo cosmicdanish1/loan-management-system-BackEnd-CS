@@ -232,12 +232,12 @@ describe('validation (ES-293 / ES-356 / ES-482)', () => {
   });
 
   // ── KNOWN BUGS (reported, not fixed): correct behaviour written as it.failing ──
-  it.failing('KNOWN BUG: a loan rate above 100 % is refused (the screen refuses it, the server accepts RULE_LOAN_R_RATE = 5000)', async () => {
+  it('a loan rate above 100 % is refused', async () => {
     const { svc } = build();
     await expect(svc.updateBusinessRules({ ...FULL, RULE_LOAN_R_RATE: 5000 })).rejects.toThrow(BadRequestException);
   });
 
-  it.failing('KNOWN BUG: a negative value in a field outside the 15 required ones is refused (RULE_LOAN_DEP_RATE = -5 is saved as -5)', async () => {
+  it('a negative value in a field outside the 15 required ones is refused', async () => {
     const { svc } = build();
     await expect(svc.updateBusinessRules({ ...FULL, RULE_LOAN_DEP_RATE: -5 })).rejects.toThrow(BadRequestException);
   });

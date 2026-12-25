@@ -44,6 +44,10 @@ export class DemandReportService {
             conditions.push(`dm.officeno::text = $${params.length}`);
         }
 
+        // ES-972: the month before is read once for everybody, not once per member (28 s for the largest division).
+        const prevAt = params.length + 1;
+        params.push(monthNum === 1 ? 12 : monthNum - 1, monthNum === 1 ? yearNum - 1 : yearNum);
+
         const orderBy = filters.sortBy === 'Name'
             ? 'member_name ASC'
             : filters.sortBy === 'Account No.'
@@ -63,11 +67,11 @@ export class DemandReportService {
                     CASE WHEN COALESCE(dm.balance_for_month,0) > 0 THEN 'Unpaid' ELSE 'Paid' END as status
              FROM demand_master dm
              LEFT JOIN member_master mm ON mm.mbno = dm.mbno
-             LEFT JOIN LATERAL (
-                 SELECT SUM(COALESCE(p.balance_for_month, 0)) AS balance FROM demand_master p
-                  WHERE p.mbno = dm.mbno
-                    AND p.demand_for_year * 12 + p.demand_for_month = dm.demand_for_year * 12 + dm.demand_for_month - 1
-             ) prev ON TRUE
+             LEFT JOIN (
+                 SELECT p.mbno, SUM(COALESCE(p.balance_for_month, 0)) AS balance FROM demand_master p
+                  WHERE p.demand_for_month = $${prevAt} AND p.demand_for_year = $${prevAt + 1}
+                  GROUP BY p.mbno
+             ) prev ON prev.mbno = dm.mbno
              WHERE ${conditions.join(' AND ')}
              ORDER BY ${orderBy}`,
             params,

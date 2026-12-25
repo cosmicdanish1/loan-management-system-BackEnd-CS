@@ -118,6 +118,7 @@ describe('DayEndService', () => {
       mockDataSource.query.mockResolvedValueOnce([{ working_date: '2024-01-15' }]); // getworkingdate (pending date)
       mockQueryRunner.query
         .mockResolvedValueOnce([]) // advisory lock
+        .mockResolvedValueOnce([]) // ES-1014: no vouchers left PENDING
         .mockResolvedValueOnce([{ next_id: 7 }]); // MAX(id)+1, read under the lock
     });
 
@@ -453,7 +454,7 @@ describe('DayEndService', () => {
 
     it('the day closed is the pending working date from getworkingdate (a matching client date is accepted)', async () => {
       mockDataSource.query.mockResolvedValueOnce([{ working_date: '2024-01-15' }]);
-      mockQueryRunner.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ next_id: 7 }]);
+      mockQueryRunner.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ next_id: 7 }]); // lock, pending vouchers, id
       mockRepository.findOne.mockResolvedValue(null);
       mockRepository.create.mockImplementation((x: any) => x);
       mockRepository.save.mockImplementation(async (x: any) => ({ ...proc(), ...x, getDuration: () => 0 }));
@@ -467,7 +468,7 @@ describe('DayEndService', () => {
 
     it('allocating the process id and the in-progress check are done under a lock (two clicks cannot both start)', async () => {
       mockDataSource.query.mockResolvedValueOnce([{ working_date: '2024-01-15' }]);
-      mockQueryRunner.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ next_id: 7 }]);
+      mockQueryRunner.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ next_id: 7 }]); // lock, pending vouchers, id
       mockRepository.findOne.mockResolvedValue(null);
       mockRepository.create.mockImplementation((x: any) => x);
       mockRepository.save.mockImplementation(async (x: any) => ({ ...proc(), ...x }));
@@ -476,7 +477,8 @@ describe('DayEndService', () => {
       const sql = mockQueryRunner.query.mock.calls.map((c: any) => c[0]);
       // the lock comes first, then the id is read, then the transaction is committed: all on the same connection
       expect(sql[0]).toMatch(/pg_advisory_xact_lock/i);
-      expect(sql[1]).toContain('MAX(id)');
+      expect(sql[1]).toContain('FROM vouchers'); // ES-1014: pending vouchers, under the same lock
+      expect(sql[2]).toContain('MAX(id)');
       expect(mockQueryRunner.startTransaction).toHaveBeenCalled();
       expect(mockQueryRunner.commitTransaction).toHaveBeenCalledTimes(1);
       expect(mockQueryRunner.query.mock.invocationCallOrder[0]).toBeLessThan(mockQueryRunner.commitTransaction.mock.invocationCallOrder[0]);

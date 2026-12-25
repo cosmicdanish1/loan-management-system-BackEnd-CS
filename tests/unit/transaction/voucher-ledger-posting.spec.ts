@@ -5,7 +5,7 @@ import { LedgerPostingService } from '../../../src/modules/transaction/services-
 function runner(route: (sql: string, p?: any[]) => any) {
   const calls: any[] = [];
   const query = jest.fn(async (sql: string, p?: any[]) => { calls.push([sql, p]); const r = route(sql, p); return r === undefined ? [] : r; });
-  const qr: any = { connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(), query };
+  const qr: any = { isTransactionActive: true, connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(), query };
   return { qr, ds: { query, createQueryRunner: jest.fn(() => qr) } as any, calls };
 }
 

@@ -1259,8 +1259,9 @@ export class InterestService implements OnModuleInit {
         const [st] = await this.dataSource.query(`SELECT to_char((start_date + interval '12 hours')::date, 'YYYY-MM-DD') AS s FROM yearend WHERE yearcode = $1`, [yearcode]);
         if (st?.s && String(st.s) > String(work)) periodNote = [periodNote, `NOTE: this financial year starts on ${st.s}, after the working date ${work}; nothing is due yet`].filter(Boolean).join(' - ');
       } catch { /* the note is only a help */ }
-      for (let offset = 0; ; offset += 200) {
-        const page = await this.rdClosing.previewFinancialYearClosing(yearcode, 200, offset);
+      const PAGE = 1000; // ES-1040: every page repeats the shared reads, so few large pages are quicker than many small ones
+      for (let offset = 0; ; offset += PAGE) {
+        const page = await this.rdClosing.previewFinancialYearClosing(yearcode, PAGE, offset);
         for (const p of page.members) {
           const interest = Number(p.totalInterestIfClosedNow || 0);
           memberCalculations.push({
@@ -1269,7 +1270,7 @@ export class InterestService implements OnModuleInit {
           });
           total += interest;
         }
-        if (offset + 200 >= page.total) break;
+        if (offset + PAGE >= page.total) break;
       }
     } else {
       // refused here while the year is still running (YEAR_NOT_ENDED), before any member is touched

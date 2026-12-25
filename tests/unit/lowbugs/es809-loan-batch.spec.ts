@@ -223,7 +223,7 @@ describe('Pass Transactions (ES-824, ES-825, ES-1049)', () => {
       ds, { getConfigValue: jest.fn().mockResolvedValue(12) } as any,
       { checkEligibility: jest.fn(), getDisbursementDeductions: jest.fn().mockResolvedValue([]) } as any,
       { recordLoanAddition: jest.fn(), removeLoanAddition: jest.fn().mockResolvedValue(0) } as any,
-      { calculateEarlyClosure: jest.fn() } as any,
+      { calculateEarlyClosure: jest.fn(), applyReceiptToLoans: jest.fn().mockResolvedValue([]) } as any, // ES-551: a receipt applies the money to the loans
       { passInTransaction: jest.fn(), reverseInTransaction: jest.fn() } as any,
       { place: jest.fn(), release: jest.fn(), reinstateConsolidated: jest.fn().mockResolvedValue(undefined) } as any,
     );

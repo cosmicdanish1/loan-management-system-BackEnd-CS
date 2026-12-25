@@ -163,7 +163,9 @@ export class LoanReportsService implements OnModuleInit, OnModuleDestroy {
     const asOf = workingDay ? new Date(`${workingDay}T00:00:00`) : new Date();
     const result: any[] = [];
     let unresolved = 0;
-    const CONCURRENCY = 8;
+    // ES-1040: nobody waits for a refresh while an earlier list can be shown, so it runs gently; at 8 it took most of the server's
+    // database connections for half a minute, every few minutes, and slowed Pass and the yearly preview
+    const CONCURRENCY = this.defaulterCache.has(key) ? 2 : 8;
     let next = 0;
     const worker = async () => {
       while (next < candidates.length) {

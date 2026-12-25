@@ -382,7 +382,7 @@ describe('ES-587: finding the member from H.O.NO.', () => {
 });
 
 describe('DemandImportService save', () => {
-  it('writes a new demand row with the RD/CD, MD and MD1 columns and its RD installment', async () => {
+  it('writes a new demand row with the RD/CD, MD and MD1 columns, without marking the RD installment paid', async () => {
     const { service, calls } = build({ existing: false });
 
     const result = await service.saveRows(4, 2026, [previewRow({ mdAmount: 5, md1Amount: 7, totalDemand: 142, fileTotal: 142 })], '1');
@@ -391,7 +391,7 @@ describe('DemandImportService save', () => {
     const insert = calls.find(({ sql }) => sql.includes('INSERT INTO demand_master'));
     expect(insert?.sql).toContain('cd_amount, md_amount, md1_amount');
     expect(insert?.params).toEqual([4, 2026, '1001', '1', 9, 100, 20, 0, 0, 10, 5, 7, 142]);
-    expect(calls.some(({ sql }) => sql.includes('INSERT INTO rd_installment_ledger'))).toBe(true);
+    expect(calls.some(({ sql }) => sql.includes('INSERT INTO rd_installment_ledger'))).toBe(false); // ES-834: recorded when the month is posted
   });
 
   it('updates an existing demand row (and clears rd_amount) instead of inserting a duplicate', async () => {

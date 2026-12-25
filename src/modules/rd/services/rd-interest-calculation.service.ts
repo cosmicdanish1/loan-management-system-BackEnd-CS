@@ -106,6 +106,11 @@ export class RdInterestCalculationService {
         return rdMemo(`fy:${yearcode}`, () => this.readFinancialYearBounds(yearcode)); // ES-1040
     }
 
+    /** The Day-End working date; read once per preview batch (ES-1040), fresh everywhere else. */
+    private workDay(): Promise<string> {
+        return rdMemo('workday', async () => (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText());
+    }
+
     private async readFinancialYearBounds(yearcode: number): Promise<{ start: string; end: string }> {
         const rows = await this.dataSource.query(
             `SELECT to_char(start_date, 'YYYY-MM-DD') AS s, to_char(end_date, 'YYYY-MM-DD') AS e FROM yearend WHERE yearcode = $1 LIMIT 1`,
@@ -264,7 +269,7 @@ export class RdInterestCalculationService {
         // member's first deposit month up to this month, is a MISSED instalment. Without it, skipped months were never judged.
         if (records.length > 0 && (await this.rdRules.getRule('RULE_RD_COUNT_SKIPPED_MONTHS_AS_MISSED'))) {
             // ES-1100: 'this month' is the month of the Day-End working date, not the server clock; a month after it is not due yet
-            const workDay = (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText();
+            const workDay = await this.workDay();
             const thisMonth = String(workDay).slice(0, 7);
             const sorted = [...records].sort((x, y) => String(x.dueDate).localeCompare(String(y.dueDate)));
             const firstKey = String(sorted[0].dueDate).slice(0, 7);
@@ -382,7 +387,7 @@ export class RdInterestCalculationService {
 
     /** ES-1100: the start year of the current financial year, by the Day-End working date. */
     async currentFyStartYear(): Promise<number> {
-        const workDay = (await getWorkingDateText(this.dataSource).catch(() => null)) || systemDateText();
+        const workDay = await this.workDay();
         const wy = Number(String(workDay).slice(0, 4)); const wm = Number(String(workDay).slice(5, 7));
         return wm >= 4 ? wy : wy - 1;
     }

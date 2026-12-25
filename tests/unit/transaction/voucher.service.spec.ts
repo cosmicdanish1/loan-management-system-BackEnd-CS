@@ -6,6 +6,7 @@ const build = (opts: { heads?: string[]; deleteRows?: any[]; pendingRows?: any[]
   const qr: any = {
     connect: jest.fn().mockResolvedValue(undefined),
     startTransaction: jest.fn().mockResolvedValue(undefined),
+    isTransactionActive: true,
     commitTransaction: jest.fn().mockResolvedValue(undefined),
     rollbackTransaction: jest.fn().mockResolvedValue(undefined),
     release: jest.fn().mockResolvedValue(undefined),

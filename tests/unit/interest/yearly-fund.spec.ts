@@ -28,7 +28,7 @@ describe('interest/InterestService.processYearlyFundProcess (ES-583)', () => {
 
   it('preview shows the RD/CD engine interest per member and writes nothing', async () => {
     const t = mk(); const r = await t.svc.processYearlyFundProcess(dto, true);
-    expect(t.rd.previewFinancialYearClosing).toHaveBeenCalledWith(3, 200, 0);
+    expect(t.rd.previewFinancialYearClosing).toHaveBeenCalledWith(3, 1000, 0);
     expect(r).toMatchObject({ totalMembers: 1, totalInterestAmount: 700, voucherNumber: 'PREVIEW' });
     expect(r.memberCalculations[0]).toMatchObject({ memberNumber: '5', memberName: 'Ram', interestAmount: 700, closingBalance: 10700 });
     expect(t.rd.closeFinancialYear).not.toHaveBeenCalled();

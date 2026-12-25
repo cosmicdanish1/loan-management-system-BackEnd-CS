@@ -43,7 +43,7 @@ describe('DemandReportService', () => {
     expect(sql).toContain('mm.wingno::text = $3');
     expect(sql).toContain('dm.officeno::text = $4');
     expect(sql).toContain('ORDER BY member_name ASC');
-    expect(params).toEqual([4, 2026, '7', '1']);
+    expect(params).toEqual([4, 2026, '7', '1', 3, 2026]); // the last two: the month before (ES-972)
   });
 
   it('marks a positive balance as Unpaid and sorts by loan case when asked', async () => {
@@ -51,5 +51,11 @@ describe('DemandReportService', () => {
     const [row] = await service.getDemandList({ month: 'APR', year: '2026', sortBy: 'Account No.' });
     expect(row.memberName).toBe('Asha');
     expect(dataSource.query.mock.calls[0][0]).toContain('ORDER BY dm.loancaseno ASC NULLS LAST');
+  });
+
+  it('reads December of the year before as the previous month of January', async () => {
+    const { service, dataSource } = build([]);
+    await service.getDemandList({ month: 'JAN', year: '2026' });
+    expect(dataSource.query.mock.calls[0][1]).toEqual([1, 2026, 12, 2025]);
   });
 });

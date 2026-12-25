@@ -55,6 +55,7 @@ export async function loadRdCdMovements(runner: Runner, mbno: string, fyStart: s
             AND NOT EXISTS (
                 SELECT 1 FROM ledger o
                  WHERE o.receipt_vchr_no = l.receipt_vchr_no AND COALESCE(l.receipt_vchr_no, '') <> '' AND o.mbno::numeric = l.mbno::numeric
+                   AND TRIM(o.code) IN ('E1026', 'L1024', 'L1003') -- ES-1040: said plainly so that idx_ledger_interest_partner is used
                    AND ((UPPER(TRIM(l.trans_type)) IN ${CREDIT} AND TRIM(o.code) IN ('E1026', 'L1024') AND UPPER(TRIM(o.trans_type)) IN ${DEBIT})
                      OR (UPPER(TRIM(l.trans_type)) IN ${DEBIT} AND TRIM(o.code) = 'L1003' AND UPPER(TRIM(o.trans_type)) IN ${CREDIT}))
             )
@@ -145,10 +146,12 @@ export async function loadRdCdOpeningBatch(runner: Runner, mbnos: Array<string |
     if (keys.length === 0) return out;
     const rows = await runner.query(
         `SELECT k.mb::bigint::text AS m,
-                COALESCE((SELECT MAX(f.cdopbal) FROM fundsmaster f WHERE f.mbno::numeric = k.mb), 0)::float
+                COALESCE(fm.cdopbal, 0)::float
               + COALESCE((SELECT SUM(CASE WHEN UPPER(TRIM(l.trans_type)) IN ${CREDIT} THEN l.trans_amt ELSE -l.trans_amt END)
                             FROM ledger l WHERE l.mbno::numeric = k.mb AND TRIM(l.code) = 'L1004' AND l.trans_date::date < $2::date), 0)::float AS opening
-           FROM unnest($1::numeric[]) AS k(mb)`,
+           FROM unnest($1::numeric[]) AS k(mb)
+           LEFT JOIN (SELECT f.mbno::numeric AS mb, MAX(f.cdopbal) AS cdopbal FROM fundsmaster f
+                       WHERE f.mbno::numeric = ANY($1::numeric[]) GROUP BY 1) fm ON fm.mb = k.mb`, // ES-1040: read once, not once per member
         [keys, fyStart],
     );
     for (const r of rows || []) out.set(mbnoKey(r.m), Math.round(Number(r.opening || 0) * 100) / 100);
@@ -167,6 +170,7 @@ export async function loadRdCdMovementsBatch(runner: Runner, mbnos: Array<string
             AND NOT EXISTS (
                 SELECT 1 FROM ledger o
                  WHERE o.receipt_vchr_no = l.receipt_vchr_no AND COALESCE(l.receipt_vchr_no, '') <> '' AND o.mbno::numeric = l.mbno::numeric
+                   AND TRIM(o.code) IN ('E1026', 'L1024', 'L1003') -- ES-1040: said plainly so that idx_ledger_interest_partner is used
                    AND ((UPPER(TRIM(l.trans_type)) IN ${CREDIT} AND TRIM(o.code) IN ('E1026', 'L1024') AND UPPER(TRIM(o.trans_type)) IN ${DEBIT})
                      OR (UPPER(TRIM(l.trans_type)) IN ${DEBIT} AND TRIM(o.code) = 'L1003' AND UPPER(TRIM(o.trans_type)) IN ${CREDIT}))
             )
